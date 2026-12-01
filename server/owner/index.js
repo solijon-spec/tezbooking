@@ -155,7 +155,8 @@ function createOwnerApi({ service, auth, sendJson, readBody, clientIp, agent = n
       const result = service.createWebsite(body);
       return result.error ? jsonResponse(res, 400, result) : jsonResponse(res, 201, result);
     }
-    let match = route.match(/^\/websites\/([a-f0-9-]+)$/i);
+    // Operator id'lari: 'crystalbay', 'asialuxe', ... (avval [a-f0-9-] edi — ko'p operatorlarni yoqib/o'chirib bo'lmasdi)
+    let match = route.match(/^\/websites\/([a-z0-9-]{1,64})$/i);
     if (match && method === 'PATCH') {
       const website = service.updateWebsite(match[1], body);
       return website === null ? jsonResponse(res, 404, { error: 'not_found' })

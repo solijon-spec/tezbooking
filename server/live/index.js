@@ -129,6 +129,7 @@ function createLive({
   env = process.env,
   refreshMs = REFRESH_MS,
   activeMs = ACTIVE_MS,
+  captchaCooldownMs = Math.max(60000, Number(env.LIVE_CAPTCHA_COOLDOWN_MS) || 20 * 60000),
   // Admin paneldan qo'shilgan operatorlar: () => [{ id, name, search, adapter, loginOnly, site }] (har chaqiruvda joriy ro'yxat)
   extraOperators = () => []
 }) {
@@ -141,6 +142,7 @@ function createLive({
   // Tur firmaning o'z logini bilan ulangan operatorlar umumiy natijaga emas, faqat o'sha firmaga qo'shiladi (handle → ctx.agency).
   const publicOperators = () => allOperators().filter(op => !op.loginOnly || hasCredentials(op.id, env));
   const PUBLIC = { key: 'pub', ops: publicOperators };
+  const captchaUntil = new Map();     // operator -> shu vaqtgacha so'rov yuborilmaydi (CAPTCHA so'ragan)
   // Natija shuncha vaqt yangi hisoblanadi: fon yangilash yoqiq bo'lsa — uning davri (5 daqiqa), aks holda 10 daqiqa
   const CACHE_MS = refreshMs ? Math.max(refreshMs, 60000) : CACHE_MS_NO_REFRESH;
   const settings = Object.assign(configFromEnv(), config || {});
@@ -235,6 +237,13 @@ function createLive({
   async function runOperator(kind, operator, query) {
     const started = now();
     let result;
+    // Operator "robot emasman" (CAPTCHA) so'ragan: SAMO buni bitta IP'dan so'rov ko'payganda yoqadi. Har qidiruvda yana so'rash
+    // IP'ni "robot" holatida ushlab turadi — shuning uchun CAPTCHA_COOLDOWN_MS davomida bu operatorga so'rov yuborilmaydi
+    // (CAPTCHA chetlab o'tilmaydi; muddat tugagach oddiy qidiruv qayta sinaladi).
+    const cooledUntil = captchaUntil.get(operator.id) || 0;
+    if (cooledUntil > now()) {
+      return { id: operator.id, status: 'error', error: 'verification_required', count: 0, ms: 0, offers: [], retryAt: cooledUntil };
+    }
     try {
       const response = await searchOperator(kind, operator, query);
       const notBookable = offer => offer.avail === 'stop' || offer.seats === 'none';
@@ -254,6 +263,7 @@ function createLive({
       if (response.cityApplied) result.cityApplied = true;
     } catch (error) {
       const failure = safeFailure(error);
+      if (failure.error === 'verification_required') captchaUntil.set(operator.id, now() + captchaCooldownMs);
       result = { id: operator.id, ...failure, count: 0, ms: now() - started, offers: [] };
     }
     if (!operator.authKey) health[result.id] = { status: result.status, count: result.count, at: now() };

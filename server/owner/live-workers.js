@@ -26,8 +26,11 @@ const SITE_TO_LIVE = {
   // faqat agentlik logini bilan (server/live/pegas.js, asialuxe.js): login .env da bo'lsagina ulanadi
   pegas: 'pegas', asialuxe: 'asialuxe'
 };
-// Sekin kabinetlar: navbatdagi umumiy vaqt chegarasidan uzoqroq kutiladi
-const SLOW_TIMEOUT_MS = { pegas: 120000, asialuxe: 180000 };
+// Har bir jonli ishchining o'z vaqt chegarasi (navbat sozlamasidagi search_timeout_seconds dan kichik bo'lsa — shunisi).
+// Agent 12 tagacha sahifa oladi: SAMO sahifasi 15–40 s (FS Travel sahifasi 1000 qator). 2026-12-01: sozlama 10 s bo'lganda
+// FS Travel ishchisi har safar worker_timeout bilan tugardi, saytdagi xuddi shu qidiruv esa 30 s da 2000 paket berardi.
+const DEFAULT_TIMEOUT_MS = 120000;
+const SLOW_TIMEOUT_MS = { pegas: 120000, asialuxe: 180000, fstravel: 180000 };
 const MAX_OFFERS = 800;   // bitta operatordan (service.completeExecution chegarasi 1000)
 
 // Kurort nomi -> operator yozadigan shahar/hudud nomlari (so'z boshi bo'yicha). "Antalya" — butun Antaliya sohili.
@@ -188,7 +191,7 @@ function registerLiveWorkers({ live, service, workers, maxOffers = MAX_OFFERS, u
     workers.register({
       operatorId: siteId,
       workerType: (operator.adapter || 'samo') + '-live',
-      timeoutMs: SLOW_TIMEOUT_MS[liveId],
+      timeoutMs: SLOW_TIMEOUT_MS[liveId] || DEFAULT_TIMEOUT_MS,
       supports: parameters => !!parameters && typeof parameters.country === 'string',
       async execute(context) {
         const parameters = context.task.parameters;

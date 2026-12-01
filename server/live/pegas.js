@@ -22,6 +22,9 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const TIMEOUT = Number(process.env.LIVE_SLOW_TIMEOUT_MS) || 90000;
 const safeFetch = createSafeFetch({ timeoutMs: TIMEOUT, maxResponseBytes: 24 * 1024 * 1024 });
 const USD_ID = 37;
+const NEIGHBOR_MAX = 100;   // qo'shni kunlardan (±3) eng arzon shuncha paket (sana tasmasi va agent saralashi uchun)
+const NEIGHBOR_PARALLEL = 3; // qo'shni kunlar bir vaqtda nechtadan so'raladi (operatorga yuklama cheklangan)
+const DAYS_BUDGET_MS = Number(process.env.PEGAS_DAYS_BUDGET_MS) || 35000;
 const DAY = 86400000;
 
 const norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, ' ').trim();
@@ -113,7 +116,9 @@ function optionsOf(op, dep, country, beg, end, signal, fetchImpl) {
   return cached([op.id, dep, country, beg, end, 'options'].join('|'), 6 * 3600000, async () => {
     const j = await call(op, '/PackageSearch/GetOptions', {
       DepartureLocationId: dep, DestinationCountryId: country, ReturnLocationId: dep, DestinationLocationId: null,
-      MinOutgoingDate: beg + 'T00:00:00', MaxOutgoingDate: end + 'T00:00:00', ReturnOptionsForExternalServices: false,
+      // GDS paketlar mehmonxona/shaharlari ham kerak: BAA'da Pegas'ning hamma paketlari GDS — false bo'lsa ro'yxat bo'sh
+      // va "Dubay" kabi shahar filtri "no_city" berardi (2026-12-01)
+      MinOutgoingDate: beg + 'T00:00:00', MaxOutgoingDate: end + 'T00:00:00', ReturnOptionsForExternalServices: true,
       Groups: 128   // HotelOptions
     }, signal, fetchImpl);
     const names = (j.re && j.re.soitni) || {};
@@ -222,20 +227,48 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
       if (!place) return { offers: [], note: 'no_city' };
     }
     const ages = (q.childAges || []).slice(0, 4);
-    const j = await call(op, '/PackageSearch/Search', Object.assign({
+    const body = (days, external) => Object.assign({
       DepartureLocationId: dep, ReturnLocationId: direction.rli || dep, DestinationCountryId: direction.dci, DestinationLocationId: null,
-      Adults: q.adults, ChildAges: ages.length ? ages : null, DepartureDates: dates, DurationsInNights: [q.nights], ReturnDates: [],
+      Adults: q.adults, ChildAges: ages.length ? ages : null, DepartureDates: days, DurationsInNights: [q.nights], ReturnDates: [],
       PackageId: null, PackageSpoTypeIds: null, BasicFares: null, PaymentCurrencyId: USD_ID, MinPrice: null, MaxPrice: null,
       HotelRegionIds: null, HotelLocationIds: null, HotelLocationAreaIds: null, HotelCategoryGroupIds: null, HotelMealGroupIds: null,
       HotelAttributeIds: null, HotelIds: hotelIds, AirlineIds: null, OutgoingFlightClassId: null, ReturnFlightClassId: null,
       DirectFlightsOnly: false, HotelAvailabilityAvailable: true, HotelAvailabilityOnRequest: true,
       FlightAvailabilityAvailable: true, FlightAvailabilityOnRequest: true, GroupByHotel: false,
-      RenderAlternativeReturnLocations: false, LanguageCode: null, ShowPackagesWithExternalServices: false,
+      RenderAlternativeReturnLocations: false, LanguageCode: null, ShowPackagesWithExternalServices: external,
       OutgoingFlightClassType: null, ReturnFlightClassType: null, OutgoingDatesPeriodModel: null, ReturnDatesPeriodModel: null
-    }, place || {}), signal, fetchImpl);
-    const offers = parseItems(op, j).filter(o => o.checkIn >= beg && o.checkIn <= end && o.nights === q.nights
-      && (!matchHotel || matchHotel(o.hotel)));
-    return { offers, note: offers.length ? '' : 'empty', cityApplied: !!place };
+    }, place || {});
+    // GDS paketlar (ShowPackagesWithExternalServices: true) Pegas'da faqat BITTA uchish kuni bilan so'raladi — bir nechta kun
+    // berilsa IsSucceeded=false. Shu rejimda charter paketlar ham keladi (2026-12-01 sinovi: BAA 9-dek — 500 tadan 500 tasi GDS,
+    // Turkiya 11-dek — 224 GDS + 276 charter). Shuning uchun har bir kun alohida: tanlangan kun — hammasi (narx bo'yicha
+    // eng arzon 500 tagacha), qo'shni kunlar — eng arzon NEIGHBOR_MAX tasi. Kun xato bersa — o'sha kunlar eski usulda (faqat charter).
+    const selected = q.date >= beg && q.date <= end ? q.date + 'T00:00:00' : dates[0];
+    const neighbors = dates.filter(d => d !== selected);
+    const started = Date.now();
+    const offers = [], failed = [];
+    const oneDay = async (day, limit) => {
+      try {
+        const items = parseItems(op, await call(op, '/PackageSearch/Search', body([day], true), signal, fetchImpl));
+        offers.push(...items.slice(0, limit));
+      } catch (error) {
+        if (signal.aborted || /^LIVE_AUTH_/.test(error.code || '')) throw error;
+        failed.push(day);
+      }
+    };
+    // 1) Tanlangan kun — to'liq. 2) Qo'shni kunlar — NEIGHBOR_PARALLEL tadan parallel; DAYS_BUDGET_MS dan keyin yangisi
+    //    boshlanmaydi (Pegas sekin javob bergan kunlarda butun qidiruv vaqtga sig'may qolmasin — tanlangan kun natijasi muhimroq).
+    await oneDay(selected, Infinity);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(NEIGHBOR_PARALLEL, neighbors.length) }, async () => {
+      while (next < neighbors.length && Date.now() - started < DAYS_BUDGET_MS) await oneDay(neighbors[next++], NEIGHBOR_MAX);
+    }));
+    // Xato bergan kunlar — eski usulda bitta so'rov (faqat charter, bir nechta kun bilan ishlaydi)
+    if (failed.length) {
+      try { offers.push(...parseItems(op, await call(op, '/PackageSearch/Search', body(failed, false), signal, fetchImpl))); }
+      catch (error) { if (!offers.length) throw error; }
+    }
+    const result = offers.filter(o => o.checkIn >= beg && o.checkIn <= end && o.nights === q.nights && (!matchHotel || matchHotel(o.hotel)));
+    return { offers: result, note: result.length ? '' : 'empty', cityApplied: !!place };
   } finally { clearTimeout(timer); }
 }
 

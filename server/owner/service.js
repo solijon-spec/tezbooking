@@ -207,7 +207,9 @@ function createOwnerService({ db, now = Date.now, emit = () => {} }) {
     const enabled = input.enabled === undefined ? !!current.enabled : input.enabled;
     const customInstructions = input.customInstructions === undefined
       ? current.custom_instructions : String(input.customInstructions).trim().slice(0, 2000);
-    if (!name || !url || !loginUrl || !searchUrl || !SITE_TYPES.has(websiteType) || typeof enabled !== 'boolean') return false;
+    // Tur faqat o'zgartirilayotgan bo'lsa tekshiriladi: ishchisi hali ulanmagan operator turi 'pending' — uni faqat
+    // yoqish/o'chirish ({ enabled }) rad etilmasin (avval admin panelda bunday operator tugmasi xato berardi)
+    if (!name || !url || !loginUrl || !searchUrl || (input.websiteType !== undefined && !SITE_TYPES.has(websiteType)) || typeof enabled !== 'boolean') return false;
     if (all('SELECT id, url FROM websites WHERE id != ?', id).some(row => row.url.replace(/\/+$/, '') === url.replace(/\/+$/, ''))) return false;
     run(`UPDATE websites SET name = ?, url = ?, login_url = ?, search_url = ?, website_type = ?,
       enabled = ?, custom_instructions = ?, updated_at = ? WHERE id = ?`,

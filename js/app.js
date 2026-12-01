@@ -314,7 +314,8 @@
   const bookable = (o) => o.avail !== 'stop' && o.seats !== 'none';
   const actionLabel = (o, small) => (o.avail === 'req' ? t(small ? 'request_sm' : 'request') : t(small ? 'book_sm' : 'book'));
 
-  function passOffer(o, cap) {
+  // ignoreNoGds — "GDS paketlar" belgisi o'chiq bo'lsa ham hisoblash (bo'sh natijada "N ta GDS paket bor" xabari uchun)
+  function passOffer(o, cap, ignoreNoGds) {
     if (state.ops[o.op.id] === false) return false;
     if (state.meals[o.meal] === false) return false;
     if (!bookable(o)) return false;                             // faqat joyi bor yoki kam qolgan paketlar (sotilganlar yashirin)
@@ -323,7 +324,7 @@
     // Paket filtrlari (faqat Turlar bo'limida): chipta narxi ko'rsatilgan / faqat GDS (muntazam reys) paketlar
     if (!isHotels() && state.withTicket && !(o.ticket && o.ticket.price > 0)) return false;
     if (!isHotels() && state.gdsOnly && !o.gds) return false;
-    if (!isHotels() && state.noGds && o.gds) return false;      // "GDS paketlar" belgisi olib tashlangan — faqat GDS'siz turlar
+    if (!isHotels() && state.noGds && o.gds && !ignoreNoGds) return false;      // "GDS paketlar" belgisi olib tashlangan — faqat GDS'siz turlar
     if (o.price > cap) return false;
     return true;
   }
@@ -1026,6 +1027,10 @@
       regions, hot, days, ops, cityChecks, hotelChoices, capMin, capMax, cap, active, hotels, tours, tourTotal: allTours.length, board, detail,
       // "Chipta narxi ko'rsatilgan" filtri — faqat natijalarda chipta narxi bor takliflar bo'lsa (operatorlar odatda bermaydi)
       hasTickets: rows.some(r => r.offers.some(o => o.ticket && o.ticket.price > 0)),
+      // Sukut bo'yicha GDS paketlar yashirin: natija bo'sh bo'lsa-yu GDS paketlar topilgan bo'lsa — buni ochiq aytamiz
+      // (2026-12-01: BAA bo'yicha Pegas'ning hamma paketlari GDS edi, sayt "turlar yo'q" der edi)
+      hiddenGds: !isHotels() && state.noGds && !state.gdsOnly
+        ? rows.reduce((n, r) => n + (hotelVisible(r.h) ? r.offers.filter(o => o.gds && passOffer(o, cap, true)).length : 0), 0) : 0,
       resultsTitle: (multi ? t('countries_n', { n: dests.length }) : destNames[0])
         + (activeCity() ? ', ' + (activeCity()[state.lang] || activeCity().en) : '') + ': ' + (state.groupBy === 'tour'
         ? t(isHotels() ? 'variants_n' : 'tours_n', { n: allTours.length }) + ' · ' + t('hotels_n', { n: hotels.length })
@@ -1786,15 +1791,23 @@
     <button type="button" class="btn btn-sm" data-action="hotelFocusClear">${esc(t('hotel_focus_clear'))}</button>
   </div>` : ''}
   ${viewGate()}
+  ${vm.hiddenGds && vm.hotels.length ? `
+  <div class="focus-note" data-key="gds-note">
+    <span>${esc(t('gds_hidden_more', { n: vm.hiddenGds }))}</span>
+    <button type="button" class="btn btn-sm" data-action="showGds">${esc(t('gds_hidden_btn'))}</button>
+  </div>` : ''}
   ${state.groupBy === 'op' ? viewBoard(vm.board) : state.groupBy === 'tour' ? vm.tours.map(viewTour).join('') + (vm.tourTotal > vm.tours.length ? `
   <div class="more-row" data-key="more">
     <span class="small muted">${esc(t('shown_of', { a: vm.tours.length, b: vm.tourTotal }))}</span>
     <button type="button" class="btn" data-action="moreTours">${esc(t('show_more', { n: Math.min(TOUR_PAGE, vm.tourTotal - vm.tours.length) }))}</button>
   </div>` : '') : vm.hotels.map(viewHotel).join('')}
   ${vm.hotels.length || (vm.live && vm.live.loading) ? '' : vm.live ? `
-  <div class="empty" data-key="empty-live">
+  <div class="empty" data-key="empty-live">${vm.hiddenGds ? `
+    <p class="bold" style="font-size:17px">${esc(t('gds_hidden_title', { n: vm.hiddenGds }))}</p>
+    <p class="muted" style="margin:6px 0 14px;font-size:14px">${esc(t('gds_hidden_text'))}</p>
+    <button type="button" class="btn btn-dark" data-action="showGds">${esc(t('gds_hidden_btn'))}</button>` : `
     <p class="bold" style="font-size:17px">${esc(t(isHotels() ? 'live_empty_title_h' : 'live_empty_title'))}</p>
-    <p class="muted" style="margin:6px 0 14px;font-size:14px">${esc(t('live_empty_text'))}</p>
+    <p class="muted" style="margin:6px 0 14px;font-size:14px">${esc(t('live_empty_text'))}</p>`}
   </div>` : `
   <div class="empty" data-key="empty">
     <p class="bold" style="font-size:17px">${esc(t('empty_title'))}</p>
@@ -2135,6 +2148,7 @@
     },
     opsMore: () => setState({ opsMore: !state.opsMore }),
     reset: () => setState({ ops: {}, stars: {}, meals: {}, cities: {}, onlyAvail: false, instant: false, withTicket: false, gdsOnly: false, noGds: true, maxPrice: null, hotelQuery: '', hotelFocus: '' }),
+    showGds: () => setState({ noGds: false, maxPrice: null }),
     // Mehmonxona bo'yicha qidiruv: barcha operatorlarga shu mehmonxona nomi bilan yangi so'rov
     hotelFocus: (name) => {
       const h = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 80);

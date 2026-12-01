@@ -76,6 +76,20 @@ test('cross-site POST is rejected when origin check is on; same-origin passes', 
   assert.strictEqual(shield.guard(req('/api/bookings', 'POST', { origin: 'https://tez.uz', host: 'tez.uz' }), fakeRes(), '203.0.113.21', opts), false);
 });
 
+test('PATCH is allowed only on the agents/owner API (operator on/off) and is origin-checked; elsewhere 405', () => {
+  const shield = createShield({ log: quiet });
+  const opts = { checkOrigin: true, allowedOrigin: (o, r) => new URL(o).host === r.headers.host };
+  const same = { origin: 'https://tez.uz', host: 'tez.uz' };
+  assert.strictEqual(shield.guard(req('/api/admin/agents/websites/abc-1', 'PATCH', same), fakeRes(), '203.0.113.25', opts), false);
+  assert.strictEqual(shield.guard(req('/api/owner/websites/abc-1', 'PATCH', same), fakeRes(), '203.0.113.25', opts), false);
+  const evil = fakeRes();
+  assert.strictEqual(shield.guard(req('/api/admin/agents/websites/abc-1', 'PATCH', { origin: 'https://evil.example', host: 'tez.uz' }), evil, '203.0.113.26', opts), true);
+  assert.strictEqual(evil.statusCode, 403);
+  const other = fakeRes();
+  assert.strictEqual(shield.guard(req('/api/bookings', 'PATCH', same), other, '203.0.113.27', opts), true);
+  assert.strictEqual(other.statusCode, 405);
+});
+
 test('request flood bans the IP for 10 minutes', () => {
   const shield = createShield({ maxPerMin: 50, log: quiet });
   const ip = '203.0.113.30';

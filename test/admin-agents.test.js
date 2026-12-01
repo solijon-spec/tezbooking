@@ -98,3 +98,17 @@ test('admin can queue an agent task, see the simulated result and change setting
   assert.equal(settings.status, 200);
   assert.equal(settings.json.settings.worker_concurrency, 3);
 });
+
+test('admin can enable and disable an operator whose id is a plain word (crystalbay, asialuxe)', async t => {
+  const { api, login } = fixture(t);
+  login();
+  const list = (await call(api, { route: '/websites' })).json.websites;
+  const target = list.find(w => /[g-z]/.test(w.id)) || list[0];
+  assert.ok(target, 'there is an operator to toggle');
+  const off = await call(api, { method: 'PATCH', route: '/websites/' + target.id, body: { enabled: !target.enabled } });
+  assert.equal(off.status, 200, 'PATCH works for id ' + target.id);
+  assert.equal(off.json.website.enabled, !target.enabled);
+  const back = await call(api, { method: 'PATCH', route: '/websites/' + target.id, body: { enabled: target.enabled } });
+  assert.equal(back.json.website.enabled, target.enabled);
+  assert.equal((await call(api, { method: 'PATCH', route: '/websites/no such id', body: { enabled: true } })).status, 404);
+});

@@ -418,10 +418,11 @@ async function search(op, q) {
       const match = cityMatcher(q.city, q.country);
       if (!match) return { offers: [], note: 'no_city' };
       const meta = await within(stateMeta(op, town.inc, st.inc, ctl.signal).catch(() => null), META_WAIT_MS);
-      if (meta) {
+      if (meta && meta.towns.length) {
         towns = townKeys(meta.towns, match);
         if (!towns.length) return { offers: [], note: 'no_city' };
-      } else cityByName = match;     // ro'yxat hali yo'q (sekin operator) — filtrsiz qidiruv, shahar nomi bo'yicha saralash
+      } else cityByName = match;     // ro'yxat hali yo'q (sekin operator) yoki sahifadan o'qilmadi — filtrsiz qidiruv, shahar nomi bo'yicha
+                                     // saralash ("no_city" faqat operatorning shaharlar ro'yxati bor va unda bu shahar yo'q bo'lsa)
     }
     const ages = (q.childAges || []).slice(0, 4);
     const shift = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };

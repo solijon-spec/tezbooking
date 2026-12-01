@@ -192,9 +192,12 @@ function createShield({ db, enabled = true, allowIps = [], maxPerMin = 600, now 
     const path = decoded.split('?')[0];
     if (SCAN_RE.test(path)) { report(ip, 'scan', path.slice(0, 120)); deny(res, 404, 'not_found'); return true; }
     if (ATTACK_RE.test(decoded) || ATTACK_RE.test(rawPath)) { report(ip, 'attack', decoded.slice(0, 120)); deny(res, 400, 'bad_request'); return true; }
-    if (!['GET', 'HEAD', 'POST', 'OPTIONS'].includes(req.method)) { report(ip, 'bad_method', req.method); deny(res, 405, 'method'); return true; }
+    // PATCH — faqat Agentlar / Owner API'sida (operatorni yoqish-o'chirish: /websites/:id). Oldin hamma joyda 405 edi va
+    // admin paneldagi operator tugmasi ishlamas, har urinish IP'ga jarima ball qo'shardi.
+    const patchOk = req.method === 'PATCH' && /^\/api\/(admin\/agents|owner)\//.test(path);
+    if (!['GET', 'HEAD', 'POST', 'OPTIONS'].includes(req.method) && !patchOk) { report(ip, 'bad_method', req.method); deny(res, 405, 'method'); return true; }
     // CSRF: o'zgartiruvchi so'rov boshqa saytdan kelgan bo'lsa (Origin mos emas) — rad
-    if (req.method === 'POST' && opts.checkOrigin) {
+    if ((req.method === 'POST' || req.method === 'PATCH') && opts.checkOrigin) {
       const origin = req.headers.origin;
       if (origin && origin !== 'null' && !opts.allowedOrigin(origin, req)) { report(ip, 'csrf', origin.slice(0, 100)); deny(res, 403, 'bad_origin'); return true; }
     }
