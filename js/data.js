@@ -421,6 +421,24 @@
   // Bir xil mehmonxona turli operatorlarda bo'lsa — bitta kartaga birlashadi (nomi + shahar bo'yicha).
   const OP_BY_ID = {};
   OPS.forEach(o => { OP_BY_ID[o.id] = o; });
+  // Server katalogi (/api/live/status → catalog): admin paneldan qo'shilgan operatorlar shu ro'yxatda yo'q —
+  // ular shu yerda qo'shiladi (aks holda ularning takliflari tashlab yuborilardi). own — kirgan firmaning o'z kabineti.
+  const OP_COLORS = ['#0F766E', '#7C3AED', '#B45309', '#BE185D', '#1D4ED8', '#15803D', '#C2410C', '#4D7C0F'];
+  function registerOps(list) {
+    OPS.forEach(o => { o.own = false; });
+    (Array.isArray(list) ? list : []).forEach(c => {
+      if (!c || typeof c.id !== 'string' || !/^[a-z0-9-]{1,40}$/.test(c.id)) return;
+      const known = OP_BY_ID[c.id];
+      if (known) { known.own = !!c.own; return; }
+      const o = {
+        id: c.id, name: String(c.name || c.id).slice(0, 60), site: /^https:\/\//.test(c.site || '') ? c.site : '',
+        sys: c.sys === 'pegas' || c.sys === 'asialuxe' ? c.sys : 'samo', color: OP_COLORS[hash(c.id) % OP_COLORS.length],
+        f: 1, live: true, own: !!c.own
+      };
+      OPS.push(o);
+      OP_BY_ID[o.id] = o;
+    });
+  }
   const live = {};                 // sig -> { at, country, hotelIds: [], offers: { hotelId: [offer] }, ops: [...] }
   const LIVE_KEY = 'tezbooking.liveHotels';
   // Oxirgi qism: jo'nash shahri (tur) yoki 'H' (faqat mehmonxona — reyssiz)
@@ -485,6 +503,12 @@
     return entry;
   }
   const liveEntry = (country, q, dateIso) => live[liveSig(country, q, dateIso)] || null;
+  // Akkaunt almashdi: oldingi firmaning (uning kabinet narxlari bilan) natijalari xotirada qolmasin
+  function clearAllLive() {
+    Object.keys(live).forEach(k => { delete live[k]; });
+    Object.keys(liveF).forEach(k => { delete liveF[k]; });
+    goneVer++;
+  }
   function clearLive(country, q, dateIso) {
     const sig = liveSig(country, q, dateIso);
     if (!live[sig]) return false;
@@ -548,7 +572,7 @@
 
   global.TB = { OPS, COUNTRIES, REGIONS, HOTELS, HOTEL_BY_ID, FROM, MEALS, ROOMS, AIRLINES, AIRPORTS, byId, UZS_RATE, date,
     offersFor: (h, q, dateIso) => (h.live ? liveOffersFor(h, q, dateIso) : offersFor(h, q, dateIso)),
-    hotFor, flightsFor, isGone, hotelInfo, setBooked, setClock: (fn) => { now = fn; }, OP_BY_ID,
-    live: { set: setLive, clear: clearLive, entry: liveEntry, hotels: liveHotels, sig: liveSig,
+    hotFor, flightsFor, isGone, hotelInfo, setBooked, setClock: (fn) => { now = fn; }, OP_BY_ID, registerOps,
+    live: { set: setLive, clear: clearLive, clearAll: clearAllLive, entry: liveEntry, hotels: liveHotels, sig: liveSig,
       setFlights: setLiveFlights, clearFlights: clearLiveFlights, flightEntry: liveFEntry, flights: liveFlights, fsig: liveFSig } };
 })(window);

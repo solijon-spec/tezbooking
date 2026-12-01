@@ -993,7 +993,7 @@
       });
       return { id: o.id, name: o.name, color: o.color, site: o.site, sys: o.sys, live: o.live || !!liveOps[o.id], cnt, on: state.ops[o.id] !== false,
         sub: liveErrors[o.id] === 'verification_required' ? t('op_verification_required')
-          : t('offers_n', { n: cnt }) + (isFinite(mn) ? ' · ' + t('from_price', { p: money(shown(mn)) }) : '') };
+          : (o.own ? t('op_own') + ' · ' : '') + t('offers_n', { n: cnt }) + (isFinite(mn) ? ' · ' + t('from_price', { p: money(shown(mn)) }) : '') };
     }).sort((a, b) => b.cnt - a.cnt);    // ko'p taklif berganlari tepada
 
     const cityChecks = [];
@@ -1060,6 +1060,7 @@
         ${seg('cur', [{ id: 'USD', text: 'USD' }, { id: 'UZS', text: 'UZS' }], state.cur, t('aria_currency'))}
         <button type="button" class="theme-btn" data-action="theme" aria-label="${esc(t(theme() === 'dark' ? 'theme_light' : 'theme_dark'))}" title="${esc(t(theme() === 'dark' ? 'theme_light' : 'theme_dark'))}">${theme() === 'dark' ? I.sun : I.moon}</button>
         ${viewAccountBtn()}
+        ${sync && sync.adminUrl && sync.adminUrl() ? `<a class="btn btn-sm admin-link" href="${esc(sync.adminUrl())}" target="_blank" rel="noopener" title="${esc(t('admin_panel'))}">${esc(t('admin_panel'))}</a>` : ''}
         <span class="badge-demo">${esc(t('demo_badge'))}</span>
       </div>
     </div>
@@ -2415,14 +2416,25 @@
     const found = !!sync && await sync.find();
     syncChecked = true;
     if (!found) { render(); return; }
-    // Akkaunt o'zgarsa (kirdi / chiqdi / to'ladi): bronlar qayta olinadi, xabar ko'rsatiladi
+    // Operatorlar katalogi: admin qo'shgan operatorlar va kirgan firmaning o'z kabinetlari (server/live → catalog)
+    const loadCatalog = async () => {
+      const st = await sync.request('/api/live/status');
+      if (st && Array.isArray(st.catalog)) D.registerOps(st.catalog);
+      return st;
+    };
+    // Akkaunt o'zgarsa (kirdi / chiqdi / to'ladi): bronlar va operatorlar katalogi qayta olinadi, xabar ko'rsatiladi
     window.TezAccount.onChange(async (note) => {
       await migrateLocal();
       await pullBookings();
+      if (liveReady) {
+        // Boshqa firma kirgan bo'lishi mumkin: oldingi natijalar (uning kabinet narxlari) tashlanadi, qidiruv qaytadan
+        D.live.clearAll();
+        try { await loadCatalog(); } catch (e) { /* tarmoq — eski katalog qoladi */ }
+      }
       if (note) setState({ note }); else render();
     });
     // Server operatorlardan haqiqiy narxlarni ola oladimi (demo rejimda — yo'q)
-    try { await sync.request('/api/live/status'); liveReady = true; } catch (e) { liveReady = false; }
+    try { await loadCatalog(); liveReady = true; } catch (e) { liveReady = false; }
     await window.TezAccount.init();
     await pullBookings();
     sync.subscribe(pullBookings);

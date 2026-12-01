@@ -72,7 +72,7 @@ async function call(op, method, path, body, signal, fetchImpl = safeFetch, retri
     headers: headers(Object.assign({ Authorization: 'Bearer ' + token }, body ? { 'Content-Type': 'application/json' } : {}))
   });
   if (r.status === 401 && !retried) {
-    auth.expire(op.id);
+    auth.expire(op);
     return call(op, method, path, body, signal, fetchImpl, true);
   }
   if (r.status === 429) { await sleep(2000, signal); return call(op, method, path, body, signal, fetchImpl, retried); }

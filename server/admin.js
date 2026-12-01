@@ -27,6 +27,16 @@
  *   GET  /api/admin/tariffs
  *   POST /api/admin/tariffs             { id, price, active }
  *
+ *   Operatorlar va tur firmalarning operator kabinetlari (server/operators.js):
+ *   GET  /api/admin/operators                       katalog (kodga kiritilgan + admin qo'shgan)
+ *   POST /api/admin/operators                       { name, platform: samo|other, url, open? }  yangi operator
+ *   POST /api/admin/operators/update                { id, name?, enabled?, open? }   (faqat admin qo'shgan)
+ *   POST /api/admin/operators/delete                { id }
+ *   GET  /api/admin/agencies/operators?id=<firma>   firmaning ulangan operatorlari (parolsiz)
+ *   POST /api/admin/agencies/operators/connect      { id, operatorId, login, password }  (parol bo'sh — eski parol qoladi)
+ *   POST /api/admin/agencies/operators/check        { id, operatorId }   operator saytida login/parolni tekshirish
+ *   POST /api/admin/agencies/operators/disconnect   { id, operatorId }
+ *
  *   Xavfsizlik (server/security.js):
  *   GET  /api/admin/security            bloklangan IP'lar, kuzatuvdagilar, oxirgi hodisalar
  *   POST /api/admin/security/ban        { ip, minutes?, reason? }
@@ -47,7 +57,7 @@ const LOGIN_TRIES_PER_MIN = 5;
 
 const IP_RE = /^(\d{1,3}\.){3}\d{1,3}$|^[0-9a-f:.]{2,45}$/i;
 
-function createAdminApi({ db, sendJson, readBody, notify, password, accounts, shield }) {
+function createAdminApi({ db, sendJson, readBody, notify, password, accounts, shield, operators }) {
   const sessions = new Map();           // token -> muddati (ms)
   const tries = new Map();              // ip -> [vaqtlar]
 
@@ -126,7 +136,19 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
           paymentMode: accounts.mode
         }));
       }
-      if (route === '/agencies') return sendJson(res, 200, { agencies: accounts.listAgencies() });
+      if (route === '/agencies') {
+        const counts = operators ? operators.countsByAgency() : {};
+        return sendJson(res, 200, { agencies: accounts.listAgencies().map(a => Object.assign(a, { operators: counts[a.id] || { n: 0, failed: 0 } })) });
+      }
+      if (route === '/operators') {
+        if (!operators) return sendJson(res, 503, { error: 'operators_disabled' });
+        return sendJson(res, 200, { operators: operators.catalog(), platforms: operators.PLATFORMS });
+      }
+      if (route === '/agencies/operators') {
+        const aid = url.searchParams.get('id') || '';
+        if (!operators || !accounts.agency(aid)) return sendJson(res, 404, { error: 'not_found' });
+        return sendJson(res, 200, { connections: operators.connections(aid) });
+      }
       if (route === '/payments') return sendJson(res, 200, { payments: accounts.listPayments() });
       if (route === '/tariffs') return sendJson(res, 200, { tariffs: accounts.tariffs(false) });
       if (route === '/bookings') return sendJson(res, 200, { bookings: db.listAll(), today: today() });
@@ -168,6 +190,29 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
       if (route === '/agencies') {
         const r = accounts.createAgency(body, 'admin');
         return r.error ? sendJson(res, 400, r) : sendJson(res, 201, r);
+      }
+      // ---- Operatorlar katalogi va firma kabinetlari (parol javobga hech qachon qaytmaydi) ----
+      if (route.startsWith('/operators') || route.startsWith('/agencies/operators/')) {
+        if (!operators) return sendJson(res, 503, { error: 'operators_disabled' });
+        const opId = typeof body.operatorId === 'string' ? body.operatorId : '';
+        if (route === '/operators') {
+          const r = operators.addOperator(body);
+          return r.error ? sendJson(res, 400, r) : sendJson(res, 201, r);
+        }
+        if (route === '/operators/update') {
+          const r = operators.updateOperator(id, body);
+          return r ? sendJson(res, 200, { operator: r }) : sendJson(res, 404, { error: 'not_found' });
+        }
+        if (route === '/operators/delete') return operators.removeOperator(id) ? sendJson(res, 200, { ok: true }) : sendJson(res, 404, { error: 'not_found' });
+        if (route === '/agencies/operators/connect') {
+          const r = operators.connect(id, opId, body.login, body.password);
+          return r.error ? sendJson(res, r.error === 'not_found' ? 404 : 400, { error: r.error }) : sendJson(res, 200, r);
+        }
+        if (route === '/agencies/operators/check') {
+          const r = await operators.check(id, opId);
+          return r ? sendJson(res, 200, { connection: r }) : sendJson(res, 404, { error: 'not_found' });
+        }
+        if (route === '/agencies/operators/disconnect') return operators.disconnect(id, opId) ? sendJson(res, 200, { ok: true }) : sendJson(res, 404, { error: 'not_found' });
       }
       if (route === '/agencies/update') return done(accounts.updateAgency(id, body), 'bad_request');
       if (route === '/agencies/reset') { const pw = accounts.resetPassword(id); return done(pw && { password: pw }); }

@@ -157,10 +157,12 @@ const authCookie = (op, signal, opts) => auth.session(op, signal, opts);
 // Kirish holati (parolsiz): none — login berilmagan, pending — hali kirilmagan, authenticated | failed
 const authStatus = (id, env) => auth.status(id, env);
 // Login almashtirilganda (yoki testlarda) kabinet sessiyasini unutish
+// id: operator ('prestige'), firma kabineti ('a:<firma>:<operator>') yoki butun firma ('a:<firma>:')
 function resetAuth(id) {
   auth.reset(id);
-  if (id) [...sessions.keys()].filter(k => k.startsWith(id + '|')).forEach(k => sessions.delete(k));
-  else sessions.clear();
+  if (!id) { sessions.clear(); return; }
+  const prefix = id.endsWith(':') ? id : id + '|';
+  [...sessions.keys()].filter(k => k.startsWith(prefix)).forEach(k => sessions.delete(k));
 }
 // page: search_tour (turlar) | search_hotel (faqat mehmonxona) | tickets (aviachiptalar)
 const pageUrl = (op, page) => (page === 'search_tour' ? op.search : op.search.replace(/[^/]*$/, page));
@@ -170,7 +172,8 @@ const selectOptions = (html, name) => {
 };
 async function session(op, signal, page) {
   page = page || 'search_tour';
-  const sk = op.id + '|' + page;
+  // Firma kabineti bilan ochilgan sahifa sessiyasi (cookie) faqat o'sha firmaniki
+  const sk = (op.authKey || op.id) + '|' + page;
   const s = sessions.get(sk);
   if (s && Date.now() - s.at < 20 * 60000) return s;
   const loggedIn = await authCookie(op, signal);       // '' — loginsiz (ochiq sahifa)

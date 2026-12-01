@@ -74,7 +74,7 @@ async function call(op, path, body, signal, fetchImpl = safeFetch, retried = fal
   if (r.status === 200) { try { data = JSON.parse(await r.text()); } catch (e) { data = null; } }
   const closed = r.status === 401 || r.status === 302 || (data && data.UserSessionClosed === true);
   if (closed && !retried) {
-    auth.expire(op.id);
+    auth.expire(op);
     return call(op, path, body, signal, fetchImpl, true);
   }
   if (!data || data.IsSucceeded === false) {

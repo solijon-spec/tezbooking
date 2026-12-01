@@ -35,26 +35,28 @@ const DEFAULT_SEARCHES = {
 };
 
 const OPERATORS = [
-  { id: 'prestige', search: 'https://online.uz-prestige.com/search_tour' },
-  { id: 'kazunion', search: 'https://online.kazunion.com/search_tour' },
-  { id: 'selfie', search: 'https://b2b.selfietravel.kz/search_tour' },
-  { id: 'savtour', search: 'https://online.savtour.az/search_tour' },
-  { id: 'vietratour', search: 'https://b2b.vietratour.com/search_tour' },
-  { id: 'fstravel', search: 'https://b2b.fstravel.asia/search_tour' },
-  { id: 'flykhiva', search: 'https://b2b.flykhiva.travel/search_tour' },
-  { id: 'malva', search: 'https://malvatouroperator.uz/search_tour' },
-  { id: 'crystalbay', search: 'https://booking.crystalbay.com/search_tour' },
-  { id: 'easybooking', search: 'https://tours.easybooking.uz/search_tour' },
-  { id: 'kompas', search: 'https://online.uz.kompastour.com/search_tour' },
-  { id: 'centrum', search: 'https://online.centrum-holidays.com/search_tour' },
+  { id: 'prestige', name: 'Prestige', search: 'https://online.uz-prestige.com/search_tour' },
+  { id: 'kazunion', name: 'Kazunion', search: 'https://online.kazunion.com/search_tour' },
+  { id: 'selfie', name: 'Selfie Travel', search: 'https://b2b.selfietravel.kz/search_tour' },
+  { id: 'savtour', name: 'Savtour', search: 'https://online.savtour.az/search_tour' },
+  { id: 'vietratour', name: 'Vietratour', search: 'https://b2b.vietratour.com/search_tour' },
+  { id: 'fstravel', name: 'FUN&SUN', search: 'https://b2b.fstravel.asia/search_tour' },
+  { id: 'flykhiva', name: 'FlyKhiva', search: 'https://b2b.flykhiva.travel/search_tour' },
+  { id: 'malva', name: 'Malva Tour', search: 'https://malvatouroperator.uz/search_tour' },
+  { id: 'crystalbay', name: 'Crystal Bay', search: 'https://booking.crystalbay.com/search_tour' },
+  { id: 'easybooking', name: 'Easybooking', search: 'https://tours.easybooking.uz/search_tour' },
+  { id: 'kompas', name: 'Kompas Tour', search: 'https://online.uz.kompastour.com/search_tour' },
+  { id: 'centrum', name: 'Centrum Holidays', search: 'https://online.centrum-holidays.com/search_tour' },
   // anex: 2026-11 dan SAMO emas (yangi Next.js sayt, search_tour 404) — API kaliti bilan ulanadi
   // Aqua: agentlik kabineti SAMO — online.aquatravelplus.com (agency.aqua-travelgroup.com SAMO emas)
-  { id: 'aqua', search: 'https://online.aquatravelplus.com/search_tour' },
-  // loginOnly: ochiq qidiruvi yo'q, faqat agentlik logini bilan (.env: OPERATOR_PEGAS_*, OPERATOR_ASIALUXE_*).
-  // Login bo'lsa — sayt, Telegram bot va agentlar qidiruvida; bo'lmasa — hech qayerga ulanmaydi.
-  { id: 'pegas', search: 'https://uz.pegast.asia/PackageSearch', adapter: 'pegas', loginOnly: true },
-  { id: 'asialuxe', search: 'https://b2b.asialuxe.uz/', adapter: 'asialuxe', loginOnly: true }
+  { id: 'aqua', name: 'Aqua Travel Group', search: 'https://online.aquatravelplus.com/search_tour' },
+  // loginOnly: ochiq qidiruvi yo'q, faqat agentlik logini bilan (.env: OPERATOR_PEGAS_*, OPERATOR_ASIALUXE_*,
+  // yoki tur firmaning o'z logini — admin panel → Tur firmalar → Operatorlar).
+  { id: 'pegas', name: 'Pegas Touristik', search: 'https://uz.pegast.asia/PackageSearch', adapter: 'pegas', loginOnly: true },
+  { id: 'asialuxe', name: 'Asialuxe Travel', search: 'https://b2b.asialuxe.uz/', adapter: 'asialuxe', loginOnly: true }
 ];
+// Admin paneldan qo'shilgan operatorlar (server/operators.js) — platformasi ma'lum bo'lsagina qidiruvga ulanadi
+const SEARCHABLE_PLATFORMS = new Set(['samo', 'pegas', 'asialuxe']);
 // Sayt/bot qidiruvi bitta operatorni ko'pi bilan shuncha kutadi (Asialuxe sekin); qolganlar natijasi baribir qaytadi
 const SITE_WAIT_MS = Number(process.env.LIVE_SITE_WAIT_MS) || 50000;
 // Paketlar operator saytlarida o'zgarib turadi (narx, joy, yangi paketlar): faol qidiruvlar har LIVE_REFRESH_MS da
@@ -126,11 +128,19 @@ function createLive({
   siteWaitMs = SITE_WAIT_MS,
   env = process.env,
   refreshMs = REFRESH_MS,
-  activeMs = ACTIVE_MS
+  activeMs = ACTIVE_MS,
+  // Admin paneldan qo'shilgan operatorlar: () => [{ id, name, search, adapter, loginOnly, site }] (har chaqiruvda joriy ro'yxat)
+  extraOperators = () => []
 }) {
   const enabledOperators = filterEnabledOperators(operators, env);
-  // Sayt va Telegram bot: login talab qiladigan operator faqat login berilgan bo'lsa
-  const publicOperators = enabledOperators.filter(op => !op.loginOnly || hasCredentials(op.id, env));
+  const allOperators = () => {
+    const extra = (extraOperators() || []).filter(op => !enabledOperators.some(b => b.id === op.id));
+    return enabledOperators.concat(extra);
+  };
+  // Sayt va Telegram bot (umumiy natijalar): login talab qiladigan operator faqat .env da login berilgan bo'lsa.
+  // Tur firmaning o'z logini bilan ulangan operatorlar umumiy natijaga emas, faqat o'sha firmaga qo'shiladi (handle → ctx.agency).
+  const publicOperators = () => allOperators().filter(op => !op.loginOnly || hasCredentials(op.id, env));
+  const PUBLIC = { key: 'pub', ops: publicOperators };
   // Natija shuncha vaqt yangi hisoblanadi: fon yangilash yoqiq bo'lsa — uning davri (5 daqiqa), aks holda 10 daqiqa
   const CACHE_MS = refreshMs ? Math.max(refreshMs, 60000) : CACHE_MS_NO_REFRESH;
   const settings = Object.assign(configFromEnv(), config || {});
@@ -200,7 +210,8 @@ function createLive({
       // Kalit tartibi sayt tur so'rovi bilan bir xil (parseLiveQuery): Toshkentdan shu tur qidiruvi keshda yoki ketayotgan bo'lsa —
       // o'sha natija olinadi, operatorga ikkinchi marta (5–6 sahifa) so'rov yuborilmaydi
       const tq = { country: query.country, date: query.date, nights: query.nights, adults: query.adults, childAges: query.childAges, from: 'tas', window: query.window || 0 };
-      const shared = cache.get('tours' + JSON.stringify(tq));
+      // Firma kabineti bilan qidirilayotgan operator umumiy keshdan olmaydi (u yerda boshqa — ochiq narxlar)
+      const shared = !operator.authKey && cache.get(cacheKey(PUBLIC, 'tours', tq));
       const fromShared = shared && (shared.data ? Promise.resolve(shared.data) : shared.promise.catch(() => null)).then(d => {
         const st = d && d.operators.find(s => s.id === operator.id);
         return st && st.status !== 'error' && st.status !== 'busy' ? { offers: d.offers.filter(o => o.opId === operator.id) } : null;
@@ -245,11 +256,12 @@ function createLive({
       const failure = safeFailure(error);
       result = { id: operator.id, ...failure, count: 0, ms: now() - started, offers: [] };
     }
-    health[result.id] = { status: result.status, count: result.count, at: now() };
+    if (!operator.authKey) health[result.id] = { status: result.status, count: result.count, at: now() };
     return result;
   }
 
-  async function searchAll(kind, query) {
+  // ops — shu qidiruvdagi operatorlar (umumiy ro'yxat yoki bitta firmaning o'z kabinetlari)
+  async function searchAll(kind, query, ops) {
     // Sekin operator butun javobni ushlab turmasin: siteWaitMs dan keyin u "timeout" deb belgilanadi
     const capped = (operator) => {
       let timer;
@@ -257,7 +269,7 @@ function createLive({
       return Promise.race([runOperator(kind, operator, query), late]).finally(() => clearTimeout(timer));
     };
     // query.op — faqat shu operator (sayt: "Operatordan yana yuklash", query.page dan boshlab)
-    const list = query.op ? publicOperators.filter(op => op.id === query.op) : publicOperators;
+    const list = query.op ? ops.filter(op => op.id === query.op) : ops;
     const results = await Promise.all(list.map(capped));
     return {
       offers: [].concat(...results.map(result => result.offers)),
@@ -274,7 +286,18 @@ function createLive({
     return true;
   }
 
-  async function handle(req, res, pathname, url) {
+  // Saytga operator nomi va sayti (admin qo'shgan operatorlar brauzerdagi ro'yxatda yo'q — sayt shundan tanib oladi)
+  const catalogView = (op, own) => ({
+    id: op.id, name: op.name || op.id, site: op.site || (op.search ? new URL(op.search).origin + '/' : ''),
+    sys: op.adapter || 'samo', own: !!own
+  });
+  // Tur firmaning o'z kabinetlari bilan qidiruv doirasi: kalitda firma va ulanishlar imzosi (login almashsa — yangi kesh)
+  const agencyScope = (agency) => (agency && typeof agency.ops === 'function' && agency.ops().length
+    ? { key: 'a:' + agency.id + ':' + (agency.sig || ''), ops: agency.ops }
+    : null);
+
+  // ctx.agency = { id, sig, ops: () => [operator + creds + authKey] } — kirgan tur firma (server.js, server/operators.js)
+  async function handle(req, res, pathname, url, ctx) {
     const isStatus = pathname === '/api/live/status';
     const kind = ROUTES[pathname];
     if (!isStatus && !kind) return sendJson(res, 404, { error: 'not_found' });
@@ -283,11 +306,17 @@ function createLive({
       return sendJson(res, 405, { error: 'method_not_allowed' });
     }
     if (rateLimited(req, res)) return;
+    const own = agencyScope(ctx && ctx.agency);
 
     if (isStatus) {
+      const ownOps = own ? own.ops() : [];
+      const ownIds = new Set(ownOps.map(op => op.id));
       return sendJson(res, 200, {
         kinds: Object.keys(searches),
-        operators: publicOperators.map(operator => Object.assign({ id: operator.id }, health[operator.id] || {}))
+        operators: publicOperators().filter(op => !ownIds.has(op.id)).map(operator => Object.assign({ id: operator.id }, health[operator.id] || {}))
+          .concat(ownOps.map(op => ({ id: op.id, own: true }))),
+        catalog: publicOperators().filter(op => !ownIds.has(op.id)).map(op => catalogView(op, false))
+          .concat(ownOps.map(op => catalogView(op, true)))
       });
     }
 
@@ -295,22 +324,43 @@ function createLive({
     if (!query) return sendJson(res, 400, { error: 'bad_request' });
 
     const forceFresh = url.searchParams.get('fresh') === '1';
-    const { entry, data } = await cachedSearch(kind, query, forceFresh);
+    const [pub, mine] = await Promise.all([
+      cachedSearch(kind, query, forceFresh, PUBLIC),
+      own ? cachedSearch(kind, query, forceFresh, own) : null
+    ]);
+    let data = pub.data, entry = pub.entry;
+    if (mine) {
+      // Firma o'z logini bilan ulagan operator: umumiy (ochiq) natijasi o'rniga firmaning kabinet natijasi
+      const ownIds = new Set(mine.entry.ops.map(op => op.id));
+      data = {
+        offers: pub.data.offers.filter(o => !ownIds.has(o.opId)).concat(mine.data.offers),
+        operators: pub.data.operators.filter(s => !ownIds.has(s.id)).concat(mine.data.operators.map(s => Object.assign({}, s, { own: true }))),
+        at: Math.min(pub.data.at, mine.data.at)
+      };
+      entry = { fromCache: pub.entry.fromCache && mine.entry.fromCache };
+    }
     // age — natija operatorlardan necha ms oldin olingan (brauzer soati server soatidan farq qilsa ham to'g'ri hisoblash uchun)
     return sendJson(res, 200, Object.assign({ cached: !!entry.fromCache && now() - data.at > 1000, age: Math.max(0, now() - data.at) }, data));
   }
 
-  // Kesh orqali qidiruv (sayt va Telegram bot uchun umumiy: bir xil so'rov operatorlarga ikki marta yuborilmaydi)
-  async function cachedSearch(kind, query, forceFresh = false) {
-    const key = kind + JSON.stringify(query);
+  const cacheKey = (scope, kind, query) => scope.key + '|' + kind + JSON.stringify(query);
+  // Kesh orqali qidiruv (sayt va Telegram bot uchun umumiy: bir xil so'rov operatorlarga ikki marta yuborilmaydi).
+  // scope: PUBLIC (hamma uchun) yoki bitta firmaning o'z kabinetlari — ularning natijasi boshqa firmaga berilmaydi.
+  async function cachedSearch(kind, query, forceFresh = false, scope = PUBLIC) {
+    const key = cacheKey(scope, kind, query);
+    const startSearch = () => {
+      const ops = scope.ops();
+      const promise = searchAll(kind, query, ops);
+      return { ops, promise };
+    };
     let entry = cache.get(key);
     if (forceFresh) {
       if (entry && entry.freshPromise) {
         entry.usedAt = now();
         return { entry, data: await entry.freshPromise };
       }
-      entry = { at: now(), usedAt: now(), kind, query, refreshing: true };
-      entry.promise = searchAll(kind, query);
+      const s = startSearch();
+      entry = { at: now(), usedAt: now(), kind, query, scope, ops: s.ops, refreshing: true, promise: s.promise };
       entry.freshPromise = entry.promise;
       cache.set(key, entry);
       if (cache.size > MAX_CACHE) cache.delete(cache.keys().next().value);
@@ -335,7 +385,8 @@ function createLive({
     }
     if (entry) entry.fromCache = !!entry.data;
     if (!entry) {
-      entry = { at: now(), kind, query, promise: searchAll(kind, query) };
+      const s = startSearch();
+      entry = { at: now(), kind, query, scope, ops: s.ops, promise: s.promise };
       cache.set(key, entry);
       if (cache.size > MAX_CACHE) cache.delete(cache.keys().next().value);
       entry.promise.then(data => {
@@ -384,7 +435,8 @@ function createLive({
     try {
       if (only) {
         // Faqat xato bergan operatorlar: natijasi eski ma'lumot ichida almashtiriladi, umumiy yangilash vaqti (at) o'zgarmaydi
-        const ops = publicOperators.filter(op => only.includes(op.id));
+        // Doiraning joriy ro'yxati (firma loginini almashtirgan bo'lsa — yangi login bilan)
+        const ops = (entry.scope || PUBLIC).ops().filter(op => only.includes(op.id));
         const results = await Promise.all(ops.map(op => runOperator(entry.kind, op, entry.query)));
         const byId = new Map(results.map(r => [r.id, r]));
         const pick = ({ id, status, count, ms, error, more, next, cityApplied }) => ({ id, status, count, ms, error, more, next, cityApplied });
@@ -395,7 +447,8 @@ function createLive({
         entry.promise = Promise.resolve(entry.data);
         entry.retryAt = now();
       } else {
-        entry.data = await searchAll(entry.kind, entry.query);
+        entry.ops = (entry.scope || PUBLIC).ops();
+        entry.data = await searchAll(entry.kind, entry.query, entry.ops);
         entry.promise = Promise.resolve(entry.data);
         entry.at = now();
         entry.retryAt = 0;
@@ -426,7 +479,7 @@ function createLive({
   // Agent topshirig'i har safar operatorning joriy narxini so'raydi; faqat bir vaqtdagi bir xil so'rovlar birlashtiriladi.
   const oneCache = new Map();
   async function searchOne(kind, operatorId, params) {
-    const operator = enabledOperators.find(op => op.id === operatorId);
+    const operator = allOperators().find(op => op.id === operatorId);
     if (!operator) throw new Error('unknown operator');
     const query = queryOf(kind, params);
     const key = kind + JSON.stringify(query);
@@ -448,11 +501,37 @@ function createLive({
     return Object.assign({}, result, { cached: hit, at: entry.at });
   }
 
+  // Firma operatorlarini o'zgartirdi (login almashdi, uzildi): uning kabinet sessiyalari va keshlangan natijalari tashlanadi
+  function forgetAgency(agencyId, operatorId) {
+    const prefix = 'a:' + agencyId + ':';
+    Object.values(ADAPTERS).forEach(a => { if (typeof a.resetAuth === 'function') a.resetAuth(operatorId ? prefix + operatorId : prefix); });
+    [...cache.keys()].filter(k => k.startsWith(prefix)).forEach(k => cache.delete(k));
+  }
+
   return {
-    handle, search, searchOne, authStatus, OPERATORS: enabledOperators, stats: () => limiter.stats(),
-    refreshTick, refreshMs,
+    handle, search, searchOne, authStatus, OPERATORS: enabledOperators, allOperators, stats: () => limiter.stats(),
+    refreshTick, refreshMs, forgetAgency,
     stop: () => { if (refreshTimer) clearInterval(refreshTimer); refreshTimer = null; }
   };
 }
 
-module.exports = { createLive, configFromEnv, parseLiveQuery, OPERATORS };
+// Login/parolni tekshirish: operatorning o'z kirish formasi orqali bir marta kiriladi (sessiya saqlanmaydi).
+// Natija: { ok: true } yoki { ok: false, error: auth_failed | no_form | verification_required | unreachable | unsupported }
+async function verifyLogin(op, creds, { timeoutMs = 30000, fetchImpl } = {}) {
+  const adapter = op && SEARCHABLE_PLATFORMS.has(op.adapter || 'samo') ? adapterOf(op) : null;
+  if (!adapter || typeof adapter.logon !== 'function') return { ok: false, error: 'unsupported' };
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    await adapter.logon(op, creds, ctrl.signal, fetchImpl);
+    return { ok: true };
+  } catch (error) {
+    const code = error && error.code;
+    if (code === 'LIVE_AUTH_FAILED') return { ok: false, error: 'auth_failed' };
+    if (code === 'LIVE_AUTH_NO_FORM') return { ok: false, error: 'no_form' };
+    if (code === 'LIVE_VERIFICATION_REQUIRED') return { ok: false, error: 'verification_required' };
+    return { ok: false, error: 'unreachable' };
+  } finally { clearTimeout(timer); }
+}
+
+module.exports = { createLive, configFromEnv, parseLiveQuery, verifyLogin, OPERATORS, SEARCHABLE_PLATFORMS };

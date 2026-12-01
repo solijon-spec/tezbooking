@@ -27,6 +27,7 @@
   }
   const post = (path, body) => request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
+  let adminUrl = '';
   async function find() {
     const candidates = [];
     if (global.TEZBOOKING_API) candidates.push(String(global.TEZBOOKING_API).replace(/\/$/, ''));
@@ -39,7 +40,12 @@
         const resp = await fetch(b + '/api/health', { signal: ctrl.signal, cache: 'no-store' });
         clearTimeout(timer);
         const info = resp.ok ? await resp.json() : null;
-        if (info && info.service === 'tezbooking-ai' && info.bookings) { base = b; return true; }
+        if (info && info.service === 'tezbooking-ai' && info.bookings) {
+          base = b;
+          // "Admin" tugmasi: faqat nisbiy yo'l (/admin) yoki http(s) manzil
+          adminUrl = typeof info.admin === 'string' && /^(\/[\w/-]*|https?:\/\/[^\s"'<>]+)$/.test(info.admin) ? info.admin : '';
+          return true;
+        }
       } catch (e) { /* keyingi manzil */ }
     }
     return false;
@@ -69,6 +75,7 @@
   global.TezSync = {
     find,
     online: () => base != null,
+    adminUrl: () => (adminUrl && adminUrl[0] === '/' ? (base || '') + adminUrl : adminUrl),
     sameOrigin: () => base === '',          // login (cookie) faqat sayt server orqali ochilganda ishlaydi
     request, post,
     list: () => request('/api/bookings').then(d => d.bookings || []),

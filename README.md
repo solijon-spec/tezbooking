@@ -317,6 +317,37 @@ Doimiy navbat scheduler orqali ishlaydi: global va operator bo'yicha parallelizm
 
 Fazaviy tekshiruvlar `npm test` orqali bajariladi. Scheduler hozir bitta jarayon va SQLite muhitiga mo'ljallangan; bir nechta server nusxasi, uzoq muddatli lease nazorati va haqiqiy adapterlarning tarmoq xavfsizligi Phase 4 uchun qo'shimcha arxitektura hamda sinovni talab qiladi.
 
+### Tur firmalarning o'z operator kabinetlari (admin panel → Operatorlar)
+
+Har bir tur firmaning operatorlar bilan o'z shartnomasi va kabinet logini bor. Admin uni firmaga ulaydi:
+
+1. **Admin → Operatorlar → Yangi operator qo'shish** (kerak bo'lsa): nomi va kabinet manzili.
+   - **SAMO-Tour** sayti (`…/search_tour`, `…/cl_refer`) — darhol qidiruvga ulanadi (bitta ulagich hammasiga).
+   - **Boshqa tizim** — avtomatik qidiruv yo'q (ulagich yozilmaguncha): firma uchun havola va login saqlanadi, agent saytga o'zi kiradi.
+   - Sukut bo'yicha faqat firma logini bilan qidiriladi; «Ochiq qidiruvni yoqish» — loginsiz hamma uchun.
+2. **Admin → Tur firmalar → «Operatorlar»** → operator, kabinet logini va paroli → **Saqlash va tekshirish**
+   (operator saytida bir marta kiriladi: «Kirildi ✓» yoki sabab — noto'g'ri parol, sayt javob bermadi, robot tekshiruvi).
+3. Firma saytga kirib qidirganda shu operator **firmaning o'z kabineti** orqali qidiriladi (shartnoma narxlari); filtrda
+   «sizning kabinetingiz» deb yoziladi. Bu natijalar boshqa firmalarga va mehmonlarga ko'rinmaydi (alohida kesh va sessiya).
+   Tarifi faol bo'lmagan firma umumiy natijalarni ko'radi.
+
+Xavfsizlik: parol bazada AES-256-GCM bilan shifrlangan (`server/secret-box.js`; kalit `OPERATOR_SECRET_KEY` yoki
+`data/operator-secret.key`), API javobiga, logga va panelga hech qachon qaytmaydi. Noto'g'ri deb tasdiqlangan parol qidiruvda
+ishlatilmaydi (operator hisobni bloklamasin). Kalit faylini baza zaxirasi bilan birga xavfsiz joyda saqlang.
+`.env` dagi `OPERATOR_<ID>_LOGIN/_PASSWORD` avvalgidek ishlaydi (umumiy natijalar uchun).
+
+### Admin panelni internetga chiqarish (serverda)
+
+Saytda yuqorida **«Admin panel»** tugmasi bor (manzil serverdan keladi). Serverda bir marta:
+
+```sh
+cd ~/tezbooking && git pull && sudo bash deploy/update.sh && sudo bash deploy/open-admin.sh
+```
+
+`deploy/open-admin.sh`: HTTPS va kamida 12 belgili `ADMIN_PASSWORD` bo'lmasa to'xtaydi; zaxira oladi; `ADMIN_PORT=0`
+(admin — `https://<domen>/admin`), `COOKIE_SECURE=1`; nginx'da admin va tur firmalar yo'llarini ochadi (Owner konsoli yopiq qoladi);
+`nginx -t` xato bersa — hammasini qaytaradi.
+
 ### Agentlarni admin paneldan boshqarish
 
 **Admin panel → Agentlar** (`http://localhost:3001/#agents`) — xuddi shu Main Agent, navbat va ishchilar, lekin kirish **admin paroli** bilan (alohida Owner paroli shart emas). API: `/api/admin/agents/*` (Owner API'ning o'zi, admin sessiyasi bilan; `/login`, `/logout` yopiq, o'zgartiruvchi so'rovlarda Origin tekshiriladi).

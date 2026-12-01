@@ -19,7 +19,17 @@
   const BY = { admin: 'admin', site: 'sayt', import: 'brauzerdan ko\'chirildi' };
   const PROVIDER = { demo: 'Demo', manual: 'Qo\'lda (bank / naqd)', payme: 'Payme', click: 'Click' };
   const PAY_STATUS = { pending: ['wait', 'Kutilmoqda'], paid: ['ok', 'To\'langan'], cancelled: ['off', 'Bekor qilingan'] };
-  const TABS = [['overview', 'Umumiy'], ['agencies', 'Tur firmalar'], ['payments', 'To\'lovlar'], ['tariffs', 'Tariflar'], ['bookings', 'Bronlar'], ['agents', 'Agentlar'], ['security', 'Xavfsizlik']];
+  const TABS = [['overview', 'Umumiy'], ['agencies', 'Tur firmalar'], ['operators', 'Operatorlar'], ['payments', 'To\'lovlar'], ['tariffs', 'Tariflar'], ['bookings', 'Bronlar'], ['agents', 'Agentlar'], ['security', 'Xavfsizlik']];
+  // Operator kabinetlari (server/operators.js): firmaning o'z login/paroli — parol panelga hech qachon qaytmaydi
+  const PLATFORM = { samo: 'SAMO-Tour', pegas: 'Pegas', asialuxe: 'Asialuxe', other: 'Boshqa tizim' };
+  const LINK_ST = { pending: ['wait', 'Tekshirilmagan'], ok: ['ok', 'Kirildi ✓'], failed: ['off', 'Kirib bo\'lmadi'], manual: ['past', 'Faqat havola'] };
+  const LINK_ERR = {
+    auth_failed: 'Login yoki parol noto\'g\'ri. Qidiruvda ishlatilmaydi (operator hisobni bloklamasin) — to\'g\'risini kiriting.',
+    no_form: 'Saytda SAMO kirish formasi topilmadi — manzil yoki platforma noto\'g\'ri bo\'lishi mumkin.',
+    verification_required: 'Operator sayti «robot emasman» tekshiruvini so\'radi — avtomatik kirib bo\'lmaydi.',
+    unreachable: 'Operator sayti javob bermadi. Keyinroq qayta tekshiring.',
+    key_lost: 'Saqlangan parolni ochib bo\'lmadi (shifrlash kaliti almashgan). Parolni qayta kiriting.'
+  };
   const ERR = {
     bad_login: 'Login 3–32 belgi bo\'lsin: lotin harflari, raqamlar, nuqta, chiziqcha.',
     login_taken: 'Bu login band. Boshqasini yozing.', bad_name: 'Firma nomini yozing.', bad_price: 'Narx noto\'g\'ri.',
@@ -31,7 +41,11 @@
     bad_command: 'Topshiriq matnini yozing.', bad_settings: 'Sozlamalar noto\'g\'ri (ruxsat etilgan oraliqdan tashqarida).',
     bad_website: 'Operator ma\'lumotlari noto\'g\'ri (faqat HTTPS manzil).', invalid_task_transition: 'Bu vazifani endi bekor qilib bo\'lmaydi.',
     idempotency_conflict: 'Bu topshiriq allaqachon yuborilgan.', origin_rejected: 'So\'rov rad etildi (boshqa manzildan).',
-    llm_key_missing: 'AI tahlilchi uchun serverda API kaliti yo\'q.', llm_provider_error: 'AI tahlilchi javob bermadi.', llm_timeout: 'AI tahlilchi javobi kechikdi.'
+    llm_key_missing: 'AI tahlilchi uchun serverda API kaliti yo\'q.', llm_provider_error: 'AI tahlilchi javob bermadi.', llm_timeout: 'AI tahlilchi javobi kechikdi.',
+    // Operatorlar
+    bad_url: 'Manzil noto\'g\'ri: https:// bilan boshlanadigan operator sayti kerak.', bad_platform: 'Platformani tanlang.',
+    duplicate_site: 'Bu sayt katalogda allaqachon bor.', bad_operator: 'Operatorni tanlang.', bad_password: 'Parolni kiriting.',
+    operators_disabled: 'Operator kabinetlari o\'chiq: serverda shifrlash kaliti bilan muammo (terminal xabarini ko\'ring).', not_found: 'Topilmadi. Sahifa yangilandi.'
   };
   // Agent vazifasi, operator integratsiyasi va ishchi holatlari: [rang klassi, matn]
   const TASK_ST = {
@@ -68,7 +82,8 @@
     tab: 'overview', stats: null, bookings: [], agencies: [], payments: [], tariffs: [], today: '',
     bq: '', bstatus: 'active', bproduct: '', aq: '', afilter: 'all', pfilter: 'pending', busy: false,
     ag: { data: null, error: '', draft: '', clarify: null, oq: '' },  // Agentlar bo'limi
-    sec: null                                                       // Xavfsizlik bo'limi
+    sec: null,                                                      // Xavfsizlik bo'limi
+    ops: null, opsError: ''                                         // Operatorlar katalogi
   };
   let es = null, agEs = null;
   let siteUrl = '/';                 // sayt manzili (admin alohida portda bo'lsa — http://localhost:3000)
@@ -227,7 +242,7 @@
     const v = document.getElementById('view');
     const keepFocus = document.activeElement && document.activeElement.id;
     const caret = keepFocus && document.activeElement.selectionStart;
-    v.innerHTML = { overview: viewOverview, agencies: viewAgencies, payments: viewPayments, tariffs: viewTariffs, bookings: viewBookings, agents: viewAgents, security: viewSecurity }[state.tab]();
+    v.innerHTML = { overview: viewOverview, agencies: viewAgencies, operators: viewOperators, payments: viewPayments, tariffs: viewTariffs, bookings: viewBookings, agents: viewAgents, security: viewSecurity }[state.tab]();
     // Qidiruv maydonida (va agent topshirig'ida) yozish davom etsin
     if (keepFocus) {
       const el = document.getElementById(keepFocus);
@@ -332,6 +347,7 @@
             <select class="input input-sm" name="tariff" aria-label="Tarif">${tariffOpts}</select>
             <button class="btn btn-sm" type="submit">Tarif berish</button>
           </form>
+          <button type="button" class="btn btn-sm" data-do="agencyOps" data-id="${a.id}" title="Firmaning operator kabinetlari (login va parol)">Operatorlar${a.operators && a.operators.n ? ` <span class="count">${a.operators.n}</span>` : ''}${a.operators && a.operators.failed ? ` <span class="ad-status ad-s-off">${a.operators.failed} xato</span>` : ''}</button>
           <button type="button" class="btn btn-sm" data-do="editAgency" data-id="${a.id}">Tahrirlash</button>
           <button type="button" class="btn btn-sm" data-do="resetPw" data-id="${a.id}">Yangi parol</button>
           ${a.status === 'blocked'
@@ -342,6 +358,97 @@
     }).join('')}</tbody>
   </table></div>`}
 </section>`;
+  }
+
+  // ---------- Operatorlar katalogi (server/operators.js) ----------
+  const opStatus = (op) => (!op.enabled ? ['past', 'O\'chirilgan']
+    : op.searchable ? (op.loginOnly ? ['ok', 'Qidiruvda · firma logini bilan'] : ['ok', 'Qidiruvda · ochiq + firma logini'])
+      : ['past', 'Faqat havola (avtomatik qidiruv yo\'q)']);
+  function viewOperators() {
+    if (state.opsError) return `<section class="card ad-table-card"><p class="ad-error">${esc(state.opsError)}</p></section>`;
+    const list = state.ops;
+    if (!list) return '<section class="card ad-table-card"><p class="muted">Yuklanmoqda…</p></section>';
+    return `
+<section class="card ad-table-card" aria-labelledby="h-opnew">
+  <h1 id="h-opnew" class="h2">Yangi operator qo'shish</h1>
+  <p class="hint">Operatorning agentlik kabineti manzilini kiriting. <b>SAMO-Tour</b> saytlari (manzilida odatda <code>search_tour</code> yoki <code>cl_refer</code> bo'ladi)
+    darhol qidiruvga ulanadi: firmaga login/parol berilgach, qidiruv o'sha firmaning kabineti orqali ishlaydi.
+    <b>Boshqa tizim</b> — avtomatik qidiruv hali yo'q: firma uchun sayt havolasi va login saqlanadi, agent operator saytiga o'zi kiradi.</p>
+  <form class="ad-grid-form" data-form="addOperator" autocomplete="off">
+    <label><span class="label">Operator nomi *</span><input class="input input-sm" name="name" required minlength="2" maxlength="60" placeholder="masalan: Sun Way Tour"></label>
+    <label><span class="label">Kabinet manzili *</span><input class="input input-sm" name="url" type="url" required pattern="https://.+" placeholder="https://online.operator.uz/search_tour"></label>
+    <label><span class="label">Platforma</span><select class="input input-sm" name="platform"><option value="samo">SAMO-Tour (avtomatik qidiruv)</option><option value="other">Boshqa tizim (faqat havola)</option></select></label>
+    <label class="check" title="Operator saytida loginsiz ochiq qidiruv bo'lsa — barcha firmalar va mehmonlar uchun ham qidiriladi"><input type="checkbox" name="open"><span>Ochiq qidiruv (loginsiz, hamma uchun)</span></label>
+    <button class="btn btn-dark" type="submit">Qo'shish</button>
+  </form>
+</section>
+<section class="card ad-table-card" aria-labelledby="h-ops">
+  <h2 id="h-ops" class="h2">Operatorlar <span class="count">${list.length}</span></h2>
+  <p class="hint">Firmaga operator ulash: <a href="#agencies">Tur firmalar</a> → «Operatorlar» tugmasi. Kodga kiritilgan operatorlarni o'chirib bo'lmaydi.</p>
+  <div class="ad-scroll"><table class="ad-table">
+    <thead><tr><th>Operator</th><th>Platforma</th><th>Holat</th><th class="num">Ulangan firmalar</th><th><span class="sr-only">Amallar</span></th></tr></thead>
+    <tbody>${list.map(op => {
+      const st = opStatus(op);
+      return `
+      <tr class="${op.enabled ? '' : 'is-off'}">
+        <td data-th="Operator"><b>${esc(op.name)}</b>${op.site ? `<a class="hint ad-sub" href="${esc(op.site)}" target="_blank" rel="noopener noreferrer">${esc(op.site)}</a>` : ''}</td>
+        <td data-th="Platforma">${esc(PLATFORM[op.platform] || op.platform)}${op.builtin ? '<span class="hint ad-sub">kodda</span>' : ''}</td>
+        <td data-th="Holat"><span class="ad-status ad-s-${st[0]}">${esc(st[1])}</span></td>
+        <td data-th="Ulangan firmalar" class="num">${op.agencies}</td>
+        <td class="ad-actions">${op.builtin ? '' : `
+          <button type="button" class="btn btn-sm" data-do="opToggle" data-id="${esc(op.id)}">${op.enabled ? 'O\'chirish' : 'Yoqish'}</button>
+          ${op.searchable || !op.enabled ? `<button type="button" class="btn btn-sm" data-do="opOpen" data-id="${esc(op.id)}">${op.loginOnly ? 'Ochiq qidiruvni yoqish' : 'Faqat firma logini bilan'}</button>` : ''}
+          <button type="button" class="btn btn-sm ad-danger" data-do="opDelete" data-id="${esc(op.id)}">Katalogdan olib tashlash</button>`}
+        </td>
+      </tr>`;
+    }).join('')}</tbody>
+  </table></div>
+</section>`;
+  }
+
+  // Tekshiruv natijasi (dialog tepasidagi xabar, HTML)
+  function checkNote(c) {
+    if (!c) return '';
+    if (c.status === 'ok') return '<b>' + esc(c.name) + ': kirildi ✓</b> Firma qidirganda bu operator uning kabineti orqali qidiriladi.';
+    if (c.status === 'failed') return '<b>' + esc(c.name) + ': kirib bo\'lmadi.</b> ' + esc(LINK_ERR[c.error] || c.error);
+    return esc(c.name) + ': saqlandi.';
+  }
+
+  // Firmaning operator kabinetlari: ulash (login + parol), tekshirish, uzish
+  async function showAgencyOps(a, note) {
+    if (!state.ops) await loadOps();
+    const r = await act(() => api('/agencies/operators?id=' + encodeURIComponent(a.id)));
+    if (!r) return;
+    const links = r.connections;
+    const linked = new Set(links.map(c => c.operatorId));
+    const options = (state.ops || []).filter(op => op.enabled).map(op =>
+      `<option value="${esc(op.id)}">${esc(op.name)}${op.searchable ? '' : ' — faqat havola'}${linked.has(op.id) ? ' (ulangan — yangilash)' : ''}</option>`).join('');
+    dialog(`
+      <div class="row-between"><h2 id="dlg-title" class="h2">${esc(a.name)}: operatorlar</h2><button type="button" class="btn btn-sm" data-close>Yopish</button></div>
+      <p class="muted">Firmaning <b>o'z</b> kabinet logini va paroli. Qidiruvda shu operator firmaning kabineti orqali qidiriladi (uning shartnoma narxlari),
+        natijalar faqat shu firmaga ko'rinadi. Parol shifrlangan holda saqlanadi va bu yerda qayta ko'rsatilmaydi.</p>
+      ${note ? `<div class="card ad-notice">${note}</div>` : ''}
+      ${links.length ? `<div class="ad-scroll"><table class="ad-table">
+        <thead><tr><th>Operator</th><th>Login</th><th>Holat</th><th><span class="sr-only">Amallar</span></th></tr></thead>
+        <tbody>${links.map(c => {
+          const st = LINK_ST[c.status] || ['past', c.status];
+          return `<tr>
+            <td data-th="Operator"><b>${esc(c.name)}</b>${c.site ? `<a class="hint ad-sub" href="${esc(c.site)}" target="_blank" rel="noopener noreferrer">Saytni ochish</a>` : ''}</td>
+            <td data-th="Login"><code>${esc(c.login)}</code></td>
+            <td data-th="Holat"><span class="ad-status ad-s-${st[0]}">${esc(st[1])}</span>${c.error ? `<span class="hint ad-sub">${esc(LINK_ERR[c.error] || c.error)}</span>` : ''}${c.checkedAt ? `<span class="hint ad-sub">tekshirildi: ${esc(stamp(c.checkedAt))}</span>` : ''}</td>
+            <td class="ad-actions">
+              ${c.searchable ? `<button type="button" class="btn btn-sm" data-do="linkCheck" data-id="${a.id}" data-op="${esc(c.operatorId)}">Tekshirish</button>` : ''}
+              <button type="button" class="btn btn-sm ad-danger" data-do="linkRemove" data-id="${a.id}" data-op="${esc(c.operatorId)}">Uzish</button>
+            </td></tr>`;
+        }).join('')}</tbody></table></div>` : '<p class="ad-empty muted">Hali operator ulanmagan.</p>'}
+      <h3 class="h2" style="font-size:16px;margin-top:16px">Operator ulash yoki loginni yangilash</h3>
+      <form class="ad-form" data-form="linkOp" data-id="${a.id}" autocomplete="off">
+        <label><span class="label">Operator</span><select class="input" name="operatorId" required>${options}</select></label>
+        <label><span class="label">Kabinet logini</span><input class="input" name="login" required maxlength="200" autocomplete="off"></label>
+        <label><span class="label">Kabinet paroli</span><input class="input" name="password" type="password" maxlength="200" autocomplete="new-password" placeholder="ulangan operatorda bo'sh qoldirsangiz — eski parol qoladi"></label>
+        <p class="hint">Saqlangach login operator saytida bir marta tekshiriladi (operator saytiga kirish urinishi yuboriladi).</p>
+        <div class="btn-row"><button class="btn btn-dark" type="submit">Saqlash va tekshirish</button></div>
+      </form>`, true);
   }
 
   // ---------- Xavfsizlik (server/security.js) ----------
@@ -776,6 +883,30 @@ ${(s.watch || []).length ? `
     if (what === 'csv') return exportCsv();
     if (what === 'history' && booking) return showHistory(booking);
     if (what === 'editAgency' && agency) return editAgency(agency);
+    // ---- Operatorlar ----
+    if (what === 'agencyOps' && agency) return showAgencyOps(agency);
+    if (what === 'linkCheck' || what === 'linkRemove') {
+      const a = agency, opId = btn.dataset.op;
+      if (!a) return;
+      if (what === 'linkRemove' && !confirm(a.name + ': operator uzilsinmi?\nLogin va parol o\'chiriladi, qidiruvda bu operator firmaning kabineti orqali qidirilmaydi.')) return;
+      btn.disabled = true;
+      btn.textContent = what === 'linkCheck' ? 'Tekshirilmoqda…' : btn.textContent;
+      const r = await act(() => api(what === 'linkCheck' ? '/agencies/operators/check' : '/agencies/operators/disconnect', { id: a.id, operatorId: opId }));
+      if (r) { await showAgencyOps(a, what === 'linkCheck' ? checkNote(r.connection) : ''); load(); }
+      else btn.disabled = false;
+      return;
+    }
+    const op = state.ops && state.ops.find(o => o.id === id);
+    if ((what === 'opToggle' || what === 'opOpen' || what === 'opDelete') && op) {
+      if (what === 'opDelete' && !confirm(op.name + ' katalogdan olib tashlansinmi?\n' + (op.agencies ? op.agencies + ' ta firmaning shu operator uchun logini ham o\'chiriladi.' : ''))) return;
+      if (what === 'opOpen' && op.loginOnly && !confirm(op.name + ': ochiq qidiruv yoqilsinmi?\nOperator saytida loginsiz qidiruv bo\'lsa, barcha firmalar va mehmonlar natijasida chiqadi (operator saytiga so\'rovlar ko\'payadi).')) return;
+      btn.disabled = true;
+      const r = await act(() => (what === 'opDelete' ? api('/operators/delete', { id })
+        : api('/operators/update', what === 'opToggle' ? { id, enabled: !op.enabled } : { id, open: op.loginOnly })));
+      btn.disabled = false;
+      if (r) { toast(what === 'opDelete' ? op.name + ' olib tashlandi.' : 'Saqlandi.'); loadOps(); }
+      return;
+    }
     // Agentlar
     const agTask = state.ag.data && (state.ag.data.tasks || []).find(t => t.id === id);
     if (what === 'agOffers' && agTask) return showOffers(agTask);
@@ -907,6 +1038,34 @@ ${(s.watch || []).length ? `
       r = await act(() => api('/tariffs', { id: form.dataset.id, price: Number(data.price), active: !!data.active }));
       if (r) toast(tariffName(r.months) + ' tarif saqlandi.');
     }
+    if (kind === 'addOperator') {
+      const res = await act(() => api('/operators', { name: data.name, url: data.url, platform: data.platform, open: !!data.open }));
+      if (submit) submit.disabled = false;
+      if (res) {
+        form.reset();
+        // Fokus formada qolsa, avtomatik qayta chizish (editing) ro'yxatni yangilamaydi
+        if (document.activeElement) document.activeElement.blur();
+        toast(res.operator.name + ' qo\'shildi. Endi firmalarga login/parolini ulang (Tur firmalar → Operatorlar).');
+        loadOps();
+      }
+      return;
+    }
+    if (kind === 'linkOp') {
+      const a = state.agencies.find(x => x.id === form.dataset.id);
+      const saved = a && await act(() => api('/agencies/operators/connect', { id: a.id, operatorId: data.operatorId, login: data.login, password: data.password || '' }));
+      let note = '';
+      if (saved) {
+        if (submit) submit.textContent = 'Tekshirilmoqda…';
+        const checked = saved.connection.searchable
+          ? await act(() => api('/agencies/operators/check', { id: a.id, operatorId: data.operatorId }))
+          : null;
+        note = checked ? checkNote(checked.connection)
+          : 'Saqlandi. Bu operatorda avtomatik qidiruv yo\'q — firma agenti operator saytiga shu login bilan o\'zi kiradi.';
+        await showAgencyOps(a, note);
+        load();
+      } else if (submit) submit.disabled = false;
+      return;
+    }
     if (kind === 'ban') {
       const res = await act(() => api('/security/ban', { ip: data.ip.trim(), minutes: Number(data.minutes), reason: data.reason || 'qo\'lda' }));
       if (submit) submit.disabled = false;
@@ -962,6 +1121,7 @@ ${(s.watch || []).length ? `
       state.agencies = ag.agencies; state.payments = pay.payments; state.tariffs = tar.tariffs;
       if (state.tab === 'agents') return loadAgents();
       if (state.tab === 'security') return loadSecurity();
+      if (state.tab === 'operators') return loadOps();
       if (!editing()) draw();
     } catch (err) {
       if (err.status === 401) showLogin('Sessiya tugadi, qayta kiring.');
@@ -1008,7 +1168,20 @@ ${(s.watch || []).length ? `
   function route() {
     const h = location.hash.slice(1);
     state.tab = TABS.some(t => t[0] === h) ? h : 'overview';
-    if (document.getElementById('view')) { draw(); if (state.tab === 'agents') loadAgents(); if (state.tab === 'security') loadSecurity(); }
+    if (document.getElementById('view')) { draw(); if (state.tab === 'agents') loadAgents(); if (state.tab === 'security') loadSecurity(); if (state.tab === 'operators') loadOps(); }
+  }
+  // Operatorlar katalogi (Operatorlar bo'limi va firma oynasidagi ro'yxat uchun)
+  async function loadOps() {
+    try {
+      const r = await api('/operators');
+      state.ops = r.operators; state.opsError = '';
+    } catch (err) {
+      if (err.status === 401) { showLogin('Sessiya tugadi, qayta kiring.'); return; }
+      state.opsError = ERR[err.code] || (err.status === 404 || !err.status
+        ? 'Operatorlar bo\'limi faqat server bilan ishlaydi (onlayn demo versiyada yo\'q).'
+        : 'Operatorlarni yuklab bo\'lmadi: ' + (err.code || err.message));
+    }
+    if (state.tab === 'operators' && document.getElementById('view') && !editing()) draw();
   }
   window.addEventListener('hashchange', route);
 

@@ -126,7 +126,35 @@ const MIGRATIONS = [
      kind        TEXT NOT NULL,
      detail      TEXT
    );
-   CREATE INDEX security_events_at ON security_events(at);`
+   CREATE INDEX security_events_at ON security_events(at);`,
+  // 4: operatorlar katalogi (admin qo'shgan operatorlar) va har bir tur firmaning o'z operator kabinetlari.
+  //    Kodga kiritilgan operatorlar (server/live/index.js → OPERATORS) bu jadvalga yozilmaydi.
+  //    Parol faqat shifrlangan holda (server/secret-box.js, AES-256-GCM); ochiq matn bazaga tushmaydi.
+  `CREATE TABLE operators (
+     id          TEXT PRIMARY KEY,                -- a-z, 0-9, "-" (masalan: c-sunmar)
+     name        TEXT NOT NULL,
+     platform    TEXT NOT NULL,                   -- samo | other
+     site_url    TEXT NOT NULL,                   -- agent ochadigan sayt (kabinet)
+     search_url  TEXT,                            -- samo: .../search_tour
+     login_only  INTEGER NOT NULL DEFAULT 1,      -- 1: faqat agentlik logini bilan qidiriladi; 0: ochiq qidiruv hamma uchun
+     enabled     INTEGER NOT NULL DEFAULT 1,
+     color       TEXT,
+     created_at  INTEGER NOT NULL,
+     updated_at  INTEGER NOT NULL
+   );
+   CREATE TABLE agency_operators (
+     agency_id   TEXT NOT NULL REFERENCES agencies(id) ON DELETE CASCADE,
+     operator_id TEXT NOT NULL,
+     login       TEXT NOT NULL,
+     secret      TEXT NOT NULL,                   -- shifrlangan parol
+     status      TEXT NOT NULL DEFAULT 'pending', -- pending | ok | failed | manual
+     error       TEXT,                            -- auth_failed | unreachable | no_form | verification_required | key_lost
+     checked_at  INTEGER,
+     created_at  INTEGER NOT NULL,
+     updated_at  INTEGER NOT NULL,
+     PRIMARY KEY (agency_id, operator_id)
+   );
+   CREATE INDEX agency_operators_op ON agency_operators(operator_id);`
 ];
 
 const PRODUCTS = ['tour', 'hotel', 'flight'];

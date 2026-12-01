@@ -322,8 +322,15 @@ const accounts = require('./accounts').createAccounts({
 });
 const bookingsApi = require('./bookings').createBookingsApi({ db, sendJson, readBody, accounts, clientIp });
 accounts.setNotify(bookingsApi.notify);
-const live = require('./live').createLive({ sendJson, clientIp }); // operatorlardan haqiqiy narxlar
-const adminApi = require('./admin').createAdminApi({ db, sendJson, readBody, notify: bookingsApi.notify, password: process.env.ADMIN_PASSWORD || '', accounts, shield });
+// Operatorlardan haqiqiy narxlar. Admin qo'shgan operatorlar (server/operators.js) ham qidiruvga kiradi
+let operatorLinks = null;
+const live = require('./live').createLive({ sendJson, clientIp, extraOperators: () => (operatorLinks ? operatorLinks.extraOperators() : []) });
+// Tur firmalarning o'z operator kabinetlari (login + shifrlangan parol). Kalit: OPERATOR_SECRET_KEY yoki data/operator-secret.key
+try {
+  const box = require('./secret-box').createSecretBox({ keyFile: path.join(path.dirname(DB_FILE), 'operator-secret.key') });
+  operatorLinks = require('./operators').createOperatorLinks({ db, box, live, accounts });
+} catch (e) { console.error('[operators] shifrlash kaliti bilan muammo — operator kabinetlari o\'chiq:', e.message); }
+const adminApi = require('./admin').createAdminApi({ db, sendJson, readBody, notify: bookingsApi.notify, password: process.env.ADMIN_PASSWORD || '', accounts, shield, operators: operatorLinks });
 // Telegram bot (TELEGRAM_BOT_TOKEN bo'lsa): tur agentliklar uchun kanalga post tayyorlaydi (server/telegram/bot.js)
 let telegramBot = null;
 if ((process.env.TELEGRAM_BOT_TOKEN || '').trim()) {
@@ -390,6 +397,10 @@ const ADMIN_PORT = process.env.ADMIN_PORT === undefined ? PORT + 1 : Number(proc
 const ADMIN_SEPARATE = ADMIN_PORT > 0 && ADMIN_PORT !== PORT;
 const SITE_URL = 'http://localhost:' + PORT;
 const ADMIN_URL = ADMIN_SEPARATE ? 'http://localhost:' + ADMIN_PORT : SITE_URL + '/admin';
+// Saytdagi "Admin" tugmasi: serverda (ADMIN_PORT=0) — shu saytning /admin sahifasi; lokal alohida portda — localhost:3001.
+// ADMIN_PUBLIC_URL bilan aniq manzil berish mumkin (masalan, alohida subdomen).
+const ADMIN_LINK = !adminApi.enabled ? ''
+  : (process.env.ADMIN_PUBLIC_URL || '').trim() || (ADMIN_SEPARATE ? (IS_PROD ? '' : ADMIN_URL) : '/admin');
 
 const runAdmin = (req, res, pathname, url) => {
   if (pathname === '/api/admin/agents' || pathname.startsWith('/api/admin/agents/')) {
@@ -467,7 +478,8 @@ const server = http.createServer((req, res) => {
   }
   if (pathname === '/api/health') {
     return sendJson(res, 200, {
-      service: 'tezbooking-ai', ok: true, hasKey: !!API_KEY, model: CHAT_MODEL, guard: GUARD_ON ? GUARD_MODEL : null, bookings: true, live: true
+      service: 'tezbooking-ai', ok: true, hasKey: !!API_KEY, model: CHAT_MODEL, guard: GUARD_ON ? GUARD_MODEL : null, bookings: true, live: true,
+      admin: ADMIN_LINK    // saytdagi "Admin" tugmasi manzili ('' — admin panel o'chiq)
     });
   }
   if (pathname === '/api/chat') { handleChat(req, res); return; }
@@ -478,11 +490,20 @@ const server = http.createServer((req, res) => {
     if (pathname !== '/js/admin.js') { req.url = '/admin.html'; return serveStatic(req, res); }
   }
   if (pathname.startsWith('/api/live/')) {
-    live.handle(req, res, pathname, url).catch(e => {
+    // Kirgan va tarifi faol firma: ulagan operatorlari uning o'z kabineti orqali qidiriladi (natija faqat unga)
+    const agency = accounts.agencyOf(req);
+    const ctx = { agency: agency && operatorLinks && accounts.isActive(agency) ? operatorLinks.agencyContext(agency.id) : null };
+    live.handle(req, res, pathname, url, ctx).catch(e => {
       console.error('[live] xato:', e.message);
       sendJson(res, 500, { error: 'server' });
     });
     return;
+  }
+  // Firmaning o'zi: qaysi operatorlar ulangan, holati va sayt havolasi (login ko'rinadi, parol — hech qachon)
+  if (pathname === '/api/agency/operators') {
+    const agency = accounts.agencyOf(req);
+    if (!agency) return sendJson(res, 401, { error: 'login_required' });
+    return sendJson(res, 200, { connections: operatorLinks ? operatorLinks.connections(agency.id) : [], active: accounts.isActive(agency) });
   }
   if (pathname === '/api/tariffs' || pathname.startsWith('/api/agency/')) {
     accounts.handle(req, res, pathname).catch(e => {
