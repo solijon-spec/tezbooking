@@ -47,6 +47,10 @@ const ymd = (iso) => iso.replace(/-/g, '');
 const isoFromYmd = (s) => s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6, 8);
 const norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, ' ').trim();
 
+function isVerificationChallenge(body) {
+  return /captchaForm|captcha-wrapper|name=.{0,3}antibot/i.test(String(body || ''));
+}
+
 // SAMO javobi — JavaScript; ichidagi \uXXXX va \/ larni ochish
 function unescapeJs(s) {
   return s.replace(/\\u([0-9a-fA-F]{4})/g, (m, h) => String.fromCharCode(parseInt(h, 16)))
@@ -175,6 +179,9 @@ async function session(op, signal, page) {
   const r = await http(op, pageUrl(op, page), { headers }, signal);
   const cookie = mergeCookies(loggedIn, setCookiesOf(r));
   const html = await r.text();
+  if (isVerificationChallenge(html)) {
+    throw Object.assign(new Error('Supplier requires human verification'), { code: 'LIVE_VERIFICATION_REQUIRED' });
+  }
   // Jo'nash shaharlari va davlatlar sahifaning o'zida: <select name="TOWNFROMINC"> <option value="1853">Ташкент</option>
   const ns = { base: r.url.split('?')[0], cookie, towns: selectOptions(html, 'TOWNFROMINC'), states: selectOptions(html, 'STATEINC'), at: Date.now() };
   sessions.set(sk, ns);
@@ -183,7 +190,11 @@ async function session(op, signal, page) {
 async function samo(op, qs, signal, page) {
   const s = await session(op, signal, page);
   const r = await http(op, s.base + '?' + qs, { headers: { 'User-Agent': UA, 'X-Requested-With': 'XMLHttpRequest', Referer: s.base, Cookie: s.cookie } }, signal);
-  return r.text();
+  const body = await r.text();
+  if (isVerificationChallenge(body)) {
+    throw Object.assign(new Error('Supplier requires human verification'), { code: 'LIVE_VERIFICATION_REQUIRED' });
+  }
+  return body;
 }
 
 // Tanlangan shahardan qaysi davlatlarga tur bor (6 soat keshda)
@@ -593,5 +604,5 @@ async function searchFlights(op, q) {
 
 module.exports = {
   search, searchHotels, searchFlights, parseRows, parseTowns, townKeys, mealCode, seatsCode, seatsOf, COUNTRY_RU, FROM_RU, GDS_RE,
-  logon, authCookie, authStatus, resetAuth, mergeCookies
+  logon, authCookie, authStatus, resetAuth, mergeCookies, isVerificationChallenge
 };

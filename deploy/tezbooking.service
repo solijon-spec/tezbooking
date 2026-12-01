@@ -12,6 +12,11 @@ EnvironmentFile=/etc/tezbooking.env
 ExecStart=/usr/bin/node server/server.js
 Restart=always
 RestartSec=3
+CPUQuota=450%
+MemoryHigh=6G
+MemoryMax=8G
+TasksMax=512
+LimitNOFILE=65535
 
 # Xavfsizlik: kod faqat o'qiladi, yozish faqat ma'lumotlar papkasiga
 NoNewPrivileges=true

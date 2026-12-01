@@ -1,6 +1,5 @@
 'use strict';
-// Fon yangilash: faol qidiruvlar har refreshMs da operatorlardan qayta tortiladi; xato bergan operatorning eski paketlari qoladi;
-// hech kim ko'rmayotgan qidiruv yangilanmaydi.
+// Fon yangilash: faol qidiruvlar operatorlardan qayta tortiladi; xato javobda eski narx ko'rsatilmaydi.
 const test = require('node:test');
 const assert = require('node:assert');
 const { createLive } = require('../server/live/index');
@@ -29,7 +28,7 @@ function setup() {
 }
 const params = { country: 'tr', date: '2026-12-06', nights: '7', adults: '2', window: '3' };
 
-test('active search is re-fetched every 5 minutes; failed operator keeps its previous packages', async () => {
+test('active search is re-fetched every 5 minutes; failed operator does not keep an old price', async () => {
   const s = setup();
   const first = await s.live.search('tours', params);
   assert.deepStrictEqual(first.offers.map(o => o.price).sort(), [1000, 1000]);
@@ -41,22 +40,98 @@ test('active search is re-fetched every 5 minutes; failed operator keeps its pre
   const again = await s.live.search('tours', params);
   const by = Object.fromEntries(again.offers.map(o => [o.opId, o.price]));
   assert.strictEqual(by.kompas, 1001, 'fresh price from the operator');
-  assert.strictEqual(by.centrum, 1000, 'operator failed this time — previous packages kept');
-  assert.strictEqual(again.operators.find(o => o.id === 'centrum').stale, true);
+  assert.strictEqual(by.centrum, undefined, 'failed operator has no stale offer');
+  assert.strictEqual(again.operators.find(o => o.id === 'centrum').status, 'error');
 });
 
-test('search nobody looked at for 30 minutes is not refreshed; agent single-operator cache is refreshed', async () => {
+test('search nobody looked at for 30 minutes is not background-refreshed', async () => {
   const s = setup();
   await s.live.search('tours', params);
   s.tick(31 * MIN);
   assert.strictEqual(await s.live.refreshTick(), 0);
-  const one = await s.live.searchOne('tours', 'kompas', Object.assign({}, params, { date: '2026-12-07' }));
-  assert.strictEqual(one.status, 'ok');
-  assert.strictEqual(one.offers[0].price, 1000);
-  s.next(); s.tick(5 * MIN);
+});
+
+test('agent worker fetches the latest operator price for each task', async () => {
+  const s = setup();
+  const query = Object.assign({}, params, { date: '2026-12-07' });
+  const first = await s.live.searchOne('tours', 'kompas', query);
+  assert.strictEqual(first.status, 'ok');
+  assert.strictEqual(first.offers[0].price, 1000);
+  s.next();
   const before = s.calls.length;
-  assert.ok(await s.live.refreshTick() >= 1);
-  assert.ok(s.calls.length > before);
-  const fresh = await s.live.searchOne('tours', 'kompas', Object.assign({}, params, { date: '2026-12-07' }));
-  assert.strictEqual(fresh.offers[0].price, 1001, 'agent gets the re-fetched package');
+  const fresh = await s.live.searchOne('tours', 'kompas', query);
+  assert.strictEqual(s.calls.length, before + 1, 'same task parameters still query the operator again');
+  assert.strictEqual(fresh.offers[0].price, 1001);
+});
+
+test('fresh page search bypasses cached packages and does not restore old offers after an operator failure', async t => {
+  let calls = 0;
+  let fail = false;
+  let response;
+  const live = createLive({
+    sendJson: (_res, status, body) => { response = { status, body }; },
+    operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }],
+    searches: {
+      tours: async () => {
+        calls++;
+        if (fail) throw Object.assign(new Error('offline'), { name: 'AbortError' });
+        return { offers: [{ opId: 'kompas', hotel: 'H Kompas', checkIn: '2026-12-10', nights: 7, price: 1000, avail: 'ok' }] };
+      },
+      hotels: async () => ({ offers: [] }),
+      flights: async () => ({ offers: [] })
+    },
+    config: { globalConcurrency: 4, operatorConcurrency: 2, maxQueue: 10, perClientRate: 100, globalRate: 100, tourTickets: false },
+    refreshMs: 5 * MIN
+  });
+  t.after(() => live.stop());
+
+  const request = async fresh => {
+    const url = new URL('http://local/api/live/tours?country=tr&date=2026-12-10&nights=7&adults=2&window=0' + (fresh ? '&fresh=1' : ''));
+    await live.handle({ method: 'GET', headers: {}, socket: { remoteAddress: '10.0.0.1' } }, {}, '/api/live/tours', url);
+    return response.body;
+  };
+
+  const first = await request(false);
+  assert.strictEqual(first.offers[0].price, 1000);
+  fail = true;
+  const refreshed = await request(true);
+  assert.strictEqual(calls, 2, 'fresh request reaches the operator instead of using the cache');
+  assert.deepStrictEqual(refreshed.offers, [], 'failed operator results do not fall back to old packages');
+  assert.strictEqual(refreshed.operators[0].status, 'error');
+  const cachedFailure = await request(false);
+  assert.deepStrictEqual(cachedFailure.offers, [], 'the replaced cache no longer contains old packages');
+});
+
+test('operator allowlist constrains public and agent searches and rejects unknown IDs', async t => {
+  const calls = [];
+  const live = createLive({
+    sendJson: () => {},
+    operators: [
+      { id: 'kompas', search: 'https://a.example/search_tour' },
+      { id: 'centrum', search: 'https://b.example/search_tour' }
+    ],
+    searches: {
+      tours: async operator => {
+        calls.push(operator.id);
+        return { offers: [{ opId: operator.id, hotel: 'Hotel', price: 1000, avail: 'ok' }] };
+      },
+      hotels: async () => ({ offers: [] }),
+      flights: async () => ({ offers: [] })
+    },
+    env: { LIVE_ENABLED_OPERATORS: 'KOMPAS' },
+    config: { globalConcurrency: 2, operatorConcurrency: 1, maxQueue: 10, perClientRate: 10, globalRate: 20, tourTickets: false },
+    refreshMs: 0
+  });
+  t.after(() => live.stop());
+
+  const result = await live.search('tours', { country: 'tr', date: '2026-12-06', nights: '7', adults: '2', window: '0' });
+  assert.deepStrictEqual(live.OPERATORS.map(operator => operator.id), ['kompas']);
+  assert.deepStrictEqual(result.operators.map(operator => operator.id), ['kompas']);
+  assert.deepStrictEqual(calls, ['kompas']);
+  await assert.rejects(live.searchOne('tours', 'centrum', { country: 'tr', date: '2026-12-06', nights: '7', adults: '2', window: '0' }), /unknown operator/);
+  assert.throws(() => createLive({
+    sendJson: () => {},
+    operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }],
+    env: { LIVE_ENABLED_OPERATORS: 'unknown' }
+  }), /unknown operator IDs/);
 });

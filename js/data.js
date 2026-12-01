@@ -28,7 +28,7 @@
     { id: 'centrum', name: 'Centrum Holidays', site: 'https://online.centrum-holidays.com/search_tour', sys: 'samo', color: '#6D28D9', f: 1.015 },
     { id: 'prestige', name: 'Prestige', site: 'http://online.uz-prestige.com/', sys: 'samo', color: '#B8860B', f: 1.04 },
     { id: 'asialuxe', name: 'Asialuxe Travel', site: 'https://b2b.asialuxe.uz/login', sys: 'own', color: '#0F766E', f: 1.025 },
-    { id: 'aqua', name: 'Aqua Travel Group', site: 'https://agency.aqua-travelgroup.com/tour-package', sys: 'samo', color: '#0EA5E9', f: 1.0 },
+    { id: 'aqua', name: 'Aqua Travel Group', site: 'https://online.aquatravelplus.com/search_tour', sys: 'samo', color: '#0EA5E9', f: 1.0 },
     { id: 'flykhiva', name: 'FlyKhiva', site: 'https://b2b.flykhiva.travel/search_tour', sys: 'samo', color: '#C2410C', f: 0.985 },
     { id: 'easybooking', name: 'Easybooking', site: 'https://tours.easybooking.uz/search_tour', sys: 'samo', color: '#16A34A', f: 1.01 },
     { id: 'malva', name: 'Malva Tour', site: 'https://malvatouroperator.uz/search_tour', sys: 'samo', color: '#BE185D', f: 1.02 },
@@ -292,8 +292,8 @@
         offer.hotelPrice = price - tp;
       }
       return offer;
-    // Sotilganlar umuman qaytarilmaydi: sotuvi to'xtagan, reysda joy qolmagan (tur uchun), sotilib ketgan yoki bron qilingan
-    }).filter(o => o.avail !== 'stop' && (q.noFlight || o.seats !== 'none') && !isGone(o.key));
+    // Sotuvdan chiqqan yoki reysda joyi qolmagan paketlar ham ko'rsatiladi, lekin bron qilib bo'lmaydi.
+    }).filter(o => !isGone(o.key));
   }
 
   // ---------- Mehmonxona tafsilotlari (demo) ----------
@@ -464,7 +464,6 @@
       const key = [hid, r.opId + '.' + (r.roomKey || hash36(r.room)) + '.' + (r.mealKey || r.meal) + '.' + hash36((r.tour || '') + '/' + (r.dep == null ? '' : r.dep)), dateIso, q.nights, q.adults, (q.childAges || []).join('.'), 1, tailOf(q)].join('|');
       liveKeys.add(key);
       const prev = list.find(o => o.key === key);
-      if (prev && prev.price <= r.price) return;
       const offer = { key, op: OP_BY_ID[r.opId], meal: r.meal, mealRaw: r.mealRaw, room: r.room || 'std', price: r.price,
         avail: r.avail === 'ok' || r.avail === 'few' ? r.avail : 'req', seats: r.seats === 'none' ? 'few' : r.seats, instant: r.avail === 'ok', tour: r.tour, live: true,
         // Paket tarkibi (server/live): reys va chipta narxi, mehmonxona ≈ paket − chipta; GDS paket; tur paket ichidan olingan mehmonxona
@@ -476,7 +475,8 @@
         packagePrice: r.packagePrice > 0 ? r.packagePrice : null,
         // Operator narxi boshqa valyutada (EUR): price — operatorning o'zi o'girgan USD narxi
         opPrice: r.opPrice > 0 ? r.opPrice : null, opCurrency: r.opCurrency || '' };
-      if (prev) list[list.indexOf(prev)] = offer; else list.push(offer);
+      if (prev) list[list.indexOf(prev)] = offer;
+      else list.push(offer);
     });
     if (old) old.at = Date.now();
     live[sig] = entry;
@@ -485,6 +485,13 @@
     return entry;
   }
   const liveEntry = (country, q, dateIso) => live[liveSig(country, q, dateIso)] || null;
+  function clearLive(country, q, dateIso) {
+    const sig = liveSig(country, q, dateIso);
+    if (!live[sig]) return false;
+    delete live[sig];
+    goneVer++;
+    return true;
+  }
   function liveOffersFor(h, q, dateIso) {
     const e = live[liveSig(h.country, q, dateIso)];
     return e && e.offers[h.id] ? e.offers[h.id].filter(o => !isGone(o.key)) : [];
@@ -529,12 +536,19 @@
     liveF[liveFSig(q, dateIso)] = { at: Date.now(), ops: data.operators || [], flights: Object.keys(byKey).map(k => byKey[k]) };
     goneVer++;
   }
+  function clearLiveFlights(q, dateIso) {
+    const sig = liveFSig(q, dateIso);
+    if (!liveF[sig]) return false;
+    delete liveF[sig];
+    goneVer++;
+    return true;
+  }
   const liveFEntry = (q, dateIso) => liveF[liveFSig(q, dateIso)] || null;
   const liveFlights = (q, dateIso) => { const e = liveFEntry(q, dateIso); return e ? e.flights.filter(f => !isGone(f.key)) : []; };
 
   global.TB = { OPS, COUNTRIES, REGIONS, HOTELS, HOTEL_BY_ID, FROM, MEALS, ROOMS, AIRLINES, AIRPORTS, byId, UZS_RATE, date,
     offersFor: (h, q, dateIso) => (h.live ? liveOffersFor(h, q, dateIso) : offersFor(h, q, dateIso)),
     hotFor, flightsFor, isGone, hotelInfo, setBooked, setClock: (fn) => { now = fn; }, OP_BY_ID,
-    live: { set: setLive, entry: liveEntry, hotels: liveHotels, sig: liveSig,
-      setFlights: setLiveFlights, flightEntry: liveFEntry, flights: liveFlights, fsig: liveFSig } };
+    live: { set: setLive, clear: clearLive, entry: liveEntry, hotels: liveHotels, sig: liveSig,
+      setFlights: setLiveFlights, clearFlights: clearLiveFlights, flightEntry: liveFEntry, flights: liveFlights, fsig: liveFSig } };
 })(window);

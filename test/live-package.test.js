@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { createLive } = require('../server/live');
 const { parseLiveQuery } = require('../server/live/validation');
-const { COUNTRY_RU } = require('../server/live/samo');
+const { COUNTRY_RU, isVerificationChallenge } = require('../server/live/samo');
 
 const NOW = Date.parse('2026-11-24T08:00:00Z');
 const D = '2026-12-05';
@@ -32,6 +32,21 @@ test('more departure cities are accepted (Bukhara, Urgench, Namangan ...), unkno
   assert.strictEqual(q('xxx'), null);
 });
 
+test('SAMO verification challenge is reported distinctly instead of being treated as an unsupported country', async () => {
+  const challenge = '(function(){ samo.jQuery("<div class=\\"captcha-wrapper\\"><form id=\\"captchaForm\\"><input name=\\"antibot\\"></form></div>"); })();';
+  assert.strictEqual(isVerificationChallenge(challenge), true);
+  assert.strictEqual(isVerificationChallenge('<div>ordinary search results</div>'), false);
+
+  const { live, result } = makeLive({
+    tours: async () => { throw Object.assign(new Error('Supplier requires human verification'), { code: 'LIVE_VERIFICATION_REQUIRED' }); },
+    hotels: async () => ({ offers: [] }),
+    flights: async () => ({ offers: [] })
+  });
+  await live.handle({ method: 'GET', headers: {}, socket: { remoteAddress: '10.0.0.1' } }, {}, '/api/live/tours',
+    new URL('http://x/api/live/tours?country=tr&date=' + D + '&nights=7&adults=2&window=0'));
+  assert.strictEqual(result().body.operators[0].error, 'verification_required');
+});
+
 test('tour offers get the operator ticket (time, price) and hotel ≈ package − ticket; GDS tours are not matched to charter', async () => {
   let flightQuery = null;
   const { live, result } = makeLive({
@@ -51,6 +66,23 @@ test('tour offers get the operator ticket (time, price) and hotel ≈ package �
   const gds = offers.find(o => o.hotel === 'GDS Hotel');
   assert.strictEqual(gds.gds, true);
   assert.strictEqual(gds.ticket, undefined, 'GDS paketga charter chipta biriktirilmaydi');
+});
+
+test('tour results retain sold-out and no-seat packages but rank bookable offers first', async () => {
+  const { live, result } = makeLive({
+    tours: async () => ({
+      offers: [
+        tourOffer({ hotel: 'Sold Out Hotel', price: 500, avail: 'stop' }),
+        tourOffer({ hotel: 'No Seats Hotel', price: 450, seats: 'none' }),
+        tourOffer({ hotel: 'Available Hotel', price: 900 })
+      ]
+    }),
+    hotels: async () => ({ offers: [] }),
+    flights: async () => ({ offers: [] })
+  }, { tourTickets: false });
+  await live.handle({ method: 'GET', headers: {}, socket: { remoteAddress: '10.0.0.1' } }, {}, '/api/live/tours',
+    new URL('http://x/api/live/tours?country=tr&date=' + D + '&nights=7&adults=2&window=0'));
+  assert.deepStrictEqual(result().body.offers.map(o => o.hotel), ['Available Hotel', 'No Seats Hotel', 'Sold Out Hotel']);
 });
 
 test('hotels: when the operator has no hotel-only search, the hotel is pulled from the tour package', async () => {

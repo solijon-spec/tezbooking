@@ -32,7 +32,7 @@ test('kurort filtri: Antalya butun sohil, Alanya alohida, davlat va Maldiv — f
   assert.ok(destinationMatcher('Fethiye', 'tr')({ city: 'Fethiye', hotel: 'X' }));
 });
 
-test('saralash: sotuvda yo\'q va reysda joy yo\'q chiqmaydi; ovqat, yulduz, so\'m byudjet; eng arzoni birinchi', () => {
+test('saralash: faqat joyi bor va kam joyli takliflar, sotilganlar tashlanadi; ovqat, yulduz, so\'m byudjet', () => {
   const list = [
     offer({ hotel: 'A', price: 1500 }),
     offer({ hotel: 'B', price: 800, avail: 'stop' }),
@@ -40,15 +40,16 @@ test('saralash: sotuvda yo\'q va reysda joy yo\'q chiqmaydi; ovqat, yulduz, so\'
     offer({ hotel: 'D', price: 1000, meal: 'UAI', stars: 5 }),
     offer({ hotel: 'E', price: 600, meal: 'BB' }),
     offer({ hotel: 'F', price: 650, stars: 3 }),
-    offer({ hotel: 'G', price: 500, city: 'Стамбул' })
+    offer({ hotel: 'G', price: 500, city: 'Стамбул' }),
+    offer({ hotel: 'H', price: 700, avail: 'few', seats: 'few' })
   ];
   const all = selectOffers(list, params(), { limit: 30 }).offers.map(o => o.hotel);
-  assert.deepEqual(all, ['E', 'F', 'D', 'A']);
+  assert.deepEqual(all, ['E', 'F', 'H', 'D', 'A']);
   const ai4 = selectOffers(list, params({ mealPlan: 'AI', hotelStars: 4 }), { limit: 30 }).offers.map(o => o.hotel);
-  assert.deepEqual(ai4, ['D', 'A']);
+  assert.deepEqual(ai4, ['H', 'D', 'A']);
   // 12 000 000 so'm / 12 000 = 1000 USD gacha
   const uzs = selectOffers(list, params({ budget: 12000000, currency: 'UZS' }), { uzsRate: 12000, limit: 30 }).offers.map(o => o.hotel);
-  assert.deepEqual(uzs, ['E', 'F', 'D']);
+  assert.deepEqual(uzs, ['E', 'F', 'H', 'D']);
   assert.equal(selectOffers(list, params(), { limit: 2 }).offers.length, 2);
   const none = selectOffers([offer({ city: 'Стамбул' })], params(), { limit: 30 });
   assert.equal(none.offers.length, 0);
@@ -75,8 +76,21 @@ test('taklif formati normalizatordan o\'tadi: uchish, GDS, mavjudlik, chiqish sa
   assert.equal(n.children, 1);
   assert.equal(n.departure, 'TAS → AYT · 2026-12-15 06:40');
   assert.equal(n.gds, true);
+  assert.equal(n.seatAvailability, 'available');
   assert.equal(n.flightIncluded, true);
   assert.equal(n.verificationStatus, 'unverified');
+  const soldOut = normalizeOffer(Object.assign(
+    toAgentOffer(offer({ avail: 'stop', seats: 'none' }), params(), 'https://online.uz.kompastour.com/search_tour'),
+    { operatorName: 'Kompas Tour' }
+  ));
+  assert.equal(soldOut.availability, 'sold_out');
+  assert.equal(soldOut.seatAvailability, 'sold_out');
+  const fewSeats = normalizeOffer(Object.assign(
+    toAgentOffer(offer({ avail: 'few', seats: 'few' }), params(), 'https://online.uz.kompastour.com/search_tour'),
+    { operatorName: 'Kompas Tour' }
+  ));
+  assert.equal(fewSeats.availability, 'available');
+  assert.equal(fewSeats.seatAvailability, 'few_left');
   assert.deepEqual(liveParams(params({ childrenAges: [5, 9], departureAirport: 'skd' })), {
     // ro'yxatdagi shahar — js/cities.js id'si (sayt filtri bilan bir xil kalit)
     country: 'tr', date: params().date, nights: '7', adults: '2', from: 'skd', window: '3', children: '5,9', city: 'antalya'
@@ -181,4 +195,29 @@ test('to\'liq zanjir: 13 ta operator ulanadi, topshiriq navbat orqali takliflar 
   assert.equal(f.service.listWebsites().find(s => s.id === 'malva').lastError, 'timeout');
   // Jurnalda natija yo'qligi sababi
   assert.ok(f.service.listLogs(200).some(l => l.eventType === 'adapter_no_offers_no_country'));
+});
+
+test('live worker automatically loads additional pages up to 800 offers', async (t) => {
+  const f = fixture(t);
+  const offers = Array.from({ length: 900 }, (_, i) => offer({
+    opId: 'easybooking', hotel: 'Antalya Hotel ' + i, city: 'Antalya', price: 700 + i
+  }));
+  const pages = [];
+  const live = {
+    OPERATORS: [OPERATORS.find(op => op.id === 'easybooking')],
+    async searchOne(_kind, _id, query) {
+      pages.push(query.page || 1);
+      if (query.page === 2) return { id: 'easybooking', status: 'ok', offers: offers.slice(300, 900), more: true, next: 3 };
+      return { id: 'easybooking', status: 'ok', offers: offers.slice(0, 300), more: true, next: 2 };
+    }
+  };
+  registerLiveWorkers({ live, service: f.service, workers: f.workers, maxOffers: 900 });
+  const worker = f.workers.get('easybooking');
+  const result = await worker.execute({
+    task: { parameters: params() },
+    signal: new AbortController().signal,
+    log() {}
+  });
+  assert.equal(result.offers.length, 800);
+  assert.deepEqual(pages, [1, 2]);
 });

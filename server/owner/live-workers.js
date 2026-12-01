@@ -10,7 +10,7 @@
  * kirish holati Owner bazasiga yoziladi (websites.auth_status, last_successful_login; parol yozilmaydi).
  *
  * Sayt operatorlari (server/live OPERATORS) bilan Owner bazasidagi operatorlar id'lari: "vietra" -> "vietratour",
- * qolganlari bir xil. Jonli ulagichi yo'q operatorlar (Asialuxe, Pegas, Rezlive, ...) "Ulanmagan" bo'lib qoladi.
+ * qolganlari bir xil. Jonli ulagichi yo'q operatorlar (masalan, Rezlive) "Ulanmagan" bo'lib qoladi.
  */
 
 const { DESTINATIONS, countryCode } = require('../../js/agent-parser.js');
@@ -18,6 +18,7 @@ const { hotelMatcher } = require('../live/hotel-match');
 const { findCity } = require('../../js/cities.js');
 const { hasCredentials } = require('../live/credentials');
 
+const MAX_AGENT_PAGES = 12;
 const SITE_TO_LIVE = {
   aqua: 'aqua', crystalbay: 'crystalbay', kompas: 'kompas', prestige: 'prestige', vietra: 'vietratour',
   fstravel: 'fstravel', kazunion: 'kazunion', centrum: 'centrum', flykhiva: 'flykhiva', easybooking: 'easybooking',
@@ -27,7 +28,7 @@ const SITE_TO_LIVE = {
 };
 // Sekin kabinetlar: navbatdagi umumiy vaqt chegarasidan uzoqroq kutiladi
 const SLOW_TIMEOUT_MS = { pegas: 120000, asialuxe: 180000 };
-const MAX_OFFERS = 600;   // bitta operatordan (service.completeExecution chegarasi 1000)
+const MAX_OFFERS = 800;   // bitta operatordan (service.completeExecution chegarasi 1000)
 
 // Kurort nomi -> operator yozadigan shahar/hudud nomlari (so'z boshi bo'yicha). "Antalya" — butun Antaliya sohili.
 const ALANYA = ['alany', 'алань', 'avsallar', 'авсаллар', 'konakli', 'конаклы', 'okurcalar', 'окурджалар', 'incekum', 'инджекум',
@@ -78,6 +79,8 @@ function destinationMatcher(destination, country) {
 const addDays = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 const hhmm = (m) => String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
 const AVAILABILITY = { ok: 'available', few: 'available', req: 'on_request' };
+const SEAT_AVAILABILITY = { ok: 'available', few: 'few_left', none: 'sold_out' };
+const soldOut = (o) => o.avail === 'stop' || o.seats === 'none';
 
 // Jonli taklif (samo.js) -> agent taklifi (normalize.js kutadigan ko'rinish)
 function toAgentOffer(o, parameters, sourceUrl) {
@@ -98,7 +101,8 @@ function toAgentOffer(o, parameters, sourceUrl) {
     nights: o.nights,
     adults: parameters.adults,
     children: (parameters.childrenAges || []).length,
-    availability: AVAILABILITY[o.avail] || 'unknown',
+    availability: soldOut(o) ? 'sold_out' : AVAILABILITY[o.avail] || 'unknown',
+    seatAvailability: SEAT_AVAILABILITY[o.seats] || 'unknown',
     flightIncluded: true,               // tur paket qidiruvi (search_tour): parvoz paket ichida
     flightIncludedVerified: true,
     departure: [route, when].filter(Boolean).join(' · ') || undefined,
@@ -107,10 +111,12 @@ function toAgentOffer(o, parameters, sourceUrl) {
   };
 }
 
-// Topshiriq bo'yicha saralash: kurort, ovqatlanish, yulduz, byudjet; sotuvda yo'q / reysda joy yo'q — chiqarilmaydi
+// Topshiriq bo'yicha saralash: kurort, ovqatlanish, yulduz, byudjet. Faqat joyi bor (yoki kam qolgan) paketlar qaytariladi —
+// sotuvdan chiqqan / joyi yo'q paketlar tashlanadi (hammasi sotilgan bo'lsa — jurnalda "no_seats").
 function selectOffers(offers, parameters, { uzsRate, limit, cityApplied = false }) {
-  let list = offers.filter(o => o && o.hotel && o.price > 0 && o.avail !== 'stop' && o.seats !== 'none');
-  const soldOut = offers.length > 0 && list.length === 0;   // turlar bor, lekin joy yo'q (mehmonxona yoki reys)
+  let list = offers.filter(o => o && o.hotel && o.price > 0);
+  const allSoldOut = list.length > 0 && list.every(soldOut);
+  list = list.filter(o => !soldOut(o));
   // Operator shaharni o'zi filtrlagan bo'lsa (SAMO TOWNS, Pegas hudud, Asialuxe shahar) — nom bo'yicha qayta saralanmaydi:
   // operator tumanni yozadi ("Султанахмет" — Istanbul), nom bo'yicha saralash ularni tashlab yuborardi
   const matchesPlace = cityApplied ? null : destinationMatcher(parameters.destination, parameters.country);
@@ -131,8 +137,9 @@ function selectOffers(offers, parameters, { uzsRate, limit, cityApplied = false 
   }
   // Qidiruv ±3 kun (saytdagidek); chegara bo'lsa — aynan so'ralgan kundagilar birinchi, keyin eng arzoni
   const offDay = (o) => (o.checkIn === parameters.date ? 0 : 1);
-  list.sort((a, b) => offDay(a) - offDay(b) || a.price - b.price || (a.avail === 'req') - (b.avail === 'req'));
-  return { offers: list.slice(0, limit), placeFiltered, hotelFiltered, soldOut };
+  list.sort((a, b) => offDay(a) - offDay(b) || Number(soldOut(a)) - Number(soldOut(b))
+    || a.price - b.price || (a.avail === 'req') - (b.avail === 'req'));
+  return { offers: list.slice(0, limit), placeFiltered, hotelFiltered, soldOut: allSoldOut };
 }
 
 function liveParams(parameters) {
@@ -159,10 +166,10 @@ function workerError(code) {
 /*
  * Ishchilarni ro'yxatga olish va operatorlarni "ulangan" deb belgilash.
  *   live: createLive() natijasi (searchOne kerak), service: Owner service, workers: worker registry
- *   maxOffers: bitta operatordan nechta eng arzon taklif (1..100), uzsRate: so'm byudjetini USD ga o'tkazish uchun
+ *   maxOffers: bitta operatordan nechta eng arzon taklif (1..800), uzsRate: so'm byudjetini USD ga o'tkazish uchun
  */
-function registerLiveWorkers({ live, service, workers, maxOffers = 200, uzsRate = 0, now = Date.now }) {
-  const limit = Math.max(1, Math.min(MAX_OFFERS, Number(maxOffers) || 200));
+function registerLiveWorkers({ live, service, workers, maxOffers = MAX_OFFERS, uzsRate = 0, now = Date.now }) {
+  const limit = Math.max(1, Math.min(MAX_OFFERS, Number(maxOffers) || MAX_OFFERS));
   const liveOps = new Map((live.OPERATORS || []).map(op => [op.id, op]));
   const known = new Set(service.listWebsites().map(site => site.id));
   const registered = [];
@@ -187,16 +194,51 @@ function registerLiveWorkers({ live, service, workers, maxOffers = 200, uzsRate 
         const parameters = context.task.parameters;
         const started = now();
         if (context.signal.aborted) throw workerError('worker_aborted');
-        const result = await live.searchOne('tours', liveId, liveParams(parameters));
+        const searchParams = liveParams(parameters);
+        let result = await live.searchOne('tours', liveId, searchParams);
         reportAuth(siteId, liveId);
         if (context.signal.aborted) throw workerError('worker_aborted');
         if (result.status === 'error' || result.status === 'busy') throw workerError(result.error || 'upstream_unavailable');
-        const picked = selectOffers(result.offers || [], parameters, { uzsRate, limit, cityApplied: !!result.cityApplied });
-        context.log(result.cached ? 'search_cached' : 'search_done', { recordCount: Math.min(1000, (result.offers || []).length), durationMs: now() - started });
+        const cityApplied = !!result.cityApplied;
+        const offers = Array.isArray(result.offers) ? result.offers.slice() : [];
+        let pageCount = 1;
+        // Joyi bor paketlar soni bo'yicha: sotilganlar chegaraga hisoblanmaydi (keyingi sahifalar olinadi)
+        const bookable = () => offers.reduce((n, o) => n + (o && !soldOut(o) ? 1 : 0), 0);
+        while (result.more && bookable() < limit && pageCount < MAX_AGENT_PAGES) {
+          if (context.signal.aborted) throw workerError('worker_aborted');
+          const page = Number(result.next);
+          if (!Number.isInteger(page) || page < 2 || page > 100) {
+            context.log('search_more_invalid', { page: result.next });
+            break;
+          }
+          try {
+            result = await live.searchOne('tours', liveId, Object.assign({}, searchParams, { op: liveId, page }));
+          } catch (error) {
+            context.log('search_more_failed', { page, errorCode: String(error.code || 'upstream_unavailable').replace(/[^a-z0-9_-]/gi, '').slice(0, 60) });
+            break;
+          }
+          if (result.status === 'error' || result.status === 'busy') {
+            context.log('search_more_failed', { page, errorCode: result.error || 'upstream_unavailable' });
+            break;
+          }
+          if (Array.isArray(result.offers)) offers.push(...result.offers);
+          pageCount += 1;
+        }
+        if (result.more && bookable() < limit && pageCount >= MAX_AGENT_PAGES) {
+          context.log('search_page_limit', { pageCount });
+        }
+        const picked = selectOffers(offers, parameters, { uzsRate, limit, cityApplied });
+        context.log('search_done', {
+          recordCount: Math.min(1000, offers.length),
+          pageCount,
+          durationMs: now() - started
+        });
         // Natija yo'qligi sababi jurnalda: no_country (operator bu davlatga sotmaydi), no_hotel (bu mehmonxona yo'q), empty, closed, ...
         if (!picked.offers.length) {
-          context.log(picked.soldOut ? 'no_seats' : picked.placeFiltered ? 'destination_no_match' : picked.hotelFiltered ? 'hotel_no_match'
+          context.log(picked.placeFiltered ? 'destination_no_match' : picked.hotelFiltered ? 'hotel_no_match' : picked.soldOut ? 'no_seats'
             : result.status === 'ok' ? 'no_match_filters' : 'no_offers_' + String(result.status || 'empty').replace(/[^a-z0-9_-]/gi, ''), {});
+        } else if (picked.soldOut) {
+          context.log('offers_sold_out', { recordCount: picked.offers.length });
         }
         return { offers: picked.offers.map(o => toAgentOffer(o, parameters, operator.search)) };
       }

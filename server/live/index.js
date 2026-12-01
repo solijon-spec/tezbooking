@@ -48,7 +48,8 @@ const OPERATORS = [
   { id: 'kompas', search: 'https://online.uz.kompastour.com/search_tour' },
   { id: 'centrum', search: 'https://online.centrum-holidays.com/search_tour' },
   // anex: 2026-11 dan SAMO emas (yangi Next.js sayt, search_tour 404) — API kaliti bilan ulanadi
-  { id: 'aqua', search: 'https://agency.aqua-travelgroup.com/search_tour' },
+  // Aqua: agentlik kabineti SAMO — online.aquatravelplus.com (agency.aqua-travelgroup.com SAMO emas)
+  { id: 'aqua', search: 'https://online.aquatravelplus.com/search_tour' },
   // loginOnly: ochiq qidiruvi yo'q, faqat agentlik logini bilan (.env: OPERATOR_PEGAS_*, OPERATOR_ASIALUXE_*).
   // Login bo'lsa — sayt, Telegram bot va agentlar qidiruvida; bo'lmasa — hech qayerga ulanmaydi.
   { id: 'pegas', search: 'https://uz.pegast.asia/PackageSearch', adapter: 'pegas', loginOnly: true },
@@ -94,9 +95,20 @@ function configFromEnv(env = process.env) {
   };
 }
 
+function filterEnabledOperators(operators, env) {
+  const raw = String(env.LIVE_ENABLED_OPERATORS || '').trim();
+  if (!raw) return operators.slice();
+  const requested = new Set(raw.split(',').map(id => id.trim().toLowerCase()).filter(Boolean));
+  const known = new Set(operators.map(operator => operator.id));
+  const unknown = [...requested].filter(id => !known.has(id));
+  if (unknown.length) throw new Error('LIVE_ENABLED_OPERATORS contains unknown operator IDs: ' + unknown.join(', '));
+  return operators.filter(operator => requested.has(operator.id));
+}
+
 function safeFailure(error) {
   if (error && (error.code === 'LIVE_QUEUE_FULL')) return { status: 'busy', error: 'busy' };
   if (error && (error.name === 'AbortError' || error.code === 'ETIMEDOUT')) return { status: 'error', error: 'timeout' };
+  if (error && error.code === 'LIVE_VERIFICATION_REQUIRED') return { status: 'error', error: 'verification_required' };
   if (error && /^LIVE_UNSAFE_/.test(error.code || '')) return { status: 'error', error: 'source_blocked' };
   if (error && /^LIVE_AUTH_/.test(error.code || '')) return { status: 'error', error: 'auth_failed' };
   return { status: 'error', error: 'upstream_unavailable' };
@@ -116,8 +128,9 @@ function createLive({
   refreshMs = REFRESH_MS,
   activeMs = ACTIVE_MS
 }) {
+  const enabledOperators = filterEnabledOperators(operators, env);
   // Sayt va Telegram bot: login talab qiladigan operator faqat login berilgan bo'lsa
-  const publicOperators = operators.filter(op => !op.loginOnly || hasCredentials(op.id, env));
+  const publicOperators = enabledOperators.filter(op => !op.loginOnly || hasCredentials(op.id, env));
   // Natija shuncha vaqt yangi hisoblanadi: fon yangilash yoqiq bo'lsa — uning davri (5 daqiqa), aks holda 10 daqiqa
   const CACHE_MS = refreshMs ? Math.max(refreshMs, 60000) : CACHE_MS_NO_REFRESH;
   const settings = Object.assign(configFromEnv(), config || {});
@@ -213,8 +226,10 @@ function createLive({
     let result;
     try {
       const response = await searchOperator(kind, operator, query);
-      const offers = response.offers.filter(offer => offer.avail !== 'stop')
-        .sort((a, b) => a.price - b.price).slice(0, PER_OP);
+      const notBookable = offer => offer.avail === 'stop' || offer.seats === 'none';
+      const offers = response.offers
+        .sort((a, b) => Number(notBookable(a)) - Number(notBookable(b)) || a.price - b.price)
+        .slice(0, PER_OP);
       result = {
         id: operator.id,
         status: offers.length ? 'ok' : (response.note || 'empty'),
@@ -279,15 +294,40 @@ function createLive({
     const query = parseLiveQuery(kind, url, { countries: samo.COUNTRY_RU, now });
     if (!query) return sendJson(res, 400, { error: 'bad_request' });
 
-    const { entry, data } = await cachedSearch(kind, query);
+    const forceFresh = url.searchParams.get('fresh') === '1';
+    const { entry, data } = await cachedSearch(kind, query, forceFresh);
     // age — natija operatorlardan necha ms oldin olingan (brauzer soati server soatidan farq qilsa ham to'g'ri hisoblash uchun)
     return sendJson(res, 200, Object.assign({ cached: !!entry.fromCache && now() - data.at > 1000, age: Math.max(0, now() - data.at) }, data));
   }
 
   // Kesh orqali qidiruv (sayt va Telegram bot uchun umumiy: bir xil so'rov operatorlarga ikki marta yuborilmaydi)
-  async function cachedSearch(kind, query) {
+  async function cachedSearch(kind, query, forceFresh = false) {
     const key = kind + JSON.stringify(query);
     let entry = cache.get(key);
+    if (forceFresh) {
+      if (entry && entry.freshPromise) {
+        entry.usedAt = now();
+        return { entry, data: await entry.freshPromise };
+      }
+      entry = { at: now(), usedAt: now(), kind, query, refreshing: true };
+      entry.promise = searchAll(kind, query);
+      entry.freshPromise = entry.promise;
+      cache.set(key, entry);
+      if (cache.size > MAX_CACHE) cache.delete(cache.keys().next().value);
+      try {
+        const data = await entry.promise;
+        entry.data = data;
+        entry.at = now();
+        entry.refreshing = false;
+        entry.freshPromise = null;
+        return { entry, data };
+      } catch (error) {
+        entry.refreshing = false;
+        entry.freshPromise = null;
+        if (cache.get(key) === entry) cache.delete(key);
+        throw error;
+      }
+    }
     // Fon yangilanishi ketayotgan bo'lsa — eski natija beriladi (yangisi bir necha soniyada keladi)
     if (entry && now() - entry.at > CACHE_MS && !entry.refreshing) {
       cache.delete(key);
@@ -308,20 +348,6 @@ function createLive({
     return { entry, data };
   }
 
-  // Yangi natija eskisining o'rniga. Operator bu safar xato bersa (vaqt tugadi, band) — uning oldingi paketlari qoladi
-  // (bitta sekin javob tufayli ustun bo'shab qolmasin); boshqa holatlar (bo'sh, sotuv yopildi) — yangisi.
-  function mergeFresh(old, fresh) {
-    if (!old) return fresh;
-    const failed = (s) => s && (s.status === 'error' || s.status === 'busy');
-    const keep = new Set(fresh.operators.filter(s => failed(s)).map(s => s.id)
-      .filter(id => { const o = old.operators.find(x => x.id === id); return o && !failed(o) && o.count > 0; }));
-    if (!keep.size) return fresh;
-    return Object.assign({}, fresh, {
-      offers: fresh.offers.concat(old.offers.filter(o => keep.has(o.opId))),
-      operators: fresh.operators.map(s => keep.has(s.id) ? Object.assign({}, old.operators.find(x => x.id === s.id), { stale: true }) : s)
-    });
-  }
-
   // Fon yangilash: faol qidiruvlar (sayt, bot, agentlar) har refreshMs da operatorlardan qayta tortiladi
   function refreshDue() {
     if (!refreshMs) return [];
@@ -335,11 +361,6 @@ function createLive({
       // Biror operator vaqtga sig'magan / band bo'lgan — 5 daqiqa kutilmaydi: 1 daqiqadan keyin faqat o'sha operator(lar) qayta so'raladi
       const failed = failedOf(entry);
       if (failed.length && t - (entry.retryAt || entry.at) >= 60000) due.push({ entry, at: entry.retryAt || entry.at, only: failed });
-    });
-    oneCache.forEach(entry => {
-      if (!entry.result || entry.refreshing) return;
-      if (t - (entry.usedAt || entry.at) > activeMs) return;
-      if (t - entry.at >= refreshMs - 30000) due.push({ entry, at: entry.at });
     });
     return due.sort((a, b) => a.at - b.at).slice(0, MAX_REFRESH);
   }
@@ -361,11 +382,7 @@ function createLive({
   }
   async function refreshOne({ entry, only }) {
     try {
-      if (entry.operator) {
-        const result = await runOperator(entry.kind, entry.operator, entry.query);
-        if (result.status !== 'error' && result.status !== 'busy') { entry.result = result; entry.promise = Promise.resolve(result); }
-        entry.at = now();
-      } else if (only) {
+      if (only) {
         // Faqat xato bergan operatorlar: natijasi eski ma'lumot ichida almashtiriladi, umumiy yangilash vaqti (at) o'zgarmaydi
         const ops = publicOperators.filter(op => only.includes(op.id));
         const results = await Promise.all(ops.map(op => runOperator(entry.kind, op, entry.query)));
@@ -378,8 +395,7 @@ function createLive({
         entry.promise = Promise.resolve(entry.data);
         entry.retryAt = now();
       } else {
-        const fresh = await searchAll(entry.kind, entry.query);
-        entry.data = mergeFresh(entry.data, fresh);
+        entry.data = await searchAll(entry.kind, entry.query);
         entry.promise = Promise.resolve(entry.data);
         entry.at = now();
         entry.retryAt = 0;
@@ -407,42 +423,33 @@ function createLive({
     return (await cachedSearch(kind, queryOf(kind, params))).data;
   }
 
-  // Bitta operator (agent ishchilari uchun). Sayt yoki bot xuddi shu so'rovni yaqinda qilgan bo'lsa — umumiy keshdan;
-  // aks holda faqat shu operatorga so'rov (o'z keshi bilan). Xato natija keshlanmaydi — qayta urinish yangidan so'raydi.
+  // Agent topshirig'i har safar operatorning joriy narxini so'raydi; faqat bir vaqtdagi bir xil so'rovlar birlashtiriladi.
   const oneCache = new Map();
   async function searchOne(kind, operatorId, params) {
-    const operator = operators.find(op => op.id === operatorId);
+    const operator = enabledOperators.find(op => op.id === operatorId);
     if (!operator) throw new Error('unknown operator');
     const query = queryOf(kind, params);
     const key = kind + JSON.stringify(query);
-    const shared = cache.get(key);
-    if (shared && shared.data && (now() - shared.at <= CACHE_MS || shared.refreshing)) {
-      const status = shared.data.operators.find(op => op.id === operatorId);
-      if (status && status.status !== 'error' && status.status !== 'busy') {
-        shared.usedAt = now();
-        return Object.assign({}, status, { offers: shared.data.offers.filter(o => o.opId === operatorId), cached: true, at: shared.at });
-      }
-    }
     const oneKey = key + '|' + operatorId;
     let entry = oneCache.get(oneKey);
-    if (entry && now() - entry.at > CACHE_MS && !entry.refreshing) { oneCache.delete(oneKey); entry = null; }
-    const hit = !!(entry && entry.result);
-    if (!entry) {
-      entry = { at: now(), kind, operator, query, promise: runOperator(kind, operator, query) };
+    const hit = !!(entry && entry.refreshing);
+    if (!hit) {
+      entry = { at: now(), refreshing: true };
+      entry.promise = runOperator(kind, operator, query);
       oneCache.set(oneKey, entry);
       if (oneCache.size > MAX_CACHE) oneCache.delete(oneCache.keys().next().value);
-      entry.promise.then(result => {
-        if (result.status === 'error' || result.status === 'busy') oneCache.delete(oneKey);
-        else { entry.result = result; entry.at = now(); }
-      });
+      entry.promise.then(() => {
+        entry.at = now();
+        entry.refreshing = false;
+        oneCache.delete(oneKey);
+      }, () => oneCache.delete(oneKey));
     }
-    entry.usedAt = now();
     const result = await entry.promise;
     return Object.assign({}, result, { cached: hit, at: entry.at });
   }
 
   return {
-    handle, search, searchOne, authStatus, OPERATORS: operators, stats: () => limiter.stats(),
+    handle, search, searchOne, authStatus, OPERATORS: enabledOperators, stats: () => limiter.stats(),
     refreshTick, refreshMs,
     stop: () => { if (refreshTimer) clearInterval(refreshTimer); refreshTimer = null; }
   };

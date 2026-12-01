@@ -92,8 +92,9 @@
     adults: 2, childAges: [], rooms: 1,
     ops: {}, stars: {}, meals: {}, cities: {},   // filtrlar: false = o'chirilgan
     onlyAvail: false, instant: false, maxPrice: null, hotelQuery: '',
-    // paket filtrlari: chipta narxi ko'rsatilgan; gdsOnly — GDS'siz (charter) turlar yashirin; noGds — GDS paketlar yashirin
-    withTicket: false, gdsOnly: false, noGds: false,
+    // paket filtrlari: chipta narxi ko'rsatilgan; gdsOnly — GDS'siz (charter) turlar yashirin; noGds — GDS paketlar yashirin.
+    // Saytga kirganda doim GDS'siz paketlar (noGds: true); foydalanuvchi "GDS paketlar"ni belgilasa — GDS'lilar ham ko'rinadi
+    withTicket: false, gdsOnly: false, noGds: true,
     // Qayerdan uchish: oxirgi tanlangan shahar saqlanadi
     from: (D.FROM.some(f => f.id === store.get('from', 'tas')) ? store.get('from', 'tas') : 'tas'),
     booked: loadBooked(),         // shu firmaning bronlari: [{ key, title, at }] — qidiruvda ko'rinmaydi, sanalari qizil
@@ -310,13 +311,14 @@
   const durLabel = (m) => t('dur', { h: Math.floor(m / 60), m: pad2(m % 60) });
   const airportLabel = (to) => cityName(D.AIRPORTS[to].city) + ' (' + D.AIRPORTS[to].code + ')';
   const fromAirport = (id) => fromName(id) + ' (' + (D.FROM.find(f => f.id === id) || D.FROM[0]).code + ')';
-  const bookable = (o) => o.avail !== 'stop';
+  const bookable = (o) => o.avail !== 'stop' && o.seats !== 'none';
   const actionLabel = (o, small) => (o.avail === 'req' ? t(small ? 'request_sm' : 'request') : t(small ? 'book_sm' : 'book'));
 
   function passOffer(o, cap) {
     if (state.ops[o.op.id] === false) return false;
     if (state.meals[o.meal] === false) return false;
-    if (state.onlyAvail && !(o.avail === 'ok' || o.avail === 'few')) return false;
+    if (!bookable(o)) return false;                             // faqat joyi bor yoki kam qolgan paketlar (sotilganlar yashirin)
+    if (state.onlyAvail && (!(o.avail === 'ok' || o.avail === 'few') || o.seats === 'none')) return false;
     if (state.instant && !o.instant) return false;
     // Paket filtrlari (faqat Turlar bo'limida): chipta narxi ko'rsatilgan / faqat GDS (muntazam reys) paketlar
     if (!isHotels() && state.withTicket && !(o.ticket && o.ticket.price > 0)) return false;
@@ -331,7 +333,9 @@
     if (!next.length) { setState({ note: t('n_last_country') }); return; }  // kamida bitta davlat qolishi kerak
     store.set('myCountries', next);
     const keep = destList().filter(id => next.indexOf(id) >= 0);
-    setState({ my: next, dests: keep.length ? keep : [next[0]], cities: {}, maxPrice: null, open: {} });
+    const dests = keep.length ? keep : [next[0]];
+    const city = cityById(state.city);
+    setState({ my: next, dests, city: city && dests.indexOf(city.country) >= 0 ? state.city : '', cities: {}, hotelFocus: '', hotelQuery: '', maxPrice: null, open: {} });
   }
 
   // ---------- Ikonkalar ----------
@@ -340,6 +344,7 @@
     // Logo (images/logo-horizontal.png?v=20261120a — asl logo: images/logo.png)
     logo: '<img class="logo-brand" src="images/logo-horizontal.png?v=20261120a" width="160" height="40" alt="TezBooking">',
     check: svg(12, '<path d="M5 12.5 10 17l9-10"></path>', 3.5),
+    refresh: svg(18, '<path d="M20 7v5h-5M4 17v-5h5"></path><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"></path>', 2),
     search: svg(18, '<circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path>', 2.4),
     plus: svg(18, '<path d="M12 5v14M5 12h14"></path>', 2.4),
     ext: svg(15, '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"></path>', 2.2),
@@ -528,12 +533,21 @@
   const livePending = {};          // sig -> true (so'rov ketgan)
   const LIVE_REFRESH_MS = 5 * 60000; // jonli natija shuncha vaqtdan keyin yangisi so'raladi (server ham shu davrda yangilaydi)
   const liveChecked = {};          // sig -> oxirgi yangilash tekshiruvi vaqti
+  const liveRequests = new Set();
+  let refreshing = false;
+  let initialLiveFetchDone = false;
+  let lastLiveRequestSig = '';
   const opLoading = {};            // taxta: operator id -> keyingi sahifalar yuklanmoqda
   const opLoadFailed = {};         // operator id -> oxirgi xato vaqti
   const liveFailed = {};           // sig -> xato matni
   const isLive = () => liveReady && (state.tab === 'tours' || state.tab === 'hotels');
   const isLiveF = () => liveReady && state.tab === 'flights';
   const liveFPending = {}, liveFFailed = {};
+  function trackLiveRequest(request) {
+    liveRequests.add(request);
+    request.then(() => liveRequests.delete(request), () => liveRequests.delete(request));
+    return request;
+  }
   // Aviachiptalar: so'rov parametrlari (off — kunlar tasmasidagi siljish, qaytish sanasi ham shuncha suriladi)
   const flightQ = (off) => {
     const rt = state.trip === 'rt';
@@ -547,21 +561,26 @@
       ops: e ? e.ops.filter(o => o.status === 'ok').length : 0
     };
   }
-  function fetchLiveFlights() {
-    if (!isLiveF()) return;
+  function fetchLiveFlights(forceFresh) {
+    if (!isLiveF()) return Promise.resolve();
     const q0 = flightQ(0);
-    if (!q0.to) return;
+    if (!q0.to) return Promise.resolve();
     const sig = D.live.fsig(q0, state.date);
-    if (D.live.flightEntry(q0, state.date) || liveFPending[sig] || (liveFFailed[sig] && Date.now() - liveFFailed[sig].at < 60000)) return;
+    const offs = [-3, -2, -1, 0, 1, 2, 3].filter(n => dt.addDays(state.date, n) > today);
+    if (forceFresh) offs.forEach(n => {
+      const q = Object.assign({}, q0, { ret: q0.ret ? dt.addDays(q0.ret, n) : null });
+      D.live.clearFlights(q, dt.addDays(state.date, n));
+    });
+    if (D.live.flightEntry(q0, state.date) || liveFPending[sig] || (!forceFresh && liveFFailed[sig] && Date.now() - liveFFailed[sig].at < 60000)) return Promise.resolve();
     delete liveFFailed[sig];
     // Bitta so'rov — ±3 kun; javob kunlarga ajratib saqlanadi
-    const offs = [-3, -2, -1, 0, 1, 2, 3].filter(n => dt.addDays(state.date, n) > today);
     const sigs = offs.map(n => D.live.fsig(flightQ(n), dt.addDays(state.date, n))).filter(s => !liveFPending[s]);
     sigs.forEach(s => { liveFPending[s] = true; });
     const params = new URLSearchParams({ to: q0.to, date: state.date, window: 3, adults: q0.adults, children: q0.childAges.join(','), from: q0.from, cabin: q0.cabin });
     if (q0.ret) params.set('ret', q0.ret);
+    if (forceFresh) params.set('fresh', '1');
     const base = state.date;
-    sync.request('/api/live/flights?' + params, {}, 60000).then(data => {
+    return trackLiveRequest(sync.request('/api/live/flights?' + params, {}, 60000).then(data => {
       offs.forEach(n => {
         const d = dt.addDays(base, n), q = Object.assign({}, q0, { ret: q0.ret ? dt.addDays(q0.ret, n) : null });
         if (D.live.flightEntry(q, d) && n !== 0) return;
@@ -570,7 +589,7 @@
     }).catch(err => {
       liveFFailed[sig] = { at: Date.now(), error: err.message || 'error' };
       setTimeout(render, 61000);
-    }).then(() => { sigs.forEach(s => { delete liveFPending[s]; }); render(); });
+    }).then(() => { sigs.forEach(s => { delete liveFPending[s]; }); render(); }));
   }
   function liveStatus(dests, q) {
     let loading = 0, done = 0, failed = 0, at = 0;
@@ -590,41 +609,53 @@
     const time = at ? new Date(at).toLocaleTimeString(state.lang === 'en' ? 'en-GB' : 'ru-RU', { hour: '2-digit', minute: '2-digit' }) : '';
     return { loading, done, failed, ops: Object.keys(ops).length, time };
   }
-  function fetchLive() {
-    fetchLiveFlights();
-    if (!isLive()) return;
+  function fetchLive(forceFresh) {
+    if (refreshing && forceFresh !== true) return Promise.resolve();
+    if (forceFresh && liveRequests.size) return Promise.all(Array.from(liveRequests)).then(() => fetchLive(true));
+    const liveActive = isLive() || isLiveF();
     const hotelsOnly = isHotels();
     const q = query();
+    const requestSig = isLive()
+      ? (hotelsOnly ? 'hotels|' : 'tours|') + destList().map(c => D.live.sig(c, q, state.date)).join(';')
+      : isLiveF() ? 'flights|' + D.live.fsig(flightQ(0), state.date) : '';
+    const queryChanged = liveActive && requestSig !== lastLiveRequestSig;
+    const fresh = forceFresh === true || (liveActive && initialLiveFetchDone && queryChanged);
+    if (liveActive) {
+      initialLiveFetchDone = true;
+      lastLiveRequestSig = requestSig;
+    }
+    const requests = [fetchLiveFlights(fresh)];
+    if (!isLive()) return Promise.all(requests);
     // Bitta so'rov — tanlangan kun ±3 kun; javob kunlarga ajratib saqlanadi (kunlar tasmasi ham haqiqiy narxda)
     const days = [-3, -2, -1, 0, 1, 2, 3].map(n => dt.addDays(state.date, n)).filter(d => d > today);
     destList().forEach(c => {
       const sig = D.live.sig(c, q, state.date);
+      if (fresh) days.forEach(d => D.live.clear(c, q, d));
+      if (fresh) delete liveFailed[sig];
       // Xato bo'lsa — darhol qayta so'ralmaydi (aks holda har chizishda so'rov ketib, limitga uriladi)
       // Qo'shni kun so'rovidan kelgan (qisman) natija — shu kun tanlanganda to'liq so'raladi
       const have = D.live.entry(c, q, state.date);
-      // Har 5 daqiqada yangilanadi: server faol qidiruvlarni operatorlardan qayta tortadi, sayt yangisini jimgina oladi
-      // (eski natija yangisi kelguncha ko'rinib turadi). Bir qidiruv daqiqada ko'pi bilan bir marta tekshiriladi.
-      // Biror operator vaqtga sig'magan bo'lsa — server uni ~1 daqiqada qayta so'raydi, sayt ham shunda yangisini oladi
+      // Har 5 daqiqada yangilanadi; muddati o'tgan yoki operatori xato bergan natija yangi qidiruvda tozalanadi.
+      // Bir qidiruv daqiqada ko'pi bilan bir marta tekshiriladi.
       const failedIds = have ? have.ops.filter(o => o.status === 'error' || o.status === 'busy').map(o => o.id) : [];
       const ageStale = have && !have.partial && Date.now() - (have.srvAt || have.at) > LIVE_REFRESH_MS + 20000;
-      // Faqat xato bergan operatorlar uchun qayta so'rash: boshqa operatorlar natijasi (va "yana yuklash" sahifalari) o'zgarmaydi
-      const retryOnly = !ageStale && have && !have.partial && failedIds.length > 0 && Date.now() - have.at > 75000;
-      const stale = (ageStale || retryOnly) && !(Date.now() - (liveChecked[sig] || 0) < 60000);
-      if ((have && !have.partial && !stale) || livePending[sig] || (liveFailed[sig] && Date.now() - liveFailed[sig].at < 60000)) return;
-      if (stale) liveChecked[sig] = Date.now();
+      const failedRetryDue = !ageStale && have && !have.partial && failedIds.length > 0 && Date.now() - have.at > 75000;
+      const stale = (ageStale || failedRetryDue) && !(Date.now() - (liveChecked[sig] || 0) < 60000);
+      if ((have && !have.partial && !stale) || livePending[sig] || (!fresh && !stale && liveFailed[sig] && Date.now() - liveFailed[sig].at < 60000)) return;
+      if (stale) {
+        liveChecked[sig] = Date.now();
+        days.forEach(d => D.live.clear(c, q, d));
+      }
+      if (fresh || stale) delete liveFailed[sig];
       const sigs = days.map(d => D.live.sig(c, q, d)).filter(s => !livePending[s]);
       sigs.forEach(s => { livePending[s] = true; delete liveFailed[s]; });
       const params = new URLSearchParams({ country: c, date: state.date, window: 3, nights: q.nights, adults: q.adults, children: q.childAges.join(',') });
       if (!hotelsOnly) params.set('from', q.from);
       if (!hotelsOnly && q.hotel) params.set('hotel', q.hotel);     // har bir operator o'zida faqat shu mehmonxonani qidiradi
       if (!hotelsOnly && q.city && (cityById(q.city) || {}).country === c) params.set('city', q.city);   // operatorning o'z shahar filtri
+      if (fresh || stale) params.set('fresh', '1');
       const base = state.date;
-      sync.request('/api/live/' + (hotelsOnly ? 'hotels' : 'tours') + '?' + params, {}, 60000).then(data => {
-        if (stale && retryOnly) {
-          D.live.set(c, q, base, { operators: (data.operators || []).filter(x => failedIds.includes(x.id)),
-            offers: (data.offers || []).filter(o => failedIds.includes(o.opId) && o.checkIn === base) }, true);
-          return;
-        }
+      requests.push(trackLiveRequest(sync.request('/api/live/' + (hotelsOnly ? 'hotels' : 'tours') + '?' + params, {}, 60000).then(data => {
         days.forEach(d => {
           if (D.live.entry(c, q, d) && d !== base) return;
           // Qo'shni kunlar — faqat eng arzonlari (server tanlangan kunni to'liq, qolganlarini 1-sahifa bilan oladi)
@@ -635,8 +666,21 @@
       }).catch(err => {
         liveFailed[sig] = { at: Date.now(), error: err.message || 'error' };
         setTimeout(render, 61000);
-      }).then(() => { sigs.forEach(s => { delete livePending[s]; }); render(); });
+      }).then(() => { sigs.forEach(s => { delete livePending[s]; }); render(); })));
     });
+    return Promise.all(requests);
+  }
+
+  async function refreshSite() {
+    if (refreshing) return;
+    refreshing = true;
+    render();
+    try {
+      await Promise.all([fetchLive(true), pullBookings()]);
+    } finally {
+      refreshing = false;
+      render();
+    }
   }
 
   // ---------- Turlar va mehmonxonalar ----------
@@ -650,6 +694,24 @@
 
     const hotelsAll = liveMode ? D.live.hotels(dests, q, state.date) : D.HOTELS.filter(h => dests.indexOf(h.country) >= 0);
     const rows = hotelsAll.map(h => ({ h, offers: D.offersFor(h, q, state.date) }));
+    const selectedCity = activeCity();
+    const cityMatcher = !liveMode && selectedCity && window.TB_CITIES
+      ? window.TB_CITIES.cityMatcher(selectedCity.id, selectedCity.country) : null;
+    const hotelChoicesByName = new Map();
+    rows.forEach(r => {
+      if (!r.offers.length || !r.h.name || (cityMatcher && !cityMatcher(r.h.city))) return;
+      const key = r.h.name.trim().toLowerCase();
+      let choice = hotelChoicesByName.get(key);
+      if (!choice) {
+        choice = { name: r.h.name, places: new Set(), stars: r.h.stars, operators: new Set() };
+        hotelChoicesByName.set(key, choice);
+      }
+      choice.places.add(cityName(r.h.city) + ', ' + countryName(r.h.country));
+      r.offers.forEach(o => choice.operators.add(o.op.id));
+    });
+    const hotelChoices = Array.from(hotelChoicesByName.values())
+      .map(h => ({ name: h.name, place: Array.from(h.places).join(' / '), stars: h.stars, operators: h.operators.size }))
+      .sort((a, b) => a.name.localeCompare(b.name, state.lang));
     const offersByHotel = {};
     offerIndex = {};
     rows.forEach(r => { offersByHotel[r.h.id] = r.offers; r.offers.forEach(o => { offerIndex[o.key] = { h: r.h, o }; }); });
@@ -914,16 +976,24 @@
 
     // Operatorlar filtri. Jonli rejimda: haqiqiy narx bergan operatorlar "demo" belgisisiz
     const liveOps = {};
+    const liveErrors = {};
+    const servedOps = {};      // jonli rejimda server qidirgan operatorlar (ulanmagan "demo" operatorlar ro'yxatda ko'rsatilmaydi)
     // Jonli: operator javob berdi (takliflar bo'lmasa ham — "bu davlatga sotmaydi", "shu kunlarga yo'q"); xato yoki band — hisoblanmaydi
-    if (liveMode) dests.forEach(c => { const e = D.live.entry(c, q, state.date); if (e) e.ops.forEach(x => { if (x.status !== 'error' && x.status !== 'busy') liveOps[x.id] = true; }); });
-    const ops = D.OPS.map(o => {
+    if (liveMode) dests.forEach(c => { const e = D.live.entry(c, q, state.date); if (e) e.ops.forEach(x => {
+      servedOps[x.id] = true;
+      if (x.status !== 'error' && x.status !== 'busy') liveOps[x.id] = true;
+      else if (x.error) liveErrors[x.id] = x.error;
+    }); });
+    const hasServed = Object.keys(servedOps).length > 0;
+    const ops = D.OPS.filter(o => !liveMode || !hasServed || servedOps[o.id]).map(o => {
       let cnt = 0, mn = Infinity;
       rows.forEach(r => {
         if (!hotelVisible(r.h)) return;
         r.offers.forEach(x => { if (x.op.id === o.id) { cnt++; mn = Math.min(mn, x.price); } });
       });
       return { id: o.id, name: o.name, color: o.color, site: o.site, sys: o.sys, live: o.live || !!liveOps[o.id], cnt, on: state.ops[o.id] !== false,
-        sub: t('offers_n', { n: cnt }) + (isFinite(mn) ? ' · ' + t('from_price', { p: money(shown(mn)) }) : '') };
+        sub: liveErrors[o.id] === 'verification_required' ? t('op_verification_required')
+          : t('offers_n', { n: cnt }) + (isFinite(mn) ? ' · ' + t('from_price', { p: money(shown(mn)) }) : '') };
     }).sort((a, b) => b.cnt - a.cnt);    // ko'p taklif berganlari tepada
 
     const cityChecks = [];
@@ -939,7 +1009,7 @@
     if (state.onlyAvail) active++;
     if (!isHotels() && state.withTicket) active++;
     if (!isHotels() && state.gdsOnly) active++;
-    if (!isHotels() && state.noGds) active++;
+    if (!isHotels() && !state.noGds) active++;                 // sukut — GDS'siz; GDS paketlar qo'shilsa — faol filtr
     if (state.instant) active++;
     if (state.maxPrice != null && cap < capMax) active++;
     if (hotelQuery) active++;
@@ -953,7 +1023,7 @@
 
     return {
       my, dests, multi, destChips, allDestsOn: dests.length === my.length,
-      regions, hot, days, ops, cityChecks, capMin, capMax, cap, active, hotels, tours, tourTotal: allTours.length, board, detail,
+      regions, hot, days, ops, cityChecks, hotelChoices, capMin, capMax, cap, active, hotels, tours, tourTotal: allTours.length, board, detail,
       // "Chipta narxi ko'rsatilgan" filtri — faqat natijalarda chipta narxi bor takliflar bo'lsa (operatorlar odatda bermaydi)
       hasTickets: rows.some(r => r.offers.some(o => o.ticket && o.ticket.price > 0)),
       resultsTitle: (multi ? t('countries_n', { n: dests.length }) : destNames[0])
@@ -976,6 +1046,9 @@
   <div class="container topbar-inner">
     <a href="#top" class="logo" aria-label="TezBooking">${I.logo}</a>
     <button type="button" class="menu-btn" data-action="menu" aria-expanded="${state.menuOpen}" aria-controls="top-menu" aria-label="${esc(t('menu_btn'))}">${I.menu}</button>
+    <button type="button" class="btn btn-sm refresh-site-btn" data-action="refreshSite" aria-label="${esc(t('refresh_site'))}" aria-busy="${refreshing}"${refreshing ? ' disabled' : ''}>
+      ${I.refresh}<span>${esc(t(refreshing ? 'refreshing' : 'refresh_site'))}</span>
+    </button>
     <div class="top-menu" id="top-menu">
       <nav class="nav" aria-label="${esc(t('aria_menu'))}">
         ${[['tours', 'nav_tours'], ['hotels', 'nav_hotels'], ['flights', 'nav_flights']].map(([id, key]) => `
@@ -1082,6 +1155,27 @@
     </div>`;
   }
 
+  function viewHotelChoiceField(vm) {
+    const choices = vm.hotelChoices.slice();
+    if (state.hotelFocus && !choices.some(h => h.name.toLowerCase() === state.hotelFocus.toLowerCase())) {
+      choices.unshift({ name: state.hotelFocus, place: '', stars: 0, operators: 0 });
+    }
+    const emptyLabel = state.hotelFocus ? t('hotel_focus_clear')
+      : choices.length ? t('hotel_pick_choose')
+        : vm.live && vm.live.loading ? t('hotel_pick_loading') : t('hotel_pick_empty');
+    return `
+    <div class="field f-hotel-choice">
+      <label for="f-hotel-choice" class="label">${esc(t('hotel_pick_label'))}</label>
+      <select id="f-hotel-choice" class="input" data-change="hotelChoice"${choices.length ? '' : ' disabled'}>
+        <option value="">${esc(emptyLabel)}</option>
+        ${choices.map(h => `<option value="${esc(h.name)}"${h.name === state.hotelFocus ? ' selected' : ''}>
+          ${esc(h.name)}${h.stars ? ' · ' + h.stars + '★' : ''}${h.place ? ' · ' + esc(h.place) : ''}
+          ${h.operators ? ' · ' + esc(t('room_ops', { n: h.operators })) : ''}
+        </option>`).join('')}
+      </select>
+    </div>`;
+  }
+
   function viewSearch(vm) {
     const hOnly = isHotels();
     const fromField = hOnly ? '' : `
@@ -1114,6 +1208,7 @@
   <div class="fields">
     ${fromField}
     ${hOnly ? '' : viewCityField(vm)}
+    ${hOnly ? '' : viewHotelChoiceField(vm)}
     ${dateButton('f-date', 'date', state.date, t(hOnly ? 'f_checkin' : 'f_date'))}
     ${dateButton('f-tret', 'tRet', dt.addDays(state.date, state.nights), t(hOnly ? 'f_checkout' : 'f_ret_tour'))}
     <div class="field f-nights">
@@ -1124,7 +1219,7 @@
       </select>
     </div>
     ${viewGuests()}
-    <a href="#natijalar" class="btn btn-accent search-btn">${I.search} ${esc(t(hOnly ? 'search_btn_h' : 'search_btn'))}</a>
+    <button type="button" class="btn btn-accent search-btn" data-action="searchNow">${I.search} ${esc(t(hOnly ? 'search_btn_h' : 'search_btn'))}</button>
   </div>
 </section>`;
   }
@@ -1346,7 +1441,7 @@
       <label class="check op-check">
         <input type="checkbox" data-change="op" data-arg="${o.id}"${o.on ? ' checked' : ''}>
         <span class="dot" style="background:${o.color}" aria-hidden="true"></span>
-        <span class="grow"><span class="op-name">${esc(o.name)}${o.live ? '' : ` <span class="op-demo" title="${esc(t('op_demo_hint'))}">demo</span>`}</span><span class="op-sub">${esc(o.sub)}</span></span>
+        <span class="grow"><span class="op-name">${esc(o.name)}</span><span class="op-sub">${esc(o.sub)}</span></span>
       </label>
       <a class="op-site" href="${esc(o.site)}" target="_blank" rel="noopener noreferrer" title="${esc(t('op_site', { op: o.name }))}" aria-label="${esc(t('op_site', { op: o.name }))}">${I.ext}</a>
     </div>`).join('')}
@@ -1932,6 +2027,12 @@
     lang: (id) => setState({ lang: id }),
     cur: (id) => setState({ cur: id }),
     theme: () => { if (window.TezTheme) window.TezTheme.toggle(); },   // 'tez:theme' hodisasi qayta chizadi
+    refreshSite,
+    searchNow: () => {
+      fetchLive(true);
+      const results = document.getElementById('natijalar');
+      if (results) results.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    },
     menu: () => setState({ menuOpen: !state.menuOpen }),
     tab: (id) => {
       if (TABS.indexOf(id) < 0) return;
@@ -1954,11 +2055,15 @@
     dest: (id) => {
       const d = destList();
       if (d.indexOf(id) >= 0) {
-        if (d.length > 1) setState({ dests: d.filter(x => x !== id), maxPrice: null, open: {} });
+        if (d.length > 1) {
+          const dests = d.filter(x => x !== id);
+          const city = cityById(state.city);
+          setState({ dests, city: city && dests.indexOf(city.country) >= 0 ? state.city : '', hotelFocus: '', hotelQuery: '', maxPrice: null, open: {} });
+        }
         else setState({ note: t('n_last_dest') });
-      } else setState({ dests: d.concat([id]), maxPrice: null, open: {} });
+      } else setState({ dests: d.concat([id]), hotelFocus: '', hotelQuery: '', maxPrice: null, open: {} });
     },
-    allDests: () => setState({ dests: myList(), maxPrice: null, open: {} }),
+    allDests: () => setState({ dests: myList(), hotelFocus: '', hotelQuery: '', maxPrice: null, open: {} }),
     decA: () => setAdults(state.adults - 1),
     incA: () => setAdults(state.adults + 1),
     decC: () => setState({ childAges: state.childAges.slice(0, -1), maxPrice: null }),
@@ -1967,7 +2072,7 @@
     incR: () => { if (state.rooms < Math.min(MAX_ROOMS, state.adults)) setState({ rooms: state.rooms + 1, maxPrice: null }); },
     hot: (id) => {
       const b = D.hotFor(id, state.from, today, isHotels());
-      if (b) setState({ dests: [id], date: b.date, nights: 7, adults: 2, childAges: [], rooms: 1, cities: {}, maxPrice: null, open: {} });
+      if (b) setState({ dests: [id], city: '', hotelFocus: '', hotelQuery: '', date: b.date, nights: 7, adults: 2, childAges: [], rooms: 1, cities: {}, maxPrice: null, open: {} });
     },
     day: (iso) => {
       const patch = { date: iso, maxPrice: null, open: {} };
@@ -2028,7 +2133,7 @@
       setState({ ops, maxPrice: null });
     },
     opsMore: () => setState({ opsMore: !state.opsMore }),
-    reset: () => setState({ ops: {}, stars: {}, meals: {}, cities: {}, onlyAvail: false, instant: false, withTicket: false, gdsOnly: false, noGds: false, maxPrice: null, hotelQuery: '', hotelFocus: '' }),
+    reset: () => setState({ ops: {}, stars: {}, meals: {}, cities: {}, onlyAvail: false, instant: false, withTicket: false, gdsOnly: false, noGds: true, maxPrice: null, hotelQuery: '', hotelFocus: '' }),
     // Mehmonxona bo'yicha qidiruv: barcha operatorlarga shu mehmonxona nomi bilan yangi so'rov
     hotelFocus: (name) => {
       const h = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 80);
@@ -2043,7 +2148,7 @@
       if (h.replace(/[^\p{L}\p{N}]/gu, '').length < 3) { setState({ note: t('hotel_focus_min') }); return; }
       actions.hotelFocus(h);
     },
-    hotelFocusClear: () => setState({ hotelFocus: '', open: {}, maxPrice: null, tourLimit: TOUR_PAGE }),
+    hotelFocusClear: () => setState({ hotelFocus: '', hotelQuery: '', open: {}, maxPrice: null, tourLimit: TOUR_PAGE }),
     star: (n) => setState({ stars: Object.assign({}, state.stars, { [n]: !starOn(n) }) }),
     sort: (id) => setState({ sort: id }),
     mode: (id) => setState({ mode: id }),
@@ -2179,10 +2284,11 @@
     // Qidiruvdagi shahar: tanlangan shahar davlati qidiruvda bo'lmasa — shu davlat tanlanadi
     searchCity: (el) => {
       const c = cityById(el.value);
-      const patch = { city: c ? c.id : '', maxPrice: null, open: {}, opLimit: {} };
+      const patch = { city: c ? c.id : '', hotelFocus: '', hotelQuery: '', maxPrice: null, open: {}, opLimit: {} };
       if (c && destList().indexOf(c.country) < 0) patch.dests = [c.country];
       setState(patch);
     },
+    hotelChoice: (el) => el.value ? actions.hotelFocus(el.value) : actions.hotelFocusClear(),
     fTo: (el) => setState({ fTo: el.value }),
     fAir: (el) => setState({ fAir: Object.assign({}, state.fAir, { [el.dataset.arg]: el.checked }) }),
     fDirect: (el) => setState({ fDirect: el.checked }),
@@ -2202,7 +2308,7 @@
     onlyAvail: (el) => setState({ onlyAvail: el.checked }),
     withTicket: (el) => setState({ withTicket: el.checked, maxPrice: null }),
     gdsOnly: (el) => setState({ gdsOnly: el.checked, noGds: false, maxPrice: null }),
-    // Paket turi: ikkala belgi ham sukut bo'yicha yoqilgan. Birini olib tashlasa — faqat ikkinchisi qoladi;
+    // Paket turi: sukut bo'yicha faqat "Charter" (GDS'siz) belgilangan; "GDS paketlar" belgilansa — GDS'lilar ham. Birini olib tashlasa — faqat ikkinchisi qoladi;
     // ikkalasi ham olib tashlanmaydi (aks holda hech narsa ko'rinmaydi) — ikkinchisi qayta yoqiladi.
     pkCharter: (el) => setState({ gdsOnly: !el.checked, noGds: el.checked ? state.noGds : false, maxPrice: null }),
     pkGds: (el) => setState({ noGds: !el.checked, gdsOnly: el.checked ? state.gdsOnly : false, maxPrice: null }),
@@ -2268,8 +2374,6 @@
     } else render();
   }
   setInterval(refreshLive, REFRESH_MS);
-  document.addEventListener('visibilitychange', refreshLive);
-
   // ---------- Server bazasi bilan sinxronlash (js/sync.js, server/bookings.js) ----------
   // Server ishlayotgan bo'lsa, bronlar bazada saqlanadi va boshqa agentlarning bronlari ham jonli ko'rinadi.
   // Server topilmasa — avvalgidek faqat shu brauzerda.

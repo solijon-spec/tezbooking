@@ -1,11 +1,5 @@
 #!/usr/bin/env bash
-# TezBooking — Ubuntu 22.04 / 24.04 serverga o'rnatish (root sifatida bir marta ishga tushiriladi).
-#
-#   git clone https://github.com/solijon-spec/tezbooking.git && cd tezbooking
-#   sudo bash deploy/setup.sh tezbooking.uz        # domen bilan (HTTPS avtomatik)
-#   sudo bash deploy/setup.sh                      # domensiz (faqat http://SERVER-IP, admin faqat SSH orqali)
-#
-# Qayta ishga tushirsa ham xavfsiz: mavjud .env, baza va parollarga tegmaydi.
+# Install TezBooking on Ubuntu 22.04/24.04. Run once as root from a staged project copy.
 set -euo pipefail
 
 DOMAIN="${1:-}"
@@ -14,109 +8,138 @@ DATA=/var/lib/tezbooking
 ENVF=/etc/tezbooking.env
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-[ "$(id -u)" -eq 0 ] || { echo "root sifatida ishga tushiring: sudo bash deploy/setup.sh"; exit 1; }
-echo "==> TezBooking o'rnatilmoqda ${DOMAIN:+(domen: $DOMAIN)}"
+[ "$(id -u)" -eq 0 ] || { echo "Run as root: sudo bash deploy/setup.sh"; exit 1; }
+if [ -n "$DOMAIN" ] && ! [[ "$DOMAIN" =~ ^([A-Za-z0-9-]+\.)+[A-Za-z]{2,}$ ]]; then
+  echo "Invalid domain: $DOMAIN" >&2
+  exit 1
+fi
 
+echo "==> Installing TezBooking${DOMAIN:+ for $DOMAIN}"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y curl git rsync ufw gpg ca-certificates debian-keyring debian-archive-keyring apt-transport-https
+apt-get install -y ca-certificates curl fail2ban nginx rsync ufw
+if [ -n "$DOMAIN" ]; then apt-get install -y certbot python3-certbot-nginx; fi
 
-# ---------- Node.js 22 (baza uchun node:sqlite kerak: 22.13+) ----------
 if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 22 ]; then
   curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
   apt-get install -y nodejs
 fi
-node -e 'const[a,b]=process.versions.node.split(".").map(Number);if(a<22||(a===22&&b<13)){console.error("Node 22.13+ kerak: "+process.version);process.exit(1)}'
+node -e 'const[a,b]=process.versions.node.split(".").map(Number);if(a<22||(a===22&&b<13)){console.error("Node 22.13+ required: "+process.version);process.exit(1)}'
 
-# ---------- Caddy (HTTPS sertifikatni o'zi oladi va yangilaydi) ----------
-if ! command -v caddy >/dev/null; then
-  curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-  curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/apt/sources.list.d/caddy-stable.list
-  apt-get update -y
-  apt-get install -y caddy
-fi
-
-# ---------- Foydalanuvchi, kod, ma'lumotlar ----------
 id tezbooking >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin tezbooking
 mkdir -p "$DATA/backups"
 chown -R tezbooking:tezbooking "$DATA"
 chmod 750 "$DATA"
-# Kod root'ga tegishli, faqat o'qiladi: server buzilsa ham kodni o'zgartira olmaydi
+
 if [ "$SRC" != "$APP" ]; then
   mkdir -p "$APP"
-  rsync -a --delete --exclude .git --exclude data --exclude .env "$SRC"/ "$APP"/
+  rsync -a --delete \
+    --exclude .git --exclude .env --exclude data --exclude node_modules \
+    --exclude .copilot-azure --exclude .vscode --exclude .hallmark \
+    "$SRC"/ "$APP"/
 fi
 chown -R root:root "$APP"
 
-# ---------- Sozlamalar (/etc/tezbooking.env) — mavjud bo'lsa tegilmaydi ----------
-NEWPASS=""
 if [ ! -f "$ENVF" ]; then
-  NEWPASS="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 18)"
   cat > "$ENVF" <<EOF
 NODE_ENV=production
 PORT=3000
 ADMIN_PORT=3001
 DB_FILE=$DATA/tezbooking.db
+OWNER_DB_FILE=$DATA/owner-os.db
 PAYMENT_MODE=manual
 TRUST_PROXY=1
-COOKIE_SECURE=$([ -n "$DOMAIN" ] && echo 1 || echo 0)
-ADMIN_PASSWORD=$NEWPASS
-# AI yordamchi kerak bo'lsa, kalitni shu yerga yozing va: systemctl restart tezbooking
+COOKIE_SECURE=0
+OWNER_EMAIL=
+OWNER_PASSWORD_HASH=
+ADMIN_PASSWORD=
+AGENT_LIVE_WORKERS=0
+LIVE_ENABLED_OPERATORS=easybooking,kompas,flykhiva,pegas,asialuxe
+LIVE_GLOBAL_CONCURRENCY=4
+LIVE_OPERATOR_CONCURRENCY=1
 ANTHROPIC_API_KEY=
-# Telegram bot (kanal postlari): @BotFather -> /newbot, tokenni yozing va: systemctl restart tezbooking
 TELEGRAM_BOT_TOKEN=
-# Xavfsizlik qalqoni hech qachon bloklamaydigan IP'lar (masalan, ofisingiz), vergul bilan
 SHIELD_ALLOW_IPS=
 EOF
 fi
-chown root:tezbooking "$ENVF"; chmod 640 "$ENVF"
+chown root:tezbooking "$ENVF"
+chmod 640 "$ENVF"
 
-# ---------- systemd ----------
+install -d -m 755 /etc/nginx/sites-available /etc/nginx/sites-enabled
+if [ -n "$DOMAIN" ]; then
+  sed "s/__DOMAIN__/$DOMAIN/g" "$APP/deploy/nginx-domain.conf.template" > /etc/nginx/sites-available/tezbooking
+else
+  cp "$APP/deploy/nginx-ip.conf" /etc/nginx/sites-available/tezbooking
+fi
+ln -sfn /etc/nginx/sites-available/tezbooking /etc/nginx/sites-enabled/tezbooking
+rm -f /etc/nginx/sites-enabled/default
+nginx -t
+systemctl enable --now nginx
+systemctl reload nginx
+
+cat > /etc/fail2ban/jail.d/tezbooking-sshd.conf <<'EOF'
+[sshd]
+enabled = true
+backend = systemd
+maxretry = 5
+findtime = 10m
+bantime = 1h
+EOF
+systemctl enable --now fail2ban
+systemctl restart fail2ban
+
+install -d -m 755 /etc/systemd/journald.conf.d
+cat > /etc/systemd/journald.conf.d/tezbooking.conf <<'EOF'
+[Journal]
+Storage=persistent
+SystemMaxUse=1G
+SystemMaxFileSize=50M
+MaxRetentionSec=14day
+EOF
+mkdir -p /var/log/journal
+systemctl restart systemd-journald
+
+if ! swapon --show --noheadings | grep -q . && [ ! -e /swapfile ]; then
+  if ! fallocate -l 2G /swapfile; then
+    dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
+  fi
+  chmod 600 /swapfile
+  mkswap /swapfile >/dev/null
+  swapon /swapfile
+  grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
 cp "$APP/deploy/tezbooking.service" /etc/systemd/system/tezbooking.service
 systemctl daemon-reload
-systemctl enable --now tezbooking
-systemctl restart tezbooking
-
-# ---------- Caddy sozlamasi ----------
-if [ -n "$DOMAIN" ]; then
-  sed "s/__DOMAIN__/$DOMAIN/g" "$APP/deploy/Caddyfile.domain" > /etc/caddy/Caddyfile
-else
-  cp "$APP/deploy/Caddyfile.ip" /etc/caddy/Caddyfile
+systemctl enable tezbooking
+if [ "${DEPLOY_DEFER_START:-0}" != "1" ]; then
+  systemctl restart tezbooking
 fi
-systemctl enable caddy
-systemctl reload caddy 2>/dev/null || systemctl restart caddy
 
-# ---------- Kunlik zaxira nusxa (14 kun saqlanadi) ----------
 cat > /etc/cron.d/tezbooking-backup <<EOF
-17 3 * * * tezbooking /usr/bin/node $APP/server/backup.js >> $DATA/backups/backup.log 2>&1
+17 3 * * * tezbooking DB_FILE=$DATA/tezbooking.db OWNER_DB_FILE=$DATA/owner-os.db /usr/bin/node $APP/server/backup.js >> $DATA/backups/backup.log 2>&1
 EOF
 chmod 644 /etc/cron.d/tezbooking-backup
 
-# ---------- Xavfsizlik devori: faqat SSH, HTTP, HTTPS ----------
+ufw default deny incoming >/dev/null
+ufw default allow outgoing >/dev/null
 ufw allow OpenSSH >/dev/null
 ufw allow 80/tcp >/dev/null
-ufw allow 443/tcp >/dev/null
+if [ -n "$DOMAIN" ]; then ufw allow 443/tcp >/dev/null; fi
 ufw --force enable >/dev/null
 
-sleep 2
-echo
-echo "==> Tekshiruv"
-systemctl is-active tezbooking | sed 's/^/  tezbooking : /'
-systemctl is-active caddy | sed 's/^/  caddy      : /'
-curl -fsS http://127.0.0.1:3000/api/health && echo || echo "  !! server javob bermadi: journalctl -u tezbooking -n 50"
-echo
+if [ "${DEPLOY_DEFER_START:-0}" != "1" ]; then
+  sleep 2
+  systemctl is-active --quiet tezbooking
+  curl -fsS http://127.0.0.1/api/health >/dev/null
+  echo "TezBooking is active behind Nginx."
+else
+  echo "Install staged; service start deferred as requested."
+fi
+
 if [ -n "$DOMAIN" ]; then
-  echo "  Sayt:   https://$DOMAIN"
-  echo "  Admin:  https://admin.$DOMAIN"
-  echo "  (DNS'da $DOMAIN va admin.$DOMAIN shu serverning IP'siga yo'naltirilgan bo'lishi kerak; sertifikat 1-2 daqiqada olinadi)"
+  echo "Nginx is configured for $DOMAIN. After DNS points here, run certbot --nginx -d $DOMAIN."
 else
   IP="$(curl -fsS https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')"
-  echo "  Sayt:   http://$IP"
-  echo "  Admin:  internetga ochilmagan. Kompyuteringizdan:  ssh -L 3001:127.0.0.1:3001 root@$IP   so'ng  http://localhost:3001"
-  echo "  (Parollar shifrlanmasligi uchun domen + HTTPS tavsiya etiladi: sudo bash deploy/setup.sh sizning-domen.uz)"
-fi
-if [ -n "$NEWPASS" ]; then
-  echo
-  echo "  ADMIN PAROLI (bir marta ko'rsatiladi, nusxa oling):  $NEWPASS"
-  echo "  U $ENVF faylida ham turadi."
+  echo "IP site: http://$IP (sensitive routes require an SSH tunnel until HTTPS is configured)."
 fi

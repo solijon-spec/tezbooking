@@ -7,3 +7,4 @@ data/
 .hallmark/
 # Muharrir (VS Code) shaxsiy sozlamalari
 .vscode/
+.copilot-azure/

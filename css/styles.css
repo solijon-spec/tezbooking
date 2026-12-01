@@ -661,6 +661,12 @@ html.wp-lock { overflow: hidden; }
 /* ---------- Mavzu tugmasi (yorug' / qorong'i) ---------- */
 .theme-btn { width: var(--tap); height: var(--tap); flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; border: 1px solid var(--line-strong); background: transparent; color: var(--navy); transition: background-color .2s, color .2s; }
 .theme-btn:hover { background: #EEF3FB; }
+.refresh-site-btn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.refresh-site-btn:disabled { opacity: .7; cursor: wait; }
+@media (max-width: 760px) {
+  .refresh-site-btn { width: var(--tap); height: var(--tap); padding: 0; justify-content: center; }
+  .refresh-site-btn span { display: none; }
+}
 
 /* ---------- Qorong'i rejim (js/theme.js: <html data-theme="dark">) ----------
    --navy matn rangi sifatida ochiq rangga aylanadi; to'q fon kerak bo'lgan joylar pastda alohida beriladi. */

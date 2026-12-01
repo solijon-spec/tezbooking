@@ -26,7 +26,8 @@ process.env.PORT = process.env.DEMO_PORT || '3100';
 process.env.ADMIN_PORT = String(Number(process.env.PORT) + 1);
 process.env.DB_FILE = DB_FILE;
 process.env.OWNER_DB_FILE = OWNER_DB_FILE;
-process.env.TEZ_DEMO_AGENTS = '1';   // admin panel → Agentlar: taqlidiy ishchi (operator saytlariga so'rov yo'q)
+const liveAgents = process.argv.includes('--live-agents');
+process.env.TEZ_DEMO_AGENTS = liveAgents ? '0' : '1';   // demo:live — demo baza/to'lovlar, lekin operator agentlari jonli
 process.env.PAYMENT_MODE = 'demo';
 process.env.ADMIN_PASSWORD = seed.LOGINS.admin;
 

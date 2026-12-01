@@ -3,6 +3,7 @@
 const { randomUUID } = require('node:crypto');
 
 const AVAILABILITY = new Set(['available', 'on_request', 'sold_out', 'unknown']);
+const SEAT_AVAILABILITY = new Set(['available', 'few_left', 'sold_out', 'unknown']);
 const MEAL_PLANS = new Set(['RO', 'BB', 'HB', 'FB', 'AI', 'UAI', 'unknown']);
 
 function validDate(value) {
@@ -28,6 +29,7 @@ function normalizeOffer(input, now = Date.now) {
   }
 
   const availability = AVAILABILITY.has(input.availability) ? input.availability : 'unknown';
+  const seatAvailability = SEAT_AVAILABILITY.has(input.seatAvailability) ? input.seatAvailability : 'unknown';
   const mealPlan = MEAL_PLANS.has(input.mealPlan) ? input.mealPlan : 'unknown';
   const identity = typeof input.hotelIdentity === 'string' && input.identityVerified === true
     ? input.hotelIdentity.trim().slice(0, 200) || null
@@ -62,6 +64,7 @@ function normalizeOffer(input, now = Date.now) {
     totalPrice,
     currency,
     availability,
+    seatAvailability,
     flightIncluded: input.flightIncludedVerified === true && typeof input.flightIncluded === 'boolean' ? input.flightIncluded : null,
     flightIncludedVerified: input.flightIncludedVerified === true && typeof input.flightIncluded === 'boolean',
     directFlight,
