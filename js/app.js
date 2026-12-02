@@ -93,8 +93,10 @@
     ops: {}, stars: {}, meals: {}, cities: {},   // filtrlar: false = o'chirilgan
     onlyAvail: false, instant: false, maxPrice: null, hotelQuery: '',
     // paket filtrlari: chipta narxi ko'rsatilgan; gdsOnly — GDS'siz (charter) turlar yashirin; noGds — GDS paketlar yashirin.
-    // Saytga kirganda doim GDS'siz paketlar (noGds: true); foydalanuvchi "GDS paketlar"ni belgilasa — GDS'lilar ham ko'rinadi
-    withTicket: false, gdsOnly: false, noGds: true,
+    // Saytga kirganda hammasi ko'rinadi — charter va GDS (2026-12-02, owner qarori: eng arzon tur hech qachon yashirilmasin;
+    // dekabrda Turkiyaga charter kam: GDS yashirin bo'lganda 8-dek eng arzoni $1 121 ko'rinib, $1 042 lik GDS tur yashirilardi).
+    // GDS paketlar "GDS" belgisi bilan ajralib turadi; filtrdan faqat charter yoki faqat GDS tanlash mumkin.
+    withTicket: false, gdsOnly: false, noGds: false,
     // Qayerdan uchish: oxirgi tanlangan shahar saqlanadi
     from: (D.FROM.some(f => f.id === store.get('from', 'tas')) ? store.get('from', 'tas') : 'tas'),
     booked: loadBooked(),         // shu firmaning bronlari: [{ key, title, at }] — qidiruvda ko'rinmaydi, sanalari qizil
@@ -1018,7 +1020,7 @@
     if (state.onlyAvail) active++;
     if (!isHotels() && state.withTicket) active++;
     if (!isHotels() && state.gdsOnly) active++;
-    if (!isHotels() && !state.noGds) active++;                 // sukut — GDS'siz; GDS paketlar qo'shilsa — faol filtr
+    if (!isHotels() && state.noGds) active++;                  // sukut — hammasi; GDS paketlar olib tashlansa — faol filtr
     if (state.instant) active++;
     if (state.maxPrice != null && cap < capMax) active++;
     if (hotelQuery) active++;
@@ -2155,7 +2157,7 @@
       setState({ ops, maxPrice: null });
     },
     opsMore: () => setState({ opsMore: !state.opsMore }),
-    reset: () => setState({ ops: {}, stars: {}, meals: {}, cities: {}, onlyAvail: false, instant: false, withTicket: false, gdsOnly: false, noGds: true, maxPrice: null, hotelQuery: '', hotelFocus: '' }),
+    reset: () => setState({ ops: {}, stars: {}, meals: {}, cities: {}, onlyAvail: false, instant: false, withTicket: false, gdsOnly: false, noGds: false, maxPrice: null, hotelQuery: '', hotelFocus: '' }),
     showGds: () => setState({ noGds: false, maxPrice: null }),
     // Mehmonxona bo'yicha qidiruv: barcha operatorlarga shu mehmonxona nomi bilan yangi so'rov
     hotelFocus: (name) => {

@@ -45,6 +45,28 @@ test('a search answered within the last hour is served from the database — no 
   s.live.stop();
 });
 
+test('a big answer (1000 packages) is served from the database in full, not cut to the cheapest few hundred', async () => {
+  let clock = Date.parse('2026-12-02T07:00:00Z');
+  let calls = 0;
+  const live = createLive({
+    sendJson: () => {}, now: () => clock, env: {}, refreshMs: 0, dbFreshMs: 60 * MIN,
+    operators: [{ id: 'pegas', search: 'https://b.example/', adapter: 'pegas' }],
+    searches: {
+      tours: async () => { calls++; return { offers: Array.from({ length: 1000 }, (_, i) => ({ opId: 'pegas', hotel: 'H' + i, checkIn: '2026-12-10', nights: 7, price: 500 + i, avail: 'ok' })) }; },
+      hotels: async () => ({ offers: [] }), flights: async () => ({ offers: [] })
+    },
+    config: CONFIG
+  });
+  const params = { country: 'tr', date: '2026-12-10', nights: '7', adults: '2', window: '3' };
+  assert.strictEqual((await live.searchOne('tours', 'pegas', params)).offers.length, 1000);
+  clock += 10 * MIN;
+  const again = await live.searchOne('tours', 'pegas', params);
+  assert.strictEqual(calls, 1, 'second answer from the database');
+  assert.strictEqual(again.offers.length, 1000);
+  assert.strictEqual(again.offers[0].price, 500, 'cheapest first');
+  live.stop();
+});
+
 test('"does not sell this country" is remembered too — the operator is not asked again within the hour', async () => {
   const s = setup({ sells: (op, q) => q.country !== 'mv' });
   const params = { country: 'mv', date: '2026-12-10', nights: '7', adults: '2', window: '3' };

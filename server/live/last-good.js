@@ -4,14 +4,16 @@
  * Operatorlarning oxirgi muvaffaqiyatli natijalari (operator bloklaganda / javob bermaganda ko'rsatish uchun).
  * Xotirada (tez) + ixtiyoriy SQLite faylda (data/live-last-good.db) — server qayta ishga tushganda (deploy) yo'qolmaydi.
  * Kalit: tur + operator (yoki firma kabineti) + aniq so'rov. maxAgeMs dan eski yozuvlar o'chiriladi.
- * Bitta yozuvda eng ko'pi KEEP ta paket (operator ularni narx bo'yicha saralab beradi — eng arzonlari).
+ * Bitta yozuvda eng ko'pi KEEP ta paket (jonli natija bilan bir xil; narx bo'yicha saralangan — eng arzonlari birinchi).
  */
 
 const fs = require('fs');
 const path = require('path');
 
-const KEEP = 400;
-const MEMORY = 300;
+// Bitta qidiruvda operator beradigan hamma paket saqlanadi (jonli qidiruv bilan bir xil — LIVE_PER_OPERATOR, sukut 2000).
+// (2026-12-02: 400 edi — bazadan berilganda Pegas 1100 o'rniga 400 paket ko'rsatardi; eng arzonlari qolardi, lekin ro'yxat to'liq emas edi)
+const KEEP = Math.max(100, Math.min(5000, Number(process.env.LIVE_PER_OPERATOR) || 2000));
+const MEMORY = 80;               // xotirada ko'pi bilan shuncha yozuv (har biri ~1 MB gacha), qolgani — faylda
 
 function createLastGood({ file = null, maxAgeMs = 24 * 3600000, now = Date.now } = {}) {
   const mem = new Map();
