@@ -67,6 +67,30 @@ test('a big answer (1000 packages) is served from the database in full, not cut 
   live.stop();
 });
 
+test('a dead site (3 timeouts in a row) is not waited for 10 minutes; other operators answer at once', async () => {
+  let clock = Date.parse('2026-12-02T07:00:00Z');
+  let malvaCalls = 0;
+  const live = createLive({
+    sendJson: () => {}, now: () => clock, env: {}, refreshMs: 0,
+    operators: [{ id: 'malva', search: 'https://m.example/search_tour' }],
+    searches: {
+      tours: async () => { malvaCalls++; throw Object.assign(new Error('timeout'), { name: 'AbortError' }); },
+      hotels: async () => ({ offers: [] }), flights: async () => ({ offers: [] })
+    },
+    config: CONFIG
+  });
+  const params = (d) => ({ country: 'tr', date: d, nights: '7', adults: '2', window: '0' });
+  for (const d of ['2026-12-10', '2026-12-11', '2026-12-12']) assert.strictEqual((await live.searchOne('tours', 'malva', params(d))).error, 'timeout');
+  assert.strictEqual(malvaCalls, 3);
+  const skipped = await live.searchOne('tours', 'malva', params('2026-12-13'));
+  assert.strictEqual(skipped.error, 'timeout');
+  assert.strictEqual(malvaCalls, 3, '4th search does not wait for the dead site');
+  clock += 11 * MIN;
+  await live.searchOne('tours', 'malva', params('2026-12-14'));
+  assert.strictEqual(malvaCalls, 4, 'tried again after 10 minutes');
+  live.stop();
+});
+
 test('"does not sell this country" is remembered too — the operator is not asked again within the hour', async () => {
   const s = setup({ sells: (op, q) => q.country !== 'mv' });
   const params = { country: 'mv', date: '2026-12-10', nights: '7', adults: '2', window: '3' };

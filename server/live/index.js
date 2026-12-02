@@ -154,6 +154,11 @@ function createLive({
   const publicOperators = () => allOperators().filter(op => !op.loginOnly || hasCredentials(op.id, env));
   const PUBLIC = { key: 'pub', ops: publicOperators };
   const captchaUntil = new Map();     // operator -> shu vaqtgacha so'rov yuborilmaydi (CAPTCHA so'ragan)
+  // Ishlamayotgan sayt (ketma-ket DOWN_AFTER marta javob bermadi): DOWN_MS davomida kutilmaydi — butun qidiruv uni
+  // 50 soniya kutib turmasin (2026-12-02: Malva sayti o'chiq, har qidiruv 40+ soniya yuklanardi). Keyin bitta urinish.
+  const DOWN_AFTER = 3, DOWN_MS = 10 * 60000;
+  const failRun = new Map();          // operator -> ketma-ket javobsizlar soni
+  const downUntil = new Map();        // operator -> shu vaqtgacha "ishlamayapti" (so'rov yuborilmaydi)
   if (budget) samo.setBudget(budget);
   // Natija shuncha vaqt yangi hisoblanadi: fon yangilash yoqiq bo'lsa — uning davri (5 daqiqa), aks holda 10 daqiqa
   const CACHE_MS = refreshMs ? Math.max(refreshMs, 60000) : CACHE_MS_NO_REFRESH;
@@ -326,6 +331,12 @@ function createLive({
 
   const pauseFor = (id) => (budget && budget.pauseMs ? budget.pauseMs(id, captchaCooldownMs) : captchaCooldownMs);
 
+  function noAnswer(dk) {
+    const n = (failRun.get(dk) || 0) + 1;
+    failRun.set(dk, n);
+    if (n >= DOWN_AFTER) downUntil.set(dk, now() + DOWN_MS);
+  }
+
   // Bitta operator: natija yoki xavfsiz xato holati (istisno otilmaydi)
   async function runOperatorFresh(kind, operator, query) {
     const started = now();
@@ -339,6 +350,10 @@ function createLive({
     const cooledUntil = Math.max(captchaUntil.get(operator.id) || 0, lastCap ? lastCap + pauseFor(operator.id) : 0);
     if (cooledUntil > now()) {
       return { id: operator.id, status: 'error', error: 'verification_required', count: 0, ms: 0, offers: [], retryAt: cooledUntil };
+    }
+    const dk = operator.authKey || operator.id;
+    if ((downUntil.get(dk) || 0) > now()) {
+      return { id: operator.id, status: 'error', error: 'timeout', count: 0, ms: 0, offers: [], retryAt: downUntil.get(dk) };
     }
     try {
       const response = await searchOperator(kind, operator, query);
@@ -358,9 +373,12 @@ function createLive({
       // Operator shaharni o'zi filtrladi (SAMO TOWNS, Pegas hudud, Asialuxe shahar) — agent nom bo'yicha qayta saralamaydi
       if (response.cityApplied) result.cityApplied = true;
       if (budget && budget.onSuccess) budget.onSuccess(operator.id);
+      failRun.delete(dk); downUntil.delete(dk);
     } catch (error) {
       const failure = safeFailure(error);
       if (failure.error === 'verification_required') captchaUntil.set(operator.id, now() + pauseFor(operator.id));
+      // Javob bermadi: siteWaitMs dan oldin tugagan bo'lsa shu yerda hisoblanadi (keyin bo'lsa — searchAll'dagi "late" hisoblagan)
+      if ((failure.error === 'timeout' || failure.error === 'upstream_unavailable') && now() - started < siteWaitMs) noAnswer(dk);
       result = { id: operator.id, ...failure, count: 0, ms: now() - started, offers: [] };
     }
     if (!operator.authKey) health[result.id] = { status: result.status, count: result.count, at: now() };
@@ -372,7 +390,10 @@ function createLive({
     // Sekin operator butun javobni ushlab turmasin: siteWaitMs dan keyin u "timeout" deb belgilanadi
     const capped = (operator) => {
       let timer;
-      const late = new Promise(resolve => { timer = setTimeout(() => resolve(withStale(kind, operator, query, { id: operator.id, status: 'error', error: 'timeout', count: 0, ms: siteWaitMs, offers: [] })), siteWaitMs); });
+      const late = new Promise(resolve => { timer = setTimeout(() => {
+        noAnswer(operator.authKey || operator.id);
+        resolve(withStale(kind, operator, query, { id: operator.id, status: 'error', error: 'timeout', count: 0, ms: siteWaitMs, offers: [] }));
+      }, siteWaitMs); });
       return Promise.race([runOperator(kind, operator, query), late]).finally(() => clearTimeout(timer));
     };
     // query.op — faqat shu operator (sayt: "Operatordan yana yuklash", query.page dan boshlab)
