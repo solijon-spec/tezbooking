@@ -17,6 +17,7 @@ const path = require('path');
 
 const HOUR = 3600000;
 const RECOVER_MS = 6 * HOUR;
+const MAX_PAUSE_MS = 6 * HOUR;
 
 function createBudget({ env = process.env, file = null, now = Date.now } = {}) {
   const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.round(n) : d; };
@@ -59,10 +60,22 @@ function createBudget({ env = process.env, file = null, now = Date.now } = {}) {
   function onCaptcha(id) {
     const t = now(), s = state(id);
     s.captchas.push(t);
-    // Bir CAPTCHA "to'lqini" (bir qidiruvdagi bir nechta sahifa) — limit bir marta kamayadi
-    if (t - s.lastCaptcha > 10 * 60000) { s.limit = Math.max(MIN, Math.floor(s.limit / 2)); s.lastChange = t; }
+    // Bir CAPTCHA "to'lqini" (bir qidiruvdagi bir nechta sahifa) — limit bir marta kamayadi, ketma-ket to'lqinlar soni oshadi
+    if (t - s.lastCaptcha > 10 * 60000) { s.limit = Math.max(MIN, Math.floor(s.limit / 2)); s.lastChange = t; s.streak = (s.streak || 0) + 1; }
     s.lastCaptcha = t;
     save();
+  }
+  // Operator javob berdi (CAPTCHA'siz) — ketma-ket CAPTCHA hisobi nolga
+  function onSuccess(id) {
+    const s = ops.get(id);
+    if (s && s.streak) { s.streak = 0; save(); }
+  }
+  // CAPTCHA'dan keyingi pauza: ketma-ket har CAPTCHA'da 2 baravar (20 → 40 → 80 daqiqa ...), eng ko'pi MAX_PAUSE_MS.
+  // (2026-12-02: pauza 20 daqiqa bo'lganda Kompas/Kazunion/FlyKhiva har 20 daqiqada — pauzadan keyingi birinchi so'rovdayoq —
+  // yana CAPTCHA berdi: operator blokni uzoqroq ushlaydi, tez-tez urinish uni yangilab turadi)
+  function pauseMs(id, base) {
+    const streak = (ops.get(id) || {}).streak || 0;
+    return Math.min(MAX_PAUSE_MS, base * Math.pow(2, Math.max(0, streak - 1)));
   }
   function setLimit(id, limit) {
     const s = state(id);
@@ -76,7 +89,7 @@ function createBudget({ env = process.env, file = null, now = Date.now } = {}) {
     return [...ops.entries()].map(([id, s]) => {
       prune(s, t);
       return { id, limit: s.limit, hour: lastHour(s, t), day: s.reqs.length, captchasDay: s.captchas.length,
-        lastCaptcha: s.lastCaptcha || null, denied: s.denied };
+        lastCaptcha: s.lastCaptcha || null, denied: s.denied, streak: s.streak || 0 };
     }).sort((a, b) => a.id.localeCompare(b.id));
   }
 
@@ -87,7 +100,7 @@ function createBudget({ env = process.env, file = null, now = Date.now } = {}) {
     saveTimer = setTimeout(() => {
       saveTimer = null;
       const data = {};
-      ops.forEach((s, id) => { data[id] = { limit: s.limit, lastCaptcha: s.lastCaptcha, lastChange: s.lastChange, captchas: s.captchas }; });
+      ops.forEach((s, id) => { data[id] = { limit: s.limit, lastCaptcha: s.lastCaptcha, lastChange: s.lastChange, captchas: s.captchas, streak: s.streak || 0 }; });
       try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(data)); } catch (e) { /* saqlanmasa — xotirada davom etadi */ }
     }, 1000);
     if (saveTimer.unref) saveTimer.unref();
@@ -102,6 +115,9 @@ function createBudget({ env = process.env, file = null, now = Date.now } = {}) {
         s.lastCaptcha = Number(d.lastCaptcha) || 0;
         s.lastChange = Number(d.lastChange) || now();
         s.captchas = Array.isArray(d.captchas) ? d.captchas.filter(Number.isFinite) : [];
+        // Eski fayllarda streak yo'q: oxirgi 24 soatdagi CAPTCHA to'lqinlari (10 daqiqadan uzoq oraliq) soni
+        if (Number.isFinite(d.streak)) s.streak = Math.max(0, Math.min(20, d.streak));
+        else s.streak = s.captchas.filter((c, i, a) => i === 0 || c - a[i - 1] > 10 * 60000).length;
       });
     } catch (e) { /* fayl yo'q — sukut */ }
   }
@@ -119,7 +135,7 @@ function createBudget({ env = process.env, file = null, now = Date.now } = {}) {
   // Oxirgi CAPTCHA vaqti (faylda saqlanadi) — server qayta ishga tushganda pauza unutilmasin
   const lastCaptchaOf = (id) => (ops.get(id) || {}).lastCaptcha || 0;
 
-  return { take, pace, onCaptcha, setLimit, stats, lastCaptchaOf, settings: { base: BASE, min: MIN, max: MAX, gapMs: GAP } };
+  return { take, pace, onCaptcha, onSuccess, pauseMs, setLimit, stats, lastCaptchaOf, settings: { base: BASE, min: MIN, max: MAX, gapMs: GAP } };
 }
 
 module.exports = { createBudget };

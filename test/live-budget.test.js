@@ -170,6 +170,71 @@ test('live: last good packages survive a restart (file), so a blocked operator s
   assert.strictEqual(r.staleAt, Date.parse('2026-12-02T10:00:00Z'));
 });
 
+test('budget: the pause doubles with each CAPTCHA in a row (20 → 40 → 80 min, max 6 h) and resets after a good answer', () => {
+  let t = 1e12;
+  const b = createBudget({ env: {}, now: () => t });
+  const base = 20 * 60000;
+  assert.strictEqual(b.pauseMs('kompas', base), base, 'no CAPTCHA yet — base pause');
+  b.onCaptcha('kompas'); b.onCaptcha('kompas');               // bitta to'lqin
+  assert.strictEqual(b.pauseMs('kompas', base), base);
+  t += 21 * 60000; b.onCaptcha('kompas');
+  assert.strictEqual(b.pauseMs('kompas', base), 2 * base);
+  t += 41 * 60000; b.onCaptcha('kompas');
+  assert.strictEqual(b.pauseMs('kompas', base), 4 * base);
+  for (let i = 0; i < 6; i++) { t += 11 * 60000; b.onCaptcha('kompas'); }
+  assert.strictEqual(b.pauseMs('kompas', base), 6 * HOUR, 'capped at 6 hours');
+  b.onSuccess('kompas');
+  assert.strictEqual(b.pauseMs('kompas', base), base, 'a good answer resets it');
+});
+
+test('live: the next try after a CAPTCHA waits longer each time (no retry every 20 minutes)', async () => {
+  let t = Date.parse('2026-12-02T10:00:00Z');
+  let calls = 0;
+  const budget = createBudget({ env: { LIVE_OP_MIN_GAP_MS: '0' }, now: () => t });
+  const live = createLive({
+    sendJson: () => {}, now: () => t, env: {}, budget, captchaCooldownMs: 20 * 60000, refreshMs: 0,
+    operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }],
+    searches: { tours: async (op) => { calls++; budget.onCaptcha(op.id); throw Object.assign(new Error('c'), { code: 'LIVE_VERIFICATION_REQUIRED' }); },
+      hotels: async () => ({ offers: [] }), flights: async () => ({ offers: [] }) },
+    config: { globalConcurrency: 4, operatorConcurrency: 2, maxQueue: 10, perClientRate: 100, globalRate: 100, tourTickets: false }
+  });
+  const params = { country: 'tr', date: '2026-12-10', nights: '7', adults: '2', window: '0' };
+  await live.searchOne('tours', 'kompas', params);              // 1-CAPTCHA → 20 daqiqa
+  t += 21 * 60000; await live.searchOne('tours', 'kompas', params);   // 2-CAPTCHA → 40 daqiqa
+  assert.strictEqual(calls, 2);
+  t += 21 * 60000; await live.searchOne('tours', 'kompas', params);
+  assert.strictEqual(calls, 2, 'still paused 21 minutes after the 2nd CAPTCHA');
+  t += 20 * 60000; await live.searchOne('tours', 'kompas', params);
+  assert.strictEqual(calls, 3, 'tried again after 40 minutes');
+  live.stop();
+});
+
+test('live: a blocked operator shows saved packages from nearby searches whose dates fall in the requested window', async () => {
+  let t = Date.parse('2026-12-02T10:00:00Z');
+  let blocked = false;
+  const live = createLive({
+    sendJson: () => {}, now: () => t, env: {}, refreshMs: 0,
+    operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }],
+    searches: {
+      tours: async (op, q) => {
+        if (blocked) throw Object.assign(new Error('c'), { code: 'LIVE_VERIFICATION_REQUIRED' });
+        const day = (d) => ({ opId: 'kompas', hotel: 'H ' + d, checkIn: d, nights: 7, price: 900 + Number(d.slice(8)), avail: 'ok' });
+        return { offers: ['2026-12-09', '2026-12-12', '2026-12-15'].map(day) };
+      },
+      hotels: async () => ({ offers: [] }), flights: async () => ({ offers: [] })
+    },
+    config: { globalConcurrency: 4, operatorConcurrency: 2, maxQueue: 10, perClientRate: 100, globalRate: 100, tourTickets: false }
+  });
+  await live.searchOne('tours', 'kompas', { country: 'tr', date: '2026-12-12', nights: '7', adults: '2', window: '3' });
+  blocked = true; t += 60000;
+  const r = await live.searchOne('tours', 'kompas', { country: 'tr', date: '2026-12-09', nights: '7', adults: '2', window: '3' });
+  assert.strictEqual(r.stale, true);
+  assert.deepStrictEqual(r.offers.map(o => o.checkIn), ['2026-12-09', '2026-12-12'], 'only dates inside 6..12 Dec');
+  const otherNights = await live.searchOne('tours', 'kompas', { country: 'tr', date: '2026-12-09', nights: '10', adults: '2', window: '3' });
+  assert.ok(!otherNights.stale, 'different nights — not mixed in');
+  live.stop();
+});
+
 test('live: after a restart, an operator that hit CAPTCHA recently (budget file) is still paused — no new request', async () => {
   let t = Date.parse('2026-12-02T10:00:00Z');
   let calls = 0;

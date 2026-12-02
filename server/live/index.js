@@ -254,20 +254,54 @@ function createLive({
   async function runOperator(kind, operator, query) {
     return withStale(kind, operator, query, await runOperatorFresh(kind, operator, query));
   }
+  // "Yaqin" kalit: sanasiz (va sahifasiz) — shu operator, davlat, tunlar, mehmonlar, shahar/mehmonxona bir xil
+  const nearKey = (kind, operator, query) => {
+    if (!query || !/^\d{4}-\d{2}-\d{2}$/.test(String(query.date || ''))) return null;
+    const q = Object.assign({}, query);
+    delete q.date; delete q.window; delete q.page; delete q.op;
+    return kind + '|' + (operator.authKey || operator.id) + '|' + JSON.stringify(q);
+  };
+  const isoShift = (iso, days) => new Date(Date.parse(iso + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10);
+  // Aynan shu qidiruv saqlanmagan bo'lsa — boshqa sanalar uchun olingan paketlardan shu oynaga (sana ±window) tushadiganlari
+  function nearbyGood(nk, query) {
+    if (Number(query.page) > 1) return null;
+    const w = Math.max(0, Math.min(7, Number(query.window) || 0));
+    const lo = isoShift(query.date, -w), hi = isoShift(query.date, w);
+    const seen = new Set();
+    const offers = [];
+    let at = Infinity, cityApplied = false;
+    lastGood.near(nk).forEach(entry => {
+      let used = false;
+      (entry.offers || []).forEach(o => {
+        if (!o || !o.checkIn || o.checkIn < lo || o.checkIn > hi) return;
+        const id = [o.hotel, o.checkIn, o.nights, o.room, o.meal, o.price].join('|');
+        if (seen.has(id)) return;
+        seen.add(id); offers.push(o); used = true;
+      });
+      if (used) { at = Math.min(at, entry.at); cityApplied = cityApplied || !!entry.cityApplied; }
+    });
+    if (!offers.length) return null;
+    offers.sort((a, b) => a.price - b.price);
+    return { at, offers: offers.slice(0, PER_OP), cityApplied };
+  }
+
   function withStale(kind, operator, query, result) {
     const k = goodKey(kind, operator, query);
+    const nk = nearKey(kind, operator, query);
     if (result.status !== 'error' && result.status !== 'busy') {
-      if (result.offers.length) lastGood.set(k, { at: now(), offers: result.offers, cityApplied: result.cityApplied });
+      if (result.offers.length) lastGood.set(k, { at: now(), offers: result.offers, cityApplied: result.cityApplied }, nk);
       return result;
     }
     if (!STALE_ON.has(result.error)) return result;
-    const g = lastGood.get(k);
+    const g = lastGood.get(k) || (nk ? nearbyGood(nk, query) : null);
     if (!g) return result;
     return Object.assign({}, result, {
       status: 'ok', stale: true, staleAt: g.at, count: g.offers.length,
       offers: g.offers.map(o => Object.assign({}, o, { stale: true })), cityApplied: g.cityApplied
     });
   }
+
+  const pauseFor = (id) => (budget && budget.pauseMs ? budget.pauseMs(id, captchaCooldownMs) : captchaCooldownMs);
 
   // Bitta operator: natija yoki xavfsiz xato holati (istisno otilmaydi)
   async function runOperatorFresh(kind, operator, query) {
@@ -277,8 +311,9 @@ function createLive({
     // IP'ni "robot" holatida ushlab turadi — shuning uchun CAPTCHA_COOLDOWN_MS davomida bu operatorga so'rov yuborilmaydi
     // (CAPTCHA chetlab o'tilmaydi; muddat tugagach oddiy qidiruv qayta sinaladi).
     // Pauza: shu jarayondagi CAPTCHA yoki (qayta ishga tushgandan keyin) limit faylidagi oxirgi CAPTCHA vaqtidan
+    // Pauza uzunligi: ketma-ket CAPTCHA'larda 2 baravar oshadi (budget.pauseMs), javob kelsa — yana captchaCooldownMs
     const lastCap = budget && budget.lastCaptchaOf ? budget.lastCaptchaOf(operator.id) : 0;
-    const cooledUntil = Math.max(captchaUntil.get(operator.id) || 0, lastCap ? lastCap + captchaCooldownMs : 0);
+    const cooledUntil = Math.max(captchaUntil.get(operator.id) || 0, lastCap ? lastCap + pauseFor(operator.id) : 0);
     if (cooledUntil > now()) {
       return { id: operator.id, status: 'error', error: 'verification_required', count: 0, ms: 0, offers: [], retryAt: cooledUntil };
     }
@@ -299,9 +334,10 @@ function createLive({
       if (response.more && response.next > 1) Object.assign(result, { more: true, next: response.next });
       // Operator shaharni o'zi filtrladi (SAMO TOWNS, Pegas hudud, Asialuxe shahar) — agent nom bo'yicha qayta saralamaydi
       if (response.cityApplied) result.cityApplied = true;
+      if (budget && budget.onSuccess) budget.onSuccess(operator.id);
     } catch (error) {
       const failure = safeFailure(error);
-      if (failure.error === 'verification_required') captchaUntil.set(operator.id, now() + captchaCooldownMs);
+      if (failure.error === 'verification_required') captchaUntil.set(operator.id, now() + pauseFor(operator.id));
       result = { id: operator.id, ...failure, count: 0, ms: now() - started, offers: [] };
     }
     if (!operator.authKey) health[result.id] = { status: result.status, count: result.count, at: now() };
@@ -570,7 +606,7 @@ function createLive({
     budgetStats: () => ({
       settings: budget ? budget.settings : null,
       operators: (budget ? budget.stats() : []).map(s => {
-        const until = Math.max(captchaUntil.get(s.id) || 0, s.lastCaptcha ? s.lastCaptcha + captchaCooldownMs : 0);
+        const until = Math.max(captchaUntil.get(s.id) || 0, s.lastCaptcha ? s.lastCaptcha + pauseFor(s.id) : 0);
         return Object.assign(s, { pausedUntil: until > now() ? until : null });
       })
     }),

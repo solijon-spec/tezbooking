@@ -24,6 +24,9 @@ function createLastGood({ file = null, maxAgeMs = 24 * 3600000, now = Date.now }
       db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 2000;'
         + 'CREATE TABLE IF NOT EXISTS last_good (k TEXT PRIMARY KEY, at INTEGER NOT NULL, data TEXT NOT NULL);'
         + 'CREATE INDEX IF NOT EXISTS last_good_at ON last_good(at);');
+      // nk — "yaqin" kalit (sanasiz): boshqa kunlar uchun olingan paketlardan ham foydalanish uchun
+      try { db.exec('ALTER TABLE last_good ADD COLUMN nk TEXT'); } catch (e) { /* ustun bor */ }
+      db.exec('CREATE INDEX IF NOT EXISTS last_good_nk ON last_good(nk, at);');
     } catch (e) { db = null; /* fayl ochilmasa — faqat xotirada */ }
   }
   let prunedAt = 0;
@@ -41,13 +44,13 @@ function createLastGood({ file = null, maxAgeMs = 24 * 3600000, now = Date.now }
     if (mem.size > MEMORY) mem.delete(mem.keys().next().value);
   }
 
-  function set(k, value) {
-    const v = Object.assign({}, value, { offers: (value.offers || []).slice(0, KEEP) });
+  function set(k, value, nk = null) {
+    const v = Object.assign({}, value, { offers: (value.offers || []).slice(0, KEEP), nk });
     remember(k, v);
     if (!db) return;
     try {
-      db.prepare('INSERT INTO last_good (k, at, data) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET at = excluded.at, data = excluded.data')
-        .run(k, v.at, JSON.stringify(v));
+      db.prepare('INSERT INTO last_good (k, at, data, nk) VALUES (?, ?, ?, ?) ON CONFLICT(k) DO UPDATE SET at = excluded.at, data = excluded.data, nk = excluded.nk')
+        .run(k, v.at, JSON.stringify(v), nk);
     } catch (e) { /* yozilmasa — xotirada bor */ }
     prune();
   }
@@ -64,9 +67,22 @@ function createLastGood({ file = null, maxAgeMs = 24 * 3600000, now = Date.now }
     return v;
   }
 
+  // Bir xil "yaqin" kalitli yozuvlar (boshqa sanalar), yangilari birinchi
+  function near(nk, limit = 12) {
+    if (!nk) return [];
+    const t = now();
+    if (!db) {
+      return [...mem.values()].filter(v => v.nk === nk && t - v.at <= maxAgeMs).sort((a, b) => b.at - a.at).slice(0, limit);
+    }
+    try {
+      return db.prepare('SELECT data FROM last_good WHERE nk = ? AND at >= ? ORDER BY at DESC LIMIT ?').all(nk, t - maxAgeMs, limit)
+        .map(row => JSON.parse(row.data));
+    } catch (e) { return []; }
+  }
+
   function close() { try { if (db) db.close(); } catch (e) { /* yopilgan */ } db = null; }
 
-  return { get, set, close };
+  return { get, set, near, close };
 }
 
 module.exports = { createLastGood };
