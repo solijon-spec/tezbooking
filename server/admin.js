@@ -80,7 +80,7 @@ function agencyProblems(agencies, now = Date.now()) {
   return out.sort((x, y) => rank[x.severity] - rank[y.severity]);
 }
 
-function createAdminApi({ db, sendJson, readBody, notify, password, accounts, shield, operators, live }) {
+function createAdminApi({ db, sendJson, readBody, notify, password, accounts, shield, operators, live, fx }) {
   const sessions = new Map();           // token -> muddati (ms)
   const tries = new Map();              // ip -> [vaqtlar]
 
@@ -142,7 +142,11 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
       res.setHeader('Set-Cookie', cookie('', 0));
       return sendJson(res, 200, { ok: true });
     }
-    if (route === '/me') return sendJson(res, 200, { authed: authed(req), siteUrl });
+    if (route === '/me') {
+      const body = { authed: authed(req), siteUrl };
+      if (body.authed && fx) body.fx = fx.info();          // dollar kursi: narxlar $ va so'mda
+      return sendJson(res, 200, body);
+    }
 
     if (!authed(req)) return sendJson(res, 401, { error: 'unauthorized' });
 

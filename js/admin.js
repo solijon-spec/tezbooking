@@ -84,6 +84,7 @@
     bq: '', bstatus: 'active', bproduct: '', aq: '', afilter: 'all', pfilter: 'pending', busy: false,
     ag: { data: null, error: '', draft: '', clarify: null, oq: '' },  // Agentlar bo'limi
     sec: null,                                                      // Xavfsizlik bo'limi
+    fx: null,                                                       // dollar kursi { rate, date, source } — narxlar $ va so'mda
     ops: null, opsError: '',                                        // Operatorlar katalogi
     budget: null,                                                   // So'rovlar va limitlar (server/live/budget.js)
     problems: []                                                    // Umumiy → Muammolar (server/admin.js → agencyProblems)
@@ -94,8 +95,15 @@
   // ---------- Yordamchilar ----------
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const group = (n) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
-  const usd = (v) => (v == null ? '—' : '$' + group(v));
-  const som = (v) => group(v || 0) + ' so\'m';
+  // Narxlar ikki valyutada: bronlar dollarda (+ so'mda), tariflar va to'lovlar so'mda (+ dollarda).
+  // Kurs — Markaziy bank (server/fx.js, /api/admin/me → fx); kurs yo'q bo'lsa faqat asl valyuta.
+  const rate = () => (state.fx && state.fx.rate > 0 ? state.fx.rate : 0);
+  const usd1 = (v) => (v == null ? '—' : '$' + group(v));
+  const som1 = (v) => group(v || 0) + ' so\'m';
+  const inSom = (v) => (rate() && v ? '≈ ' + som1(Math.round(v * rate() / 1000) * 1000) : '');
+  const inUsd = (v) => (rate() && v ? '≈ $' + group(v / rate()) : '');
+  const usd = (v) => (v == null ? '—' : usd1(v) + (inSom(v) ? ' · ' + inSom(v) : ''));
+  const som = (v) => som1(v) + (inUsd(v) ? ' · ' + inUsd(v) : '');
   const p2 = (n) => (n < 10 ? '0' : '') + n;
   const day = (iso) => (iso ? iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4) : '—');
   const dateOf = (ms) => { if (!ms) return '—'; const d = new Date(ms); return p2(d.getDate()) + '.' + p2(d.getMonth() + 1) + '.' + d.getFullYear(); };
@@ -295,9 +303,10 @@
     ['Tur firmalar', s.agencies, 'jami ro\'yxatdan o\'tgan', 'agencies'],
     ['To\'lagan firmalar', s.paidAgencies, 'tarifi hozir faol', 'agencies'],
     ['Kutilayotgan to\'lovlar', s.pendingPayments, s.pendingPayments ? 'tasdiqlash kerak' : 'hammasi ko\'rib chiqilgan', 'payments'],
-    ['Shu oy tushum', som(s.revenueMonth), 'tasdiqlangan to\'lovlar'],
-    ['Jami tushum', som(s.revenueTotal), '']
+    ['Shu oy tushum', som1(s.revenueMonth), [inUsd(s.revenueMonth), 'tasdiqlangan to\'lovlar'].filter(Boolean).join(' · ')],
+    ['Jami tushum', som1(s.revenueTotal), inUsd(s.revenueTotal)]
   ])}
+  ${rate() ? `<p class="hint">Kurs: 1 $ = ${esc(group(rate()))} so'm${state.fx.source === 'cbu' ? ' (Markaziy bank' + (state.fx.date ? ', ' + esc(state.fx.date) : '') + ')' : ' (taxminiy — Markaziy bank kursi olinmadi)'}</p>` : ''}
   ${expiring.length ? `<div class="card tbx-notice"><b>Tarifi 14 kun ichida tugaydi:</b> ${expiring.map(a => `${esc(a.name)} (${dateOf(a.paidUntil)})`).join(', ')}</div>` : ''}
 </section>
 <section aria-labelledby="h-ov2">
@@ -307,7 +316,7 @@
     ['Hozir safarda', s.inTrip, 'bugun band kunlari ichida'],
     ['Kelgusi', s.upcoming, 'safari hali boshlanmagan'],
     ['Shu oy yangi', s.thisMonth, 'bekor qilinganlari bilan'],
-    ['Faol bronlar summasi', usd(s.activeSum), 'netto narx'],
+    ['Faol bronlar summasi', usd1(s.activeSum), [inSom(s.activeSum), 'netto narx'].filter(Boolean).join(' · ')],
     ['Bekor qilingan', s.byStatus.cancelled || 0, '']
   ])}
   <div class="tbx-products">${products}</div>
@@ -1308,6 +1317,8 @@ ${(s.watch || []).length ? `
     route();
     shell();
     draw();
+    // Kurs (login'dan keyin ham): /me faqat kirgan owner'ga fx beradi
+    if (!state.fx) api('/me').then(m => { if (m && m.fx) { state.fx = m.fx; if (!editing()) draw(); } }).catch(() => {});
     await load();
     if (es) es.close();
     let timer = 0;
@@ -1331,6 +1342,7 @@ ${(s.watch || []).length ? `
       const me = await api('/me');
       clearTimeout(slow);
       if (me.siteUrl) siteUrl = me.siteUrl;
+      if (me.fx) state.fx = me.fx;
       if (me.authed) start(); else showLogin();
     } catch (err) {
       clearTimeout(slow);

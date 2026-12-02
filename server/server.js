@@ -340,7 +340,13 @@ try {
   const box = require('./secret-box').createSecretBox({ keyFile: path.join(path.dirname(DB_FILE), 'operator-secret.key') });
   operatorLinks = require('./operators').createOperatorLinks({ db, box, live, accounts });
 } catch (e) { console.error('[operators] shifrlash kaliti bilan muammo — operator kabinetlari o\'chiq:', e.message); }
-const adminApi = require('./admin').createAdminApi({ db, sendJson, readBody, notify: bookingsApi.notify, password: process.env.ADMIN_PASSWORD || '', accounts, shield, operators: operatorLinks, live });
+// Dollar kursi (Markaziy bank, har 6 soatda) — owner panel narxlarni $ va so'mda ko'rsatadi
+const fx = require('./fx').createFx({
+  fallback: (() => { try { return require('./telegram/post').loadSite(ROOT).TB.UZS_RATE; } catch (e) { return 0; } })(),
+  log: (m) => console.warn(m)
+});
+if (process.env.FX_FETCH !== '0') fx.start();
+const adminApi = require('./admin').createAdminApi({ db, sendJson, readBody, notify: bookingsApi.notify, password: process.env.ADMIN_PASSWORD || '', accounts, shield, operators: operatorLinks, live, fx });
 // Telegram bot (TELEGRAM_BOT_TOKEN bo'lsa): tur agentliklar uchun kanalga post tayyorlaydi (server/telegram/bot.js)
 let telegramBot = null;
 if ((process.env.TELEGRAM_BOT_TOKEN || '').trim()) {
