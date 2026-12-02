@@ -139,6 +139,37 @@ test('live: when an operator later blocks (CAPTCHA / limit / timeout), the last 
   live.stop();
 });
 
+test('live: last good packages survive a restart (file), so a blocked operator still shows them', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-lastgood-'));
+  const file = path.join(dir, 'live-last-good.db');
+  let clock = Date.parse('2026-12-02T10:00:00Z');
+  let blocked = false;
+  const make = () => createLive({
+    sendJson: () => {}, now: () => clock, env: {}, refreshMs: 0, lastGoodFile: file,
+    operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }],
+    searches: {
+      tours: async () => {
+        if (blocked) throw Object.assign(new Error('captcha'), { code: 'LIVE_VERIFICATION_REQUIRED' });
+        return { offers: [{ opId: 'kompas', hotel: 'H Kompas', checkIn: '2026-12-10', nights: 7, price: 1000, avail: 'ok' }] };
+      },
+      hotels: async () => ({ offers: [] }), flights: async () => ({ offers: [] })
+    },
+    config: { globalConcurrency: 4, operatorConcurrency: 2, maxQueue: 10, perClientRate: 100, globalRate: 100, tourTickets: false }
+  });
+  const params = { country: 'tr', date: '2026-12-10', nights: '7', adults: '2', window: '0' };
+  const first = make();
+  assert.strictEqual((await first.searchOne('tours', 'kompas', params)).status, 'ok');
+  first.stop();
+  blocked = true; clock += 30 * 60000;
+  const again = make();                                  // "deploy" — yangi jarayon
+  const r = await again.searchOne('tours', 'kompas', params);
+  again.stop();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.strictEqual(r.stale, true);
+  assert.strictEqual(r.offers[0].price, 1000);
+  assert.strictEqual(r.staleAt, Date.parse('2026-12-02T10:00:00Z'));
+});
+
 test('live: after a restart, an operator that hit CAPTCHA recently (budget file) is still paused — no new request', async () => {
   let t = Date.parse('2026-12-02T10:00:00Z');
   let calls = 0;

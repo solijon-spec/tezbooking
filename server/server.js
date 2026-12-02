@@ -326,7 +326,8 @@ accounts.setNotify(bookingsApi.notify);
 let operatorLinks = null;
 // SAMO operatorlariga soatlik so'rov limiti (CAPTCHA'ga qarab o'zi moslashadi; holat — data/operator-budget.json)
 const liveBudget = require('./live/budget').createBudget({ file: path.join(path.dirname(DB_FILE), 'operator-budget.json') });
-const live = require('./live').createLive({ sendJson, clientIp, budget: liveBudget, extraOperators: () => (operatorLinks ? operatorLinks.extraOperators() : []) });
+const live = require('./live').createLive({ sendJson, clientIp, budget: liveBudget,
+  lastGoodFile: path.join(path.dirname(DB_FILE), 'live-last-good.db'), extraOperators: () => (operatorLinks ? operatorLinks.extraOperators() : []) });
 // Tur firmalarning o'z operator kabinetlari (login + shifrlangan parol). Kalit: OPERATOR_SECRET_KEY yoki data/operator-secret.key
 try {
   const box = require('./secret-box').createSecretBox({ keyFile: path.join(path.dirname(DB_FILE), 'operator-secret.key') });

@@ -1,0 +1,72 @@
+'use strict';
+
+/*
+ * Operatorlarning oxirgi muvaffaqiyatli natijalari (operator bloklaganda / javob bermaganda ko'rsatish uchun).
+ * Xotirada (tez) + ixtiyoriy SQLite faylda (data/live-last-good.db) — server qayta ishga tushganda (deploy) yo'qolmaydi.
+ * Kalit: tur + operator (yoki firma kabineti) + aniq so'rov. maxAgeMs dan eski yozuvlar o'chiriladi.
+ * Bitta yozuvda eng ko'pi KEEP ta paket (operator ularni narx bo'yicha saralab beradi — eng arzonlari).
+ */
+
+const fs = require('fs');
+const path = require('path');
+
+const KEEP = 400;
+const MEMORY = 300;
+
+function createLastGood({ file = null, maxAgeMs = 24 * 3600000, now = Date.now } = {}) {
+  const mem = new Map();
+  let db = null;
+  if (file) {
+    try {
+      const { DatabaseSync } = require('node:sqlite');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      db = new DatabaseSync(file);
+      db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 2000;'
+        + 'CREATE TABLE IF NOT EXISTS last_good (k TEXT PRIMARY KEY, at INTEGER NOT NULL, data TEXT NOT NULL);'
+        + 'CREATE INDEX IF NOT EXISTS last_good_at ON last_good(at);');
+    } catch (e) { db = null; /* fayl ochilmasa — faqat xotirada */ }
+  }
+  let prunedAt = 0;
+  function prune() {
+    const t = now();
+    if (!db || t - prunedAt < 3600000) return;
+    prunedAt = t;
+    try { db.prepare('DELETE FROM last_good WHERE at < ?').run(t - maxAgeMs); } catch (e) { /* keyingi safar */ }
+  }
+  prune();
+
+  function remember(k, v) {
+    mem.delete(k);
+    mem.set(k, v);
+    if (mem.size > MEMORY) mem.delete(mem.keys().next().value);
+  }
+
+  function set(k, value) {
+    const v = Object.assign({}, value, { offers: (value.offers || []).slice(0, KEEP) });
+    remember(k, v);
+    if (!db) return;
+    try {
+      db.prepare('INSERT INTO last_good (k, at, data) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET at = excluded.at, data = excluded.data')
+        .run(k, v.at, JSON.stringify(v));
+    } catch (e) { /* yozilmasa — xotirada bor */ }
+    prune();
+  }
+
+  function get(k) {
+    let v = mem.get(k);
+    if (!v && db) {
+      try {
+        const row = db.prepare('SELECT at, data FROM last_good WHERE k = ?').get(k);
+        if (row) { v = JSON.parse(row.data); remember(k, v); }
+      } catch (e) { v = null; }
+    }
+    if (!v || now() - v.at > maxAgeMs) return null;
+    return v;
+  }
+
+  function close() { try { if (db) db.close(); } catch (e) { /* yopilgan */ } db = null; }
+
+  return { get, set, close };
+}
+
+module.exports = { createLastGood };

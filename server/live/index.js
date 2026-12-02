@@ -23,6 +23,7 @@ const pegas = require('./pegas');
 const asialuxe = require('./asialuxe');
 const { createConcurrencyLimiter, createRateLimiter } = require('./limits');
 const { parseLiveQuery } = require('./validation');
+const { createLastGood } = require('./last-good');
 
 // Ulagichlar: SAMO (sukut), Pegas va Asialuxe (faqat agentlik logini bilan)
 const ADAPTERS = { samo, pegas, asialuxe };
@@ -134,6 +135,8 @@ function createLive({
   captchaCooldownMs = Math.max(60000, Number(env.LIVE_CAPTCHA_COOLDOWN_MS) || 20 * 60000),
   // SAMO operatorlariga soatlik so'rov limiti (server/live/budget.js); null — limitsiz (testlar)
   budget = null,
+  // Oxirgi muvaffaqiyatli natijalar fayli (server/live/last-good.js); null — faqat xotirada
+  lastGoodFile = null,
   // Admin paneldan qo'shilgan operatorlar: () => [{ id, name, search, adapter, loginOnly, site }] (har chaqiruvda joriy ro'yxat)
   extraOperators = () => []
 }) {
@@ -242,9 +245,9 @@ function createLive({
   // Kalit: tur + operator (firma kabineti bo'lsa — uning kaliti) + aniq so'rov. STALE_MAX_MS (24 soat) ichida saqlanadi.
   // Operator CAPTCHA so'rasa, vaqti tugasa yoki limit tugasa — shu paketlar "stale" belgisi va olingan vaqti bilan beriladi
   // (sayt: "Oxirgi ma'lumot (14:20) — operator hozir javob bermayapti"). Narx/joy o'zgargan bo'lishi mumkin — bron paytida tekshiriladi.
-  const lastGood = new Map();
   const STALE_MAX_MS = Math.max(10 * 60000, Number(env.LIVE_STALE_MAX_MS) || 24 * 3600000);
-  const MAX_GOOD = 3000;
+  // lastGoodFile berilsa (server.js: data/live-last-good.db) — qayta ishga tushganda ham saqlanadi
+  const lastGood = createLastGood({ file: lastGoodFile, maxAgeMs: STALE_MAX_MS, now });
   const goodKey = (kind, operator, query) => kind + '|' + (operator.authKey || operator.id) + '|' + JSON.stringify(query);
   const STALE_ON = new Set(['verification_required', 'timeout', 'throttled', 'busy', 'upstream_unavailable', 'source_blocked']);
 
@@ -254,15 +257,12 @@ function createLive({
   function withStale(kind, operator, query, result) {
     const k = goodKey(kind, operator, query);
     if (result.status !== 'error' && result.status !== 'busy') {
-      if (result.offers.length) {
-        lastGood.delete(k);
-        lastGood.set(k, { at: now(), offers: result.offers, more: result.more, next: result.next, cityApplied: result.cityApplied });
-        if (lastGood.size > MAX_GOOD) lastGood.delete(lastGood.keys().next().value);
-      }
+      if (result.offers.length) lastGood.set(k, { at: now(), offers: result.offers, cityApplied: result.cityApplied });
       return result;
     }
+    if (!STALE_ON.has(result.error)) return result;
     const g = lastGood.get(k);
-    if (!g || !STALE_ON.has(result.error) || now() - g.at > STALE_MAX_MS) return result;
+    if (!g) return result;
     return Object.assign({}, result, {
       status: 'ok', stale: true, staleAt: g.at, count: g.offers.length,
       offers: g.offers.map(o => Object.assign({}, o, { stale: true })), cityApplied: g.cityApplied
@@ -575,7 +575,7 @@ function createLive({
       })
     }),
     setOperatorLimit: (id, limit) => (budget ? budget.setLimit(id, limit) : null),
-    stop: () => { if (refreshTimer) clearInterval(refreshTimer); refreshTimer = null; }
+    stop: () => { if (refreshTimer) clearInterval(refreshTimer); refreshTimer = null; lastGood.close(); }
   };
 }
 
