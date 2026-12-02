@@ -41,7 +41,23 @@ for (const database of databases) {
     db.close();
   }
 
+  // Zaxirada parol xeshlari va shifrlangan operator parollari bor — faqat server foydalanuvchisi o'qiy oladi
+  try { fs.chmodSync(out, 0o640); } catch (error) { /* Windows */ }
+
   const old = fs.readdirSync(dir).filter(file => pattern.test(file)).sort().slice(0, -KEEP);
   old.forEach(file => fs.unlinkSync(path.join(dir, file)));
   console.log(new Date().toISOString() + '  zaxira: ' + out + ' (' + Math.round(fs.statSync(out).size / 1024) + ' KB)' + (old.length ? ', eskirgan o\'chirildi: ' + old.length : ''));
+}
+
+// Operator parollarini shifrlash kaliti (server/secret-box.js): u yo'qolsa bazadagi firmalarning operator parollarini ochib bo'lmaydi.
+// .env da OPERATOR_SECRET_KEY bo'lmasa — kalit DB_FILE yonidagi faylda; zaxiraga nusxasi (faqat egasi o'qiydi) olinadi.
+const keyFile = path.join(path.dirname(databases[0].file), 'operator-secret.key');
+if (fs.existsSync(keyFile)) {
+  const copy = path.join(path.dirname(keyFile), 'backups', 'operator-secret.key');
+  const same = fs.existsSync(copy) && fs.readFileSync(copy).equals(fs.readFileSync(keyFile));
+  if (!same) {
+    fs.copyFileSync(keyFile, copy);
+    console.log(new Date().toISOString() + '  zaxira: operator kaliti nusxalandi');
+  }
+  try { fs.chmodSync(copy, 0o600); } catch (error) { /* Windows */ }
 }
