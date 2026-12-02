@@ -32,6 +32,7 @@
   };
   const ERR = {
     bad_login: 'Login 3–32 belgi bo\'lsin: lotin harflari, raqamlar, nuqta, chiziqcha.',
+    weak_password: 'Parol 8–128 belgi bo\'lsin.',
     login_taken: 'Bu login band. Boshqasini yozing.', bad_name: 'Firma nomini yozing.', bad_price: 'Narx noto\'g\'ri.',
     no_change: 'Holat allaqachon o\'zgargan. Sahifa yangilandi.', bad_tariff: 'Tarif topilmadi yoki o\'chirilgan.',
     bad_markup: 'Ustama foizi 0 dan 50 gacha bo\'lsin.', bad_request: 'Ma\'lumot noto\'g\'ri.', bad_ip: 'IP manzil noto\'g\'ri.',
@@ -369,7 +370,7 @@
           </form>
           <button type="button" class="btn btn-sm" data-do="agencyOps" data-id="${a.id}" title="Firmaning operator kabinetlari (login va parol)">Operatorlar${a.operators && a.operators.n ? ` <span class="count">${a.operators.n}</span>` : ''}${a.operators && a.operators.failed ? ` <span class="ad-status ad-s-off">${a.operators.failed} xato</span>` : ''}</button>
           <button type="button" class="btn btn-sm" data-do="editAgency" data-id="${a.id}">Tahrirlash</button>
-          <button type="button" class="btn btn-sm" data-do="resetPw" data-id="${a.id}">Yangi parol</button>
+          <button type="button" class="btn btn-sm" data-do="resetPw" data-id="${a.id}">Parol berish</button>
           ${a.status === 'blocked'
             ? `<button type="button" class="btn btn-sm" data-do="unblock" data-id="${a.id}">Faollashtirish</button>`
             : `<button type="button" class="btn btn-sm ad-danger" data-do="block" data-id="${a.id}">Bloklash</button>`}
@@ -916,6 +917,30 @@ ${(s.watch || []).length ? `
     });
   }
 
+  // Firmaga parol berish: owner o'zi yozadi (bir marta beriladi, o'zgarmaydi). Firma kirgan qurilmalari sukut bo'yicha kirgan holda qoladi.
+  function showSetPassword(a) {
+    dialog(`
+      <h2 id="dlg-title" class="h2">Parol berish</h2>
+      <p class="muted">${esc(a.name)} (<code>${esc(a.login)}</code>) uchun kirish paroli. O'zingiz yozing — u siz o'zgartirmaguncha o'zgarmaydi.
+        Firma bir marta kirsa, "Chiqish" bosmaguncha saytda kirgan holda qoladi.</p>
+      <form id="setpw-form" class="ad-form" novalidate>
+        <label><span class="label">Yangi parol</span><input class="input" name="password" minlength="8" maxlength="64" autocomplete="off" placeholder="kamida 8 belgi; bo'sh — avtomatik"></label>
+        <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="signOut"> Firmani hamma qurilmalardan chiqarish (parol begona qo'lga tushgan bo'lsa)</label>
+        <p class="ad-error" id="setpw-err" hidden></p>
+        <div class="btn-row"><button type="submit" class="btn btn-dark">Saqlash</button><button type="button" class="btn" data-close>Bekor qilish</button></div>
+      </form>`);
+    const form = document.getElementById('setpw-form');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const password = form.password.value.trim();
+      const err = document.getElementById('setpw-err');
+      if (password && password.length < 8) { err.textContent = 'Parol kamida 8 belgi bo\'lsin.'; err.hidden = false; return; }
+      const r = await act(() => api('/agencies/reset', { id: a.id, password, signOut: form.signOut.checked }));
+      if (r) showCredentials('Parol saqlandi', a, r.password);
+    });
+    form.password.focus();
+  }
+
   async function showHistory(b) {
     dialog(`<h2 id="dlg-title" class="h2">Bron tarixi</h2><p class="muted">${esc(b.title)} · ${esc(range(b))}</p><p class="muted">Yuklanmoqda…</p>`);
     const r = await act(() => api('/history?key=' + encodeURIComponent(b.key)));
@@ -1043,9 +1068,9 @@ ${(s.watch || []).length ? `
     let r = null;
     btn.disabled = true;
     if (what === 'resetPw' && agency) {
-      if (!confirm(agency.name + ' uchun yangi parol yaratilsinmi?\nEski parol ishlamay qoladi va firma saytdan chiqariladi.')) { btn.disabled = false; return; }
-      r = await act(() => api('/agencies/reset', { id }));
-      if (r) showCredentials('Yangi parol', agency, r.password);
+      btn.disabled = false;
+      showSetPassword(agency);
+      return;
     }
     if (what === 'block' && agency) {
       if (!confirm(agency.name + ' bloklansinmi?\nFirma saytga kira olmaydi va bron qila olmaydi.')) { btn.disabled = false; return; }

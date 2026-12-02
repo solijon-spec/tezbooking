@@ -246,7 +246,12 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
         if (route === '/agencies/operators/disconnect') return operators.disconnect(id, opId) ? sendJson(res, 200, { ok: true }) : sendJson(res, 404, { error: 'not_found' });
       }
       if (route === '/agencies/update') return done(accounts.updateAgency(id, body), 'bad_request');
-      if (route === '/agencies/reset') { const pw = accounts.resetPassword(id); return done(pw && { password: pw }); }
+      if (route === '/agencies/reset') {
+        // Owner o'zi yozgan parol (bo'sh — avtomatik); signOut — firmani hamma qurilmalardan chiqarish
+        const pw = accounts.resetPassword(id, { password: typeof body.password === 'string' ? body.password : '', signOut: body.signOut === true });
+        if (pw && pw.error) return sendJson(res, 400, { error: pw.error });
+        return done(pw && { password: pw });
+      }
       if (route === '/agencies/status') return done(accounts.setAgencyStatus(id, body.status));
       if (route === '/agencies/extend') {
         const pid = accounts.createPayment(id, String(body.tariff || ''), 'manual', 'admin');

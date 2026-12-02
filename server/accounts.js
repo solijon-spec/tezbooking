@@ -28,7 +28,9 @@ const crypto = require('crypto');
 const { clientIp, secureAttr } = require('./net');
 
 const COOKIE = 'tb_agency';
-const SESSION_MS = 30 * 86400000;        // 30 kun
+// Firma "Chiqish" bosmaguncha kirgan holda qoladi: sessiya bazada (server qayta ishga tushsa ham), har kirganda muddati yangilanadi
+const SESSION_MS = 365 * 86400000;       // 1 yil (foydalanilmasa); har kirishda qayta 1 yil
+const TOUCH_MS = 6 * 3600000;            // muddat bazada ko'pi bilan 6 soatda bir yangilanadi
 const LOGIN_TRIES_PER_MIN = 8;
 const LOGIN_FAILS_PER_ACCOUNT = 10;      // bitta login'ga 15 daqiqada shuncha xato — login vaqtincha yopiladi (IP'dan qat'i nazar)
 const ACCOUNT_LOCK_MS = 15 * 60000;
@@ -113,7 +115,14 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
     pendingOf: raw.prepare("SELECT * FROM payments WHERE agency_id = ? AND status = 'pending' ORDER BY created_at DESC"),
     paymentsOf: raw.prepare('SELECT * FROM payments WHERE agency_id = ? ORDER BY created_at DESC LIMIT 20'),
     allPayments: raw.prepare(`SELECT p.*, a.name AS agency_name, a.login AS agency_login FROM payments p
-                              JOIN agencies a ON a.id = p.agency_id ORDER BY p.created_at DESC LIMIT 1000`)
+                              JOIN agencies a ON a.id = p.agency_id ORDER BY p.created_at DESC LIMIT 1000`),
+    sessGet: raw.prepare('SELECT * FROM agency_sessions WHERE token_hash = ?'),
+    sessAdd: raw.prepare('INSERT INTO agency_sessions (token_hash, agency_id, created_at, last_seen, exp) VALUES (?, ?, ?, ?, ?)'),
+    sessTouch: raw.prepare('UPDATE agency_sessions SET last_seen = ?, exp = ? WHERE token_hash = ?'),
+    sessDel: raw.prepare('DELETE FROM agency_sessions WHERE token_hash = ?'),
+    sessDelAgency: raw.prepare('DELETE FROM agency_sessions WHERE agency_id = ?'),
+    sessDelOthers: raw.prepare('DELETE FROM agency_sessions WHERE agency_id = ? AND token_hash != ?'),
+    sessDelExpired: raw.prepare('DELETE FROM agency_sessions WHERE exp < ?')
   };
 
   // ---------- Ko'rinishlar ----------
@@ -205,12 +214,16 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
     const a = q.agency.get(c.agencyId);
     return a && a.status === 'active' ? a : null;
   }
-  function resetPassword(id) {
+  // Owner firmaga parol beradi: o'zi yozgan (kamida 8 belgi) yoki bo'sh — avtomatik. Firma sukut bo'yicha saytdan chiqarilmaydi
+  // (kirgan qurilmalari kirgan holda qoladi); signOut: true — hamma qurilmalardan chiqariladi (parol begona qo'lga tushgan bo'lsa).
+  function resetPassword(id, { password = '', signOut = false } = {}) {
     if (!q.agency.get(id)) return null;
-    const password = generatePassword(12);
-    q.setPass.run(hashPassword(password), id);
-    dropSessions(id);
-    return password;
+    const given = typeof password === 'string' ? password.trim() : '';
+    if (given && (given.length < 8 || given.length > 128)) return { error: 'weak_password' };
+    const pw = given || generatePassword(12);
+    q.setPass.run(hashPassword(pw), id);
+    if (signOut) dropSessions(id);
+    return pw;
   }
   function setAgencyStatus(id, status) {
     if (!q.agency.get(id) || !['active', 'blocked'].includes(status)) return null;
@@ -254,15 +267,36 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
     const m = (req.headers.cookie || '').match(new RegExp('(?:^|;\\s*)' + COOKIE + '=([a-f0-9]{64})'));
     return m ? m[1] : null;
   }
-  function dropSessions(agencyId) { sessions.forEach((s, tok) => { if (s.agencyId === agencyId) sessions.delete(tok); }); }
+  const tokenHash = (tok) => crypto.createHash('sha256').update(tok).digest('hex');
+  function dropSessions(agencyId) {
+    sessions.forEach((s, tok) => { if (s.agencyId === agencyId) sessions.delete(tok); });
+    q.sessDelAgency.run(agencyId);
+  }
+  function dropSession(tok) { sessions.delete(tok); q.sessDel.run(tokenHash(tok)); }
+  // Sessiya: avval xotiradan, bo'lmasa bazadan (server qayta ishga tushgandan keyin). Har kirishda muddati yana SESSION_MS ga.
+  function sessionOf(tok) {
+    const now = Date.now();
+    let s = sessions.get(tok);
+    if (!s) {
+      const row = q.sessGet.get(tokenHash(tok));
+      if (!row) return null;
+      s = { agencyId: row.agency_id, exp: row.exp, seen: row.last_seen };
+      sessions.set(tok, s);
+    }
+    if (s.exp < now) { dropSession(tok); return null; }
+    if (now - (s.seen || 0) > TOUCH_MS) {
+      s.seen = now; s.exp = now + SESSION_MS;
+      q.sessTouch.run(now, s.exp, tokenHash(tok));
+    }
+    return s;
+  }
   // So'rov qaysi firmadan: agency yoki null
   function agencyOf(req) {
     const tok = tokenOf(req);
-    const s = tok && sessions.get(tok);
+    const s = tok && sessionOf(tok);
     if (!s) return null;
-    if (s.exp < Date.now()) { sessions.delete(tok); return null; }
     const a = q.agency.get(s.agencyId);
-    if (!a || a.status !== 'active') { sessions.delete(tok); return null; }
+    if (!a || a.status !== 'active') { dropSession(tok); return null; }
     return a;
   }
   const cookie = (tok, maxAge) => `${COOKIE}=${tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secureAttr()}`;
@@ -305,8 +339,10 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
 
     const startSession = (a) => {
       const tok = crypto.randomBytes(32).toString('hex');
-      sessions.set(tok, { agencyId: a.id, exp: Date.now() + SESSION_MS });
-      q.lastLogin.run(Date.now(), a.id);
+      const now = Date.now();
+      sessions.set(tok, { agencyId: a.id, exp: now + SESSION_MS, seen: now });
+      q.sessAdd.run(tokenHash(tok), a.id, now, now, now + SESSION_MS);
+      q.lastLogin.run(now, a.id);
       res.setHeader('Set-Cookie', cookie(tok, SESSION_MS / 1000));
     };
 
@@ -350,7 +386,7 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
     }
     if (route === '/logout') {
       const tok = tokenOf(req);
-      if (tok) sessions.delete(tok);
+      if (tok) dropSession(tok);
       res.setHeader('Set-Cookie', cookie('', 0));
       return sendJson(res, 200, { ok: true });
     }
@@ -358,7 +394,12 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
     const a = agencyOf(req);
     if (!a) return sendJson(res, 401, { error: 'login_required' });
 
-    if (route === '/me') return sendJson(res, 200, me(a));
+    if (route === '/me') {
+      // Sayt har ochilganda /me so'raydi — brauzer cookie'si ham yana 1 yilga uzaytiriladi ("Chiqish" bosilmaguncha kirgan holda)
+      const tok = tokenOf(req);
+      if (tok) res.setHeader('Set-Cookie', cookie(tok, SESSION_MS / 1000));
+      return sendJson(res, 200, me(a));
+    }
     if (route === '/pay') {
       if (req.method !== 'POST') return sendJson(res, 405, { error: 'method' });
       const body = await jsonBody(req);
@@ -377,6 +418,7 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
       // Boshqa qurilmalardagi sessiyalar yopiladi (shu sessiya qoladi)
       const cur = tokenOf(req);
       sessions.forEach((s, tok) => { if (s.agencyId === a.id && tok !== cur) sessions.delete(tok); });
+      q.sessDelOthers.run(a.id, cur ? tokenHash(cur) : '');
       return sendJson(res, 200, { ok: true });
     }
     if (route === '/markup') {
@@ -397,6 +439,7 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
   setInterval(() => {
     const now = Date.now();
     sessions.forEach((s, tok) => { if (s.exp < now) sessions.delete(tok); });
+    try { q.sessDelExpired.run(now); } catch (e) { /* keyingi safar */ }
     tries.forEach((list, ip) => { if (!list.some(ts => now - ts < 60000)) tries.delete(ip); });
     registrations.forEach((list, ip) => { if (!list.some(ts => now - ts < 3600000)) registrations.delete(ip); });
     accountFails.forEach((list, k) => { if (!list.some(ts => now - ts < ACCOUNT_LOCK_MS)) accountFails.delete(k); });

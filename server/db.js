@@ -154,7 +154,17 @@ const MIGRATIONS = [
      updated_at  INTEGER NOT NULL,
      PRIMARY KEY (agency_id, operator_id)
    );
-   CREATE INDEX agency_operators_op ON agency_operators(operator_id);`
+   CREATE INDEX agency_operators_op ON agency_operators(operator_id);`,
+  // 5: tur firma sessiyalari bazada — server qayta ishga tushganda (deploy) firma saytdan chiqib ketmaydi.
+  //    Token ochiq holda saqlanmaydi: faqat SHA-256 xeshi (baza o'g'irlansa ham sessiyani o'g'irlab bo'lmaydi).
+  `CREATE TABLE agency_sessions (
+     token_hash  TEXT PRIMARY KEY,
+     agency_id   TEXT NOT NULL REFERENCES agencies(id) ON DELETE CASCADE,
+     created_at  INTEGER NOT NULL,
+     last_seen   INTEGER NOT NULL,
+     exp         INTEGER NOT NULL
+   );
+   CREATE INDEX agency_sessions_agency ON agency_sessions(agency_id);`
 ];
 
 const PRODUCTS = ['tour', 'hotel', 'flight'];
