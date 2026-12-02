@@ -81,3 +81,25 @@ test('live: an operator skipped because of its limit keeps its previous packages
   assert.strictEqual(after.operators.find(s => s.id === 'kompas').status, 'ok');
   live.stop();
 });
+
+test('live: after a restart, an operator that hit CAPTCHA recently (budget file) is still paused — no new request', async () => {
+  let t = Date.parse('2026-12-02T10:00:00Z');
+  let calls = 0;
+  const budget = createBudget({ env: {}, now: () => t });
+  budget.onCaptcha('kompas');                      // oldingi jarayonda CAPTCHA bo'lgan (fayldan tiklangan holat)
+  t += 5 * 60000;
+  const live = createLive({
+    sendJson: () => {}, now: () => t, env: {}, budget, captchaCooldownMs: 20 * 60000, refreshMs: 0,
+    operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }],
+    searches: { tours: async () => { calls++; return { offers: [] }; }, hotels: async () => ({ offers: [] }), flights: async () => ({ offers: [] }) },
+    config: { globalConcurrency: 4, operatorConcurrency: 2, maxQueue: 10, perClientRate: 100, globalRate: 100, tourTickets: false }
+  });
+  const params = { country: 'tr', date: '2026-12-10', nights: '7', adults: '2', window: '0' };
+  const r = await live.searchOne('tours', 'kompas', params);
+  assert.strictEqual(r.error, 'verification_required');
+  assert.strictEqual(calls, 0, 'no request during the remembered pause');
+  t += 16 * 60000;
+  await live.searchOne('tours', 'kompas', params);
+  assert.strictEqual(calls, 1, 'tried again after the pause');
+  live.stop();
+});

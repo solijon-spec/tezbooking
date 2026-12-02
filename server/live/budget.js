@@ -103,7 +103,10 @@ function createBudget({ env = process.env, file = null, now = Date.now } = {}) {
     } catch (e) { /* fayl yo'q — sukut */ }
   }
 
-  return { take, onCaptcha, setLimit, stats, settings: { base: BASE, min: MIN, max: MAX } };
+  // Oxirgi CAPTCHA vaqti (faylda saqlanadi) — server qayta ishga tushganda pauza unutilmasin
+  const lastCaptchaOf = (id) => (ops.get(id) || {}).lastCaptcha || 0;
+
+  return { take, onCaptcha, setLimit, stats, lastCaptchaOf, settings: { base: BASE, min: MIN, max: MAX } };
 }
 
 module.exports = { createBudget };

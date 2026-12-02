@@ -245,7 +245,9 @@ function createLive({
     // Operator "robot emasman" (CAPTCHA) so'ragan: SAMO buni bitta IP'dan so'rov ko'payganda yoqadi. Har qidiruvda yana so'rash
     // IP'ni "robot" holatida ushlab turadi — shuning uchun CAPTCHA_COOLDOWN_MS davomida bu operatorga so'rov yuborilmaydi
     // (CAPTCHA chetlab o'tilmaydi; muddat tugagach oddiy qidiruv qayta sinaladi).
-    const cooledUntil = captchaUntil.get(operator.id) || 0;
+    // Pauza: shu jarayondagi CAPTCHA yoki (qayta ishga tushgandan keyin) limit faylidagi oxirgi CAPTCHA vaqtidan
+    const lastCap = budget && budget.lastCaptchaOf ? budget.lastCaptchaOf(operator.id) : 0;
+    const cooledUntil = Math.max(captchaUntil.get(operator.id) || 0, lastCap ? lastCap + captchaCooldownMs : 0);
     if (cooledUntil > now()) {
       return { id: operator.id, status: 'error', error: 'verification_required', count: 0, ms: 0, offers: [], retryAt: cooledUntil };
     }
@@ -536,7 +538,10 @@ function createLive({
     // Owner panel → Operatorlar: so'rovlar soni (1 soat / 24 soat), limit, CAPTCHA'lar, pauza
     budgetStats: () => ({
       settings: budget ? budget.settings : null,
-      operators: (budget ? budget.stats() : []).map(s => Object.assign(s, { pausedUntil: (captchaUntil.get(s.id) || 0) > now() ? captchaUntil.get(s.id) : null }))
+      operators: (budget ? budget.stats() : []).map(s => {
+        const until = Math.max(captchaUntil.get(s.id) || 0, s.lastCaptcha ? s.lastCaptcha + captchaCooldownMs : 0);
+        return Object.assign(s, { pausedUntil: until > now() ? until : null });
+      })
     }),
     setOperatorLimit: (id, limit) => (budget ? budget.setLimit(id, limit) : null),
     stop: () => { if (refreshTimer) clearInterval(refreshTimer); refreshTimer = null; }
