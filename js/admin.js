@@ -795,16 +795,18 @@ ${(s.watch || []).length ? `
     <input id="ag-oq" class="input input-sm ad-search" type="search" placeholder="Qidirish: nomi, manzil…" value="${esc(g.oq)}" aria-label="Operatorlarni qidirish">
     <button type="button" class="btn btn-sm" data-do="agAddSite">+ Operator qo'shish</button>
   </div>
-  <p class="hint ad-hint">Agent faqat <b>yoqilgan</b>, <b>tasdiqlangan</b> va ishchisi o'rnatilgan operatorlarga topshiriq yuboradi.</p>
+  <p class="hint ad-hint">Agent faqat <b>yoqilgan</b>, <b>tasdiqlangan</b> va ishchisi o'rnatilgan operatorlarga topshiriq yuboradi.
+    "Oxirgi agent topshirig'i" — shu bo'limdan berilgan topshiriq oxirgi marta muvaffaqiyatli tugagan vaqt. Saytdagi qidiruvlar va bazaga
+    yig'ish bu yerda hisoblanmaydi — ular <b>Operatorlar → Bazaga yig'ish / So'rovlar va limitlar</b> bo'limida.</p>
   <div class="ad-scroll"><table class="ad-table">
-    <thead><tr><th>Operator</th><th>Integratsiya</th><th>Ishchi</th><th>Kabinet</th><th>Oxirgi muvaffaqiyatli qidiruv</th><th>Yoqilgan</th></tr></thead>
+    <thead><tr><th>Operator</th><th>Integratsiya</th><th>Ishchi</th><th>Kabinet</th><th>Oxirgi agent topshirig'i</th><th>Yoqilgan</th></tr></thead>
     <tbody>${sites2.map(s => `
       <tr class="${s.enabled ? '' : 'is-off'}">
         <td data-th="Operator"><b>${esc(s.name)}</b><span class="hint ad-sub">${esc(s.url)}</span></td>
         <td data-th="Integratsiya">${badge(INT_ST, s.integrationStatus)}</td>
         <td data-th="Ishchi">${badge(WORK_ST, s.workerStatus)}</td>
         <td data-th="Kabinet">${badge(AUTH_ST, s.authStatus || 'not_configured')}${s.lastSuccessfulLogin ? `<span class="hint ad-sub">${esc(stamp(s.lastSuccessfulLogin))}</span>` : ''}</td>
-        <td data-th="Oxirgi qidiruv" class="nowrap">${esc(stamp(s.lastSuccessfulSearch))}</td>
+        <td data-th="Oxirgi agent topshirig'i" class="nowrap">${esc(stamp(s.lastSuccessfulSearch))}</td>
         <td data-th="Yoqilgan"><label class="ad-switch"><input type="checkbox" data-site="${esc(s.id)}"${s.enabled ? ' checked' : ''} aria-label="${esc(s.name)} yoqilgan"><span></span></label></td>
       </tr>`).join('')}</tbody>
   </table></div>
