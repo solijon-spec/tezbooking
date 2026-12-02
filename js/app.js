@@ -453,7 +453,8 @@
     const fq = flightQ;
     const liveMode = isLiveF();
     const pending = !liveMode && !liveDecided;
-    const flightsOn = (q, d) => (liveMode ? D.live.flights(q, d) : pending ? [] : D.flightsFor(q, d));
+    // Demo (soxta) reyslar hech qachon ko'rsatilmaydi: faqat operatorlarning haqiqiy natijalari
+    const flightsOn = (q, d) => (liveMode ? D.live.flights(q, d) : []);
     const all = flightsOn(fq(0), state.date);
     offerIndex = {};
     all.forEach(f => { offerIndex[f.key] = { f }; });
@@ -527,7 +528,7 @@
       destOptions: my.map(id => ({ id, label: airportLabel(id) + ' — ' + countryName(id) })),
       resultsTitle: fromC + ' → ' + toC + ': ' + t('flights_n', { n: flights.length }),
       summary: [t(rt ? 'trip_rt' : 'trip_ow'), dates, paxLabel, t('cabin_' + state.cabin)].join(' · '),
-      live: liveMode ? liveFStatus() : pending ? { loading: 1, done: 0, failed: 0, ops: 0 } : null
+      live: liveMode ? liveFStatus() : { loading: pending ? 1 : 0, done: 0, failed: pending ? 0 : 1, ops: 0 }
     };
   }
 
@@ -701,7 +702,8 @@
     const liveMode = isLive();
     const pending = !liveMode && !liveDecided;          // server hali tekshirilmoqda — demo emas, "olinmoqda"
 
-    const hotelsAll = liveMode ? D.live.hotels(dests, q, state.date) : pending ? [] : D.HOTELS.filter(h => dests.indexOf(h.country) >= 0);
+    // Demo (soxta) mehmonxonalar hech qachon ko'rsatilmaydi: server bo'lmasa — "narx olib bo'lmadi" xabari
+    const hotelsAll = liveMode ? D.live.hotels(dests, q, state.date) : [];
     const rows = hotelsAll.map(h => ({ h, offers: D.offersFor(h, q, state.date) }));
     const selectedCity = activeCity();
     const cityMatcher = !liveMode && selectedCity && window.TB_CITIES
@@ -918,7 +920,7 @@
     // "Qayerga" tugmalari: agentlik davlatlari, joriy filtrlar bo'yicha eng arzon narx
     const minFor = (cid) => {
       let m = Infinity;
-      (liveMode ? D.live.hotels([cid], q, state.date) : D.HOTELS).forEach(h => {
+      (liveMode ? D.live.hotels([cid], q, state.date) : []).forEach(h => {
         if (h.country !== cid || !hotelVisible(h)) return;
         (offersByHotel[h.id] || D.offersFor(h, q, state.date)).forEach(o => { if (bookable(o) && passOffer(o, Infinity)) m = Math.min(m, o.price); });
       });
@@ -940,17 +942,16 @@
     const regions = D.REGIONS.map(rg => ({
       name: nm('regions', rg),
       items: D.COUNTRIES.filter(c => c.region === rg && matches(c)).map(c => {
-        const hot = D.hotFor(c.id, state.from, today, isHotels());
-        const n = D.HOTELS.filter(h => h.country === c.id).length;
         return {
           id: c.id, name: countryName(c.id), on: my.indexOf(c.id) >= 0, cities: c.cities.map(cityName).join(', '),
-          meta: t('hotels_n', { n }) + (hot ? ' · ' + t('for2_from', { p: money(hot.price) }) : '')
+          meta: ''                                       // demo mehmonxonalar soni va demo narx olib tashlandi
         };
       })
     })).filter(rg => rg.items.length > 0);
 
     // Qaynoq takliflar: 2 kishi uchun jami narx (davlat tugmalari bilan bir xil o'lchov). Haqiqiy narxlar rejimida — yashiriladi (demo)
-    const hot = liveMode ? [] : my.map(id => ({ id, best: D.hotFor(id, state.from, today, isHotels()) })).filter(x => x.best).map(x => {
+    // Qaynoq takliflar demo ma'lumotdan edi — olib tashlandi (haqiqiy narxlar "Sana bo'yicha eng arzon narx"da)
+    const hot = [].map(x => {
       const h = D.HOTEL_BY_ID[x.best.hotelId];
       return {
         id: x.id, country: countryName(x.id), tint: D.byId[x.id].tint, photo: countryPhoto(x.id),
@@ -1050,7 +1051,7 @@
         ? t(isHotels() ? 'variants_n' : 'tours_n', { n: allTours.length }) + ' · ' + t('hotels_n', { n: hotels.length })
         : t('hotels_n', { n: hotels.length })),
       summary,
-      live: liveMode ? liveStatus(dests, q) : pending ? { loading: Math.max(1, dests.length), done: 0, failed: 0, ops: 0, time: '' } : null
+      live: liveMode ? liveStatus(dests, q) : { loading: pending ? Math.max(1, dests.length) : 0, done: 0, failed: pending ? 0 : 1, ops: 0, time: '' }
     };
   }
 
@@ -1080,7 +1081,6 @@
         <button type="button" class="theme-btn" data-action="theme" aria-label="${esc(t(theme() === 'dark' ? 'theme_light' : 'theme_dark'))}" title="${esc(t(theme() === 'dark' ? 'theme_light' : 'theme_dark'))}">${theme() === 'dark' ? I.sun : I.moon}</button>
         ${viewAccountBtn()}
         ${sync && sync.adminUrl && sync.adminUrl() ? `<a class="btn btn-sm admin-link" href="${esc(sync.adminUrl())}" target="_blank" rel="noopener" title="${esc(t('admin_panel'))}">${esc(t('admin_panel'))}</a>` : ''}
-        <span class="badge-demo">${esc(t('demo_badge'))}</span>
       </div>
     </div>
   </div>
@@ -1400,6 +1400,7 @@
   }
 
   function viewHot(vm) {
+    if (!vm.hot || !vm.hot.length) return '';            // demo "qaynoq takliflar" olib tashlandi — bo'sh sarlavha ham ko'rsatilmaydi
     return `
 <section class="section" aria-labelledby="h-hot">
   <div class="row-between" style="align-items:baseline">
@@ -1773,7 +1774,6 @@
           </div>`).join('')}
         </div>
       </div>`) : ''}
-      ${d.info ? `<p class="xs muted dl-note">${esc(t('d_demo'))}</p>` : ''}
     </div>
   </div>
 </div>`;
