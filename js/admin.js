@@ -1323,11 +1323,17 @@ ${(s.watch || []).length ? `
       screen('Server kerak', 'Admin panel faqat server orqali ishlaydi. Terminalda <code>npm start</code> ni ishga tushiring va <b>http://localhost:3001</b> ni oching.');
       return;
     }
+    // Javob kelmasa — oq sahifa o'rniga tushuntirish (masalan, brauzerda ko'p TezBooking oynasi ochiq va ulanishlar band)
+    const slow = setTimeout(() => {
+      screen('Server javob bermayapti', 'Sahifani yangilang (F5). Takrorlansa — boshqa TezBooking oynalarini yopib, qayta oching.');
+    }, 15000);
     try {
       const me = await api('/me');
+      clearTimeout(slow);
       if (me.siteUrl) siteUrl = me.siteUrl;
       if (me.authed) start(); else showLogin();
     } catch (err) {
+      clearTimeout(slow);
       if (err.status === 503) screen('Admin panel o\'chiq', '<code>.env</code> fayliga <code>ADMIN_PASSWORD=...</code> qatorini yozing va serverni qayta ishga tushiring.');
       else screen('Server bilan aloqa yo\'q', 'Server ishlayotganini tekshiring (<code>npm start</code>) va sahifani yangilang.');
     }

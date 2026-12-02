@@ -53,6 +53,15 @@ redirect to `https://tezbooking.uz`. Pre-certificate Nginx config:
 `/root/nginx-tezbooking.bak-20261201-precert`. Owner/admin/agency routes are
 still restricted to loopback and `COOKIE_SECURE` is still 0.
 
+Since 2026-12-02 the HTTPS `listen` lines carry `http2` (`listen 443 ssl http2;`,
+`listen [::]:443 ssl http2 ipv6only=on;`). Reason: every open TezBooking tab
+keeps one live-update connection (`/api/events`); over HTTP/1.1 Chrome allows
+only 6 connections per site, so with several tabs open a new tab's requests
+waited forever and the owner panel stayed blank. After re-running
+`certbot --nginx` on a new server, add `http2` to both lines again and run
+`nginx -t && systemctl reload nginx`. Pre-change config backup:
+`/var/lib/tezbooking/backups/nginx-tezbooking.20261202-150624`.
+
 Previously IP-only mode was selected and sensitive application routes remained private. Owner Console authentication is also unconfigured until
 an independent owner password hash is set. The Anthropic API key is unset, and
 the Telegram bot remains disabled to avoid competing with the local poller.
