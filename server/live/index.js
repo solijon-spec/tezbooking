@@ -265,15 +265,33 @@ function createLive({
     if (!fresh) {
       const hit = fromDb(kind, operator, query);
       if (hit) return hit;
+      // Bazada bor, lekin eskirgan (1–6 soat): darhol beriladi, yangisi fonda olinadi (keyingi so'rovda yangi natija).
+      // Foydalanuvchi 10–40 soniya kutmaydi; operatorga so'rov soni o'zgarmaydi (baribir so'ralardi). Saytda "olindi HH:MM" — eski vaqt.
+      const aged = fromDb(kind, operator, query, SWR_MAX_MS);
+      if (aged) {
+        refreshInBackground(kind, operator, query);
+        return Object.assign(aged, { aged: true });
+      }
     }
     return withStale(kind, operator, query, await runOperatorFresh(kind, operator, query));
   }
+  const SWR_MAX_MS = Math.max(dbFreshMs, Number(env.LIVE_SWR_MAX_MS) || 6 * 3600000);
+  const bgRefresh = new Set();        // fonda yangilanayotgan qidiruvlar (bir xil so'rov ikki marta ketmasin)
+  function refreshInBackground(kind, operator, query) {
+    const k = goodKey(kind, operator, query);
+    if (bgRefresh.has(k) || bgRefresh.size > 50) return;
+    bgRefresh.add(k);
+    runOperatorFresh(kind, operator, query)
+      .then(result => withStale(kind, operator, query, result))
+      .catch(() => {})
+      .finally(() => bgRefresh.delete(k));
+  }
   // Bazadan berish: aynan shu qidiruv dbFreshMs ichida olingan bo'lsa — operatorga so'rov ketmaydi.
   // Sayt, Telegram bot, agentlar va fon yangilanishi bir xil natijani oladi; operator soatiga kam so'rov ko'radi.
-  function fromDb(kind, operator, query) {
+  function fromDb(kind, operator, query, maxAge = dbFreshMs) {
     if (!dbFreshMs) return null;
     const g = lastGood.get(goodKey(kind, operator, query));
-    if (!g || now() - g.at > dbFreshMs) return null;
+    if (!g || now() - g.at > maxAge) return null;
     const offers = g.offers || [];
     const result = { id: operator.id, status: g.status || (offers.length ? 'ok' : 'empty'), count: offers.length, ms: 0, offers, dbAt: g.at };
     if (g.more && g.next > 1) Object.assign(result, { more: true, next: g.next });
@@ -400,6 +418,8 @@ function createLive({
     const list = query.op ? ops.filter(op => op.id === query.op) : ops;
     const results = await Promise.all(list.map(capped));
     return {
+      // aged — biror operator natijasi eskirgan bazadan (yangisi fonda olinmoqda): kesh tezroq (1 daqiqada) yangilanadi
+      aged: results.some(r => r.aged) || undefined,
       offers: [].concat(...results.map(result => result.offers)),
       operators: results.map(({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt }) => ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt })),
       at: now()
@@ -507,7 +527,9 @@ function createLive({
       }
     }
     // Fon yangilanishi ketayotgan bo'lsa — eski natija beriladi (yangisi bir necha soniyada keladi)
-    if (entry && now() - entry.at > CACHE_MS && !entry.refreshing) {
+    // Eskirgan bazadan berilgan natija (aged) — 1 daqiqadan keyin qayta yig'iladi (fondagi yangi natija bazaga tushgan bo'ladi)
+    const ttl = entry && entry.data && entry.data.aged ? 60000 : CACHE_MS;
+    if (entry && now() - entry.at > ttl && !entry.refreshing) {
       cache.delete(key);
       entry = null;
     }

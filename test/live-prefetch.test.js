@@ -91,6 +91,27 @@ test('a dead site (3 timeouts in a row) is not waited for 10 minutes; other oper
   live.stop();
 });
 
+test('an aged database answer (1–6 h) is returned at once and refreshed in the background', async () => {
+  const s = setup();
+  const params = { country: 'tr', date: '2026-12-10', nights: '7', adults: '2', window: '3' };
+  await s.live.searchOne('tours', 'kompas', params);
+  assert.strictEqual(s.calls.length, 1);
+  s.tick(2 * 60 * MIN);                                          // 2 soat — eskirgan
+  const aged = await s.live.searchOne('tours', 'kompas', params);
+  assert.strictEqual(aged.aged, true, 'answered from the aged database entry');
+  assert.strictEqual(aged.dbAt, Date.parse('2026-12-02T07:00:00Z'), 'real (old) fetch time is shown');
+  await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r));
+  assert.strictEqual(s.calls.length, 2, 'fresh copy fetched in the background');
+  const fresh = await s.live.searchOne('tours', 'kompas', params);
+  assert.ok(!fresh.aged, 'next search gets the refreshed entry');
+  assert.strictEqual(s.calls.length, 2);
+  s.tick(7 * 60 * MIN);                                          // 7 soat — juda eski: kutib, jonli so'raladi
+  const live = await s.live.searchOne('tours', 'kompas', params);
+  assert.ok(!live.aged);
+  assert.strictEqual(s.calls.length, 3);
+  s.live.stop();
+});
+
 test('"does not sell this country" is remembered too — the operator is not asked again within the hour', async () => {
   const s = setup({ sells: (op, q) => q.country !== 'mv' });
   const params = { country: 'mv', date: '2026-12-10', nights: '7', adults: '2', window: '3' };

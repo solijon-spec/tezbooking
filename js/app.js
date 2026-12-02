@@ -452,7 +452,8 @@
     const ret = rt ? retDate() : null;
     const fq = flightQ;
     const liveMode = isLiveF();
-    const flightsOn = (q, d) => (liveMode ? D.live.flights(q, d) : D.flightsFor(q, d));
+    const pending = !liveMode && !liveDecided;
+    const flightsOn = (q, d) => (liveMode ? D.live.flights(q, d) : pending ? [] : D.flightsFor(q, d));
     const all = flightsOn(fq(0), state.date);
     offerIndex = {};
     all.forEach(f => { offerIndex[f.key] = { f }; });
@@ -526,13 +527,15 @@
       destOptions: my.map(id => ({ id, label: airportLabel(id) + ' — ' + countryName(id) })),
       resultsTitle: fromC + ' → ' + toC + ': ' + t('flights_n', { n: flights.length }),
       summary: [t(rt ? 'trip_rt' : 'trip_ow'), dates, paxLabel, t('cabin_' + state.cabin)].join(' · '),
-      live: liveMode ? liveFStatus() : null
+      live: liveMode ? liveFStatus() : pending ? { loading: 1, done: 0, failed: 0, ops: 0 } : null
     };
   }
 
   // ---------- Haqiqiy narxlar (server/live): operatorlardan, "Turlar" bo'limida ----------
   // Server topilsa va jonli qidiruv ishlasa — demo mehmonxonalar o'rniga operatorlarning haqiqiy takliflari ko'rsatiladi.
   let liveReady = false;
+  // Server tekshirilguncha (2–3 soniya) demo narxlar ko'rsatilmaydi — "narxlar olinmoqda" (firmalarni soxta narx chalg'itmasin)
+  let liveDecided = false;
   const livePending = {};          // sig -> true (so'rov ketgan)
   const LIVE_REFRESH_MS = 5 * 60000; // jonli natija shuncha vaqtdan keyin yangisi so'raladi (server ham shu davrda yangilaydi)
   const liveChecked = {};          // sig -> oxirgi yangilash tekshiruvi vaqti
@@ -696,8 +699,9 @@
     const q = query();
     const guests = guestsLabel(state.adults, state.childAges, state.rooms);
     const liveMode = isLive();
+    const pending = !liveMode && !liveDecided;          // server hali tekshirilmoqda — demo emas, "olinmoqda"
 
-    const hotelsAll = liveMode ? D.live.hotels(dests, q, state.date) : D.HOTELS.filter(h => dests.indexOf(h.country) >= 0);
+    const hotelsAll = liveMode ? D.live.hotels(dests, q, state.date) : pending ? [] : D.HOTELS.filter(h => dests.indexOf(h.country) >= 0);
     const rows = hotelsAll.map(h => ({ h, offers: D.offersFor(h, q, state.date) }));
     const selectedCity = activeCity();
     const cityMatcher = !liveMode && selectedCity && window.TB_CITIES
@@ -1046,7 +1050,7 @@
         ? t(isHotels() ? 'variants_n' : 'tours_n', { n: allTours.length }) + ' · ' + t('hotels_n', { n: hotels.length })
         : t('hotels_n', { n: hotels.length })),
       summary,
-      live: liveMode ? liveStatus(dests, q) : null
+      live: liveMode ? liveStatus(dests, q) : pending ? { loading: Math.max(1, dests.length), done: 0, failed: 0, ops: 0, time: '' } : null
     };
   }
 
@@ -2439,7 +2443,7 @@
   async function initSync() {
     const found = !!sync && await sync.find();
     syncChecked = true;
-    if (!found) { render(); return; }
+    if (!found) { liveDecided = true; render(); return; }
     // Operatorlar katalogi: admin qo'shgan operatorlar va kirgan firmaning o'z kabinetlari (server/live → catalog)
     const loadCatalog = async () => {
       const st = await sync.request('/api/live/status');
@@ -2459,6 +2463,8 @@
     });
     // Server operatorlardan haqiqiy narxlarni ola oladimi (demo rejimda — yo'q)
     try { await loadCatalog(); liveReady = true; } catch (e) { liveReady = false; }
+    liveDecided = true;
+    render();
     await window.TezAccount.init();
     await pullBookings();
     sync.subscribe(pullBookings);
