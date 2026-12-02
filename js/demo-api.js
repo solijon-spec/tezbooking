@@ -95,7 +95,7 @@
   });
   function payView(p) {
     const a = agencyById(p.agency_id) || {};
-    return { id: p.id, tariff: p.tariff_id, months: p.months, amount: p.amount, status: p.status, provider: p.provider, at: p.created_at,
+    return { id: p.id, tariff: p.tariff_id, months: p.months, amount: p.amount, currency: p.currency || 'USD', status: p.status, provider: p.provider, at: p.created_at,
       paidAt: p.paid_at, from: p.period_from, to: p.period_to, note: p.note || '', agencyId: p.agency_id, agency: a.name, login: a.login };
   }
   function agencyView(a) {

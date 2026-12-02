@@ -346,6 +346,7 @@ const fx = require('./fx').createFx({
   log: (m) => console.warn(m)
 });
 if (process.env.FX_FETCH !== '0') fx.start();
+accounts.setFx(fx);
 const adminApi = require('./admin').createAdminApi({ db, sendJson, readBody, notify: bookingsApi.notify, password: process.env.ADMIN_PASSWORD || '', accounts, shield, operators: operatorLinks, live, fx });
 // Telegram bot (TELEGRAM_BOT_TOKEN bo'lsa): tur agentliklar uchun kanalga post tayyorlaydi (server/telegram/bot.js)
 let telegramBot = null;

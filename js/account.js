@@ -22,9 +22,14 @@
   const sync = () => global.TezSync;
   const p2 = (n) => (n < 10 ? '0' : '') + n;
   const dateOf = (ms) => { const d = new Date(ms); return p2(d.getDate()) + '.' + p2(d.getMonth() + 1) + '.' + d.getFullYear(); };
-  function som(v) {
-    const lang = global.TezApp ? global.TezApp.lang() : 'uz';
-    return String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, lang === 'en' ? ',' : ' ') + ' ' + t('uzs');
+  const group = (v) => String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, (global.TezApp ? global.TezApp.lang() : 'uz') === 'en' ? ',' : ' ');
+  const somOnly = (v) => group(v) + ' ' + t('uzs');
+  // Tarif narxlari dollarda, yonida taxminiy so'm (Markaziy bank kursi — /api/tariffs → rate).
+  // cur: to'lov valyutasi (2026-12-02 gacha bo'lgan to'lovlar so'mda — 'UZS')
+  function som(v, cur) {
+    if (cur === 'UZS') return somOnly(v);
+    const rate = acc.rate || (global.TB && global.TB.UZS_RATE) || 0;
+    return '$' + group(v) + (rate ? ' (≈ ' + somOnly(Math.round(v * rate / 1000) * 1000) + ')' : '');
   }
   const planName = (m) => (m === 12 ? t('plan_y') : t('plan_m', { n: m }));
   const changed = (note) => listeners.forEach(fn => fn(note || ''));
@@ -56,6 +61,7 @@
     try {
       const r = await s.request('/api/tariffs');
       acc.tariffs = r.tariffs || []; acc.mode = r.mode; acc.register = !!r.register;
+      if (r.rate > 0) acc.rate = r.rate;
       if (typeof r.markupDefault === 'number') acc.markupDefault = r.markupDefault;
     } catch (e) { /* keyin */ }
     try { apply(await s.request('/api/agency/me')); } catch (e) { apply(null); }
@@ -179,7 +185,7 @@
       <h2 id="acc-title" class="acc-h">${esc(t('plans_title'))}</h2>
       <p class="muted">${esc(t('plans_text'))}</p>
       ${a.active ? `<p class="acc-info">${esc(t('plan_extend_note', { d: dateOf(a.paidUntil) }))}</p>` : ''}
-      ${pend ? `<p class="acc-info acc-wait">${esc(t('pay_waiting', { t: planName(pend.months), p: som(pend.amount) }))}<br><span class="xs">${esc(t('pay_ref'))}: ${esc(pend.id.slice(0, 8).toUpperCase())}</span></p>` : ''}
+      ${pend ? `<p class="acc-info acc-wait">${esc(t('pay_waiting', { t: planName(pend.months), p: som(pend.amount, pend.currency) }))}<br><span class="xs">${esc(t('pay_ref'))}: ${esc(pend.id.slice(0, 8).toUpperCase())}</span></p>` : ''}
       <div class="acc-plans">${list.map(x => {
         const save = base ? Math.round((1 - x.price / x.months / base) * 100) : 0;
         const isBest = best && x.id === best.id && list.length > 1;
@@ -204,7 +210,7 @@
       ${closeBtn()}
       <div class="acc-done-ico" aria-hidden="true">⏳</div>
       <h2 id="acc-title" class="acc-h">${esc(t('pay_pending_title'))}</h2>
-      <p>${esc(t('pay_pending_text', { t: planName(p.months), p: som(p.amount) }))}</p>
+      <p>${esc(t('pay_pending_text', { t: planName(p.months), p: som(p.amount, p.currency) }))}</p>
       <p class="acc-info">${esc(t('pay_ref'))}: <b>${esc(p.id.slice(0, 8).toUpperCase())}</b></p>
       <button type="button" class="btn btn-dark acc-wide" data-acc="close">${esc(t('acc_close'))}</button>`;
     modal.body.querySelector('[data-acc=close].btn').focus();

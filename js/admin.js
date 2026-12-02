@@ -33,7 +33,7 @@
   const ERR = {
     bad_login: 'Login 3–32 belgi bo\'lsin: lotin harflari, raqamlar, nuqta, chiziqcha.',
     weak_password: 'Parol 8–128 belgi bo\'lsin.',
-    login_taken: 'Bu login band. Boshqasini yozing.', bad_name: 'Firma nomini yozing.', bad_price: 'Narx noto\'g\'ri.',
+    login_taken: 'Bu login band. Boshqasini yozing.', bad_name: 'Firma nomini yozing.', bad_price: 'Narx dollarda yozilsin: 0 dan 100 000 gacha butun son.',
     no_change: 'Holat allaqachon o\'zgargan. Sahifa yangilandi.', bad_tariff: 'Tarif topilmadi yoki o\'chirilgan.',
     bad_markup: 'Ustama foizi 0 dan 50 gacha bo\'lsin.', bad_request: 'Ma\'lumot noto\'g\'ri.', bad_ip: 'IP manzil noto\'g\'ri.',
     self_ban: 'O\'zingizning IP manzilingizni bloklab bo\'lmaydi.', exempt_ip: 'Bu IP ruxsat etilganlar ro\'yxatida (SHIELD_ALLOW_IPS yoki lokal).',
@@ -104,6 +104,8 @@
   const inUsd = (v) => (rate() && v ? '≈ $' + group(v / rate()) : '');
   const usd = (v) => (v == null ? '—' : usd1(v) + (inSom(v) ? ' · ' + inSom(v) : ''));
   const som = (v) => som1(v) + (inUsd(v) ? ' · ' + inUsd(v) : '');
+  // To'lov summasi o'z valyutasida: yangilari dollarda, 2026-12-02 gacha bo'lganlari so'mda
+  const payAmt = (p) => (p && p.currency === 'USD' ? usd(p.amount) : som(p ? p.amount : 0));
   const p2 = (n) => (n < 10 ? '0' : '') + n;
   const day = (iso) => (iso ? iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4) : '—');
   const dateOf = (ms) => { if (!ms) return '—'; const d = new Date(ms); return p2(d.getDate()) + '.' + p2(d.getMonth() + 1) + '.' + d.getFullYear(); };
@@ -303,8 +305,8 @@
     ['Tur firmalar', s.agencies, 'jami ro\'yxatdan o\'tgan', 'agencies'],
     ['To\'lagan firmalar', s.paidAgencies, 'tarifi hozir faol', 'agencies'],
     ['Kutilayotgan to\'lovlar', s.pendingPayments, s.pendingPayments ? 'tasdiqlash kerak' : 'hammasi ko\'rib chiqilgan', 'payments'],
-    ['Shu oy tushum', som1(s.revenueMonth), [inUsd(s.revenueMonth), 'tasdiqlangan to\'lovlar'].filter(Boolean).join(' · ')],
-    ['Jami tushum', som1(s.revenueTotal), inUsd(s.revenueTotal)]
+    ['Shu oy tushum', usd1(s.revenueMonth), [inSom(s.revenueMonth), s.revenueMonthUzs ? '+ ' + som1(s.revenueMonthUzs) + ' (eski)' : '', 'tasdiqlangan to\'lovlar'].filter(Boolean).join(' · ')],
+    ['Jami tushum', usd1(s.revenueTotal), [inSom(s.revenueTotal), s.revenueTotalUzs ? '+ ' + som1(s.revenueTotalUzs) + ' (eski, so\'mda)' : ''].filter(Boolean).join(' · ')]
   ])}
   ${rate() ? `<p class="hint">Kurs: 1 $ = ${esc(group(rate()))} so'm${state.fx.source === 'cbu' ? ' (Markaziy bank' + (state.fx.date ? ', ' + esc(state.fx.date) : '') + ')' : ' (taxminiy — Markaziy bank kursi olinmadi)'}</p>` : ''}
   ${expiring.length ? `<div class="card tbx-notice"><b>Tarifi 14 kun ichida tugaydi:</b> ${expiring.map(a => `${esc(a.name)} (${dateOf(a.paidUntil)})`).join(', ')}</div>` : ''}
@@ -338,7 +340,7 @@
       (state.afilter === 'all' || (state.afilter === 'paid' && a.active) || (state.afilter === 'unpaid' && !a.active && a.status === 'active') || (state.afilter === 'blocked' && a.status === 'blocked')) &&
       (!q || (a.name + ' ' + a.login + ' ' + a.phone + ' ' + a.contact).toLowerCase().indexOf(q) >= 0));
     const seg = [['all', 'Hammasi'], ['paid', 'To\'lagan'], ['unpaid', 'To\'lamagan'], ['blocked', 'Bloklangan']];
-    const tariffOpts = state.tariffs.filter(t => t.active).map(t => `<option value="${t.id}">${esc(tariffName(t.months))} — ${esc(som(t.price))}</option>`).join('');
+    const tariffOpts = state.tariffs.filter(t => t.active).map(t => `<option value="${t.id}">${esc(tariffName(t.months))} — ${esc(usd(t.price))}</option>`).join('');
     return `
 <section class="card tbx-table-card" aria-labelledby="h-new">
   <h1 id="h-new" class="h2">Yangi tur firma</h1>
@@ -370,7 +372,7 @@
         <td data-th="Login"><code>${esc(a.login)}</code></td>
         <td data-th="Tarif"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span>${a.pending ? `<a class="hint tbx-sub" href="#payments">${a.pending} ta to'lov kutilmoqda</a>` : ''}</td>
         <td data-th="Bronlar" class="num">${a.bookings}</td>
-        <td data-th="To'lagan" class="num nowrap">${esc(som(a.paidTotal))}</td>
+        <td data-th="To'lagan" class="num nowrap">${esc(usd(a.paidTotal) + (a.paidTotalUzs ? ' + ' + som1(a.paidTotalUzs) : ''))}</td>
         <td data-th="Oxirgi kirish" class="nowrap">${esc(stamp(a.lastLogin))}</td>
         <td class="tbx-actions">
           <form class="tbx-inline" data-form="extend" data-id="${a.id}">
@@ -636,7 +638,7 @@ ${(s.watch || []).length ? `
         <td data-th="Sana" class="nowrap">${esc(stamp(p.at))}</td>
         <td data-th="Firma"><b>${esc(p.agency)}</b><span class="hint tbx-sub">${esc(p.login)}</span></td>
         <td data-th="Tarif">${esc(tariffName(p.months))}</td>
-        <td data-th="Summa" class="num nowrap">${esc(som(p.amount))}</td>
+        <td data-th="Summa" class="num nowrap">${esc(payAmt(p))}</td>
         <td data-th="Usul">${esc(PROVIDER[p.provider] || p.provider)}${p.note === 'admin' ? '<span class="hint tbx-sub">admin bergan</span>' : ''}</td>
         <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span></td>
         <td data-th="Davr" class="nowrap">${p.from ? esc(dateOf(p.from) + ' – ' + dateOf(p.to)) : '—'}</td>
@@ -655,12 +657,12 @@ ${(s.watch || []).length ? `
     return `
 <section aria-labelledby="h-tar">
   <h1 id="h-tar" class="h2">Tariflar</h1>
-  <p class="hint tbx-hint">Narxlar so'mda. Tur firmalar saytda shu tariflarni ko'radi. O'chirilgan tarif saytda ko'rinmaydi.</p>
+  <p class="hint tbx-hint">Narxlar dollarda (yonida — Markaziy bank kursi bo'yicha so'mda). Tur firmalar saytda shu tariflarni ko'radi. O'chirilgan tarif saytda ko'rinmaydi.</p>
   <div class="tbx-tariffs">${state.tariffs.map(t => `
     <form class="card tbx-tariff" data-form="tariff" data-id="${t.id}">
       <h2 class="h2">${esc(tariffName(t.months))}</h2>
-      <label><span class="label">Narx (so'm)</span><input class="input" name="price" type="number" min="0" step="1000" value="${t.price}" required></label>
-      <span class="hint">oyiga ${esc(som(t.price / t.months))}</span>
+      <label><span class="label">Narx ($)</span><input class="input" name="price" type="number" min="0" max="100000" step="1" value="${t.price}" required></label>
+      <span class="hint">${esc(usd(t.price))} · oyiga ${esc(usd1(Math.round(t.price / t.months)))}</span>
       <label class="check"><input type="checkbox" name="active"${t.active ? ' checked' : ''}><span>Saytda ko'rinadi</span></label>
       <button class="btn btn-dark" type="submit">Saqlash</button>
     </form>`).join('')}
@@ -1092,7 +1094,7 @@ ${(s.watch || []).length ? `
     }
     if (what === 'confirmPay') {
       const p = state.payments.find(x => x.id === id);
-      if (!confirm('To\'lov tasdiqlansinmi?\n' + (p ? p.agency + ' · ' + tariffName(p.months) + ' · ' + som(p.amount) : '') + '\nPul hisobingizga tushganini tekshirdingizmi?')) { btn.disabled = false; return; }
+      if (!confirm('To\'lov tasdiqlansinmi?\n' + (p ? p.agency + ' · ' + tariffName(p.months) + ' · ' + payAmt(p) : '') + '\nPul hisobingizga tushganini tekshirdingizmi?')) { btn.disabled = false; return; }
       r = await act(() => api('/payments/confirm', { id }));
       if (r) toast('To\'lov tasdiqlandi. Tarif ' + dateOf(r.to) + ' gacha faol.');
     }
@@ -1145,7 +1147,7 @@ ${(s.watch || []).length ? `
     if (kind === 'extend') {
       const a = state.agencies.find(x => x.id === form.dataset.id);
       const t = state.tariffs.find(x => x.id === data.tariff);
-      if (a && t && confirm(a.name + ' uchun ' + tariffName(t.months) + ' tarif berilsinmi?\nTo\'lov "qo\'lda" (naqd / bank) deb yoziladi: ' + som(t.price) + '.')) {
+      if (a && t && confirm(a.name + ' uchun ' + tariffName(t.months) + ' tarif berilsinmi?\nTo\'lov "qo\'lda" (naqd / bank) deb yoziladi: ' + usd(t.price) + '.')) {
         r = await act(() => api('/agencies/extend', { id: a.id, tariff: t.id }));
         if (r) toast(a.name + ': tarif ' + dateOf(r.to) + ' gacha faol.');
       }

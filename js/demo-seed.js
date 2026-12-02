@@ -14,9 +14,10 @@
 
   const DAY = 86400000;
   const TARIFFS = [
-    { id: 'm3', months: 3, price: 450000, active: 1 },
-    { id: 'm6', months: 6, price: 800000, active: 1 },
-    { id: 'm12', months: 12, price: 1400000, active: 1 }
+    // Narxlar dollarda (serverdagi kabi, 2026-12-02 dan)
+    { id: 'm3', months: 3, price: 38, active: 1 },
+    { id: 'm6', months: 6, price: 67, active: 1 },
+    { id: 'm12', months: 12, price: 117, active: 1 }
   ];
   // Demo kirish ma'lumotlari (faqat demo uchun!)
   const LOGINS = {

@@ -164,7 +164,11 @@ const MIGRATIONS = [
      last_seen   INTEGER NOT NULL,
      exp         INTEGER NOT NULL
    );
-   CREATE INDEX agency_sessions_agency ON agency_sessions(agency_id);`
+   CREATE INDEX agency_sessions_agency ON agency_sessions(agency_id);`,
+  // 6: tariflar dollarda (owner talabi, 2026-12-02). Eski so'mdagi narxlar 1 $ ≈ 12 000 so'm bilan butun dollarga o'giriladi —
+  //    owner keyin panelda o'zi to'g'rilaydi. To'lovlarga valyuta: eskilari 'UZS' bo'lib qoladi (tarix buzilmaydi), yangilari 'USD'.
+  `UPDATE tariffs SET price = MAX(1, CAST(ROUND(price / 12000.0) AS INTEGER)) WHERE price >= 10000;
+   ALTER TABLE payments ADD COLUMN currency TEXT NOT NULL DEFAULT 'UZS';`
 ];
 
 const PRODUCTS = ['tour', 'hotel', 'flight'];

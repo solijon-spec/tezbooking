@@ -158,8 +158,11 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
         return sendJson(res, 200, Object.assign(db.stats(today()), {
           agencies: ac.n || 0, paidAgencies: ac.paid || 0,
           pendingPayments: pays.filter(p => p.status === 'pending').length,
-          revenueMonth: pays.filter(p => p.status === 'paid' && p.paidAt >= monthStart).reduce((s, p) => s + p.amount, 0),
-          revenueTotal: pays.filter(p => p.status === 'paid').reduce((s, p) => s + p.amount, 0),
+          // Tushum dollarda (tariflar 2026-12-02 dan dollarda); oldingi so'mdagi to'lovlar alohida (UZS)
+          revenueMonth: pays.filter(p => p.status === 'paid' && p.currency === 'USD' && p.paidAt >= monthStart).reduce((s, p) => s + p.amount, 0),
+          revenueTotal: pays.filter(p => p.status === 'paid' && p.currency === 'USD').reduce((s, p) => s + p.amount, 0),
+          revenueMonthUzs: pays.filter(p => p.status === 'paid' && p.currency !== 'USD' && p.paidAt >= monthStart).reduce((s, p) => s + p.amount, 0),
+          revenueTotalUzs: pays.filter(p => p.status === 'paid' && p.currency !== 'USD').reduce((s, p) => s + p.amount, 0),
           paymentMode: accounts.mode
         }));
       }
@@ -265,7 +268,8 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
       if (route === '/payments/cancel') return done(accounts.cancelPayment(id), 'no_change');
       if (route === '/tariffs') {
         const price = Math.round(Number(body.price));
-        if (!isFinite(price) || price < 0 || price > 1e10) return sendJson(res, 400, { error: 'bad_price' });
+        // Narx dollarda (butun son); so'mdagi katta son adashib yozilmasin — $100 000 dan oshmaydi
+        if (!isFinite(price) || price < 0 || price > 100000) return sendJson(res, 400, { error: 'bad_price' });
         return done(accounts.setTariff(id, price, body.active !== false));
       }
     }

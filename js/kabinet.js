@@ -39,7 +39,10 @@
   const p2 = (n) => (n < 10 ? '0' : '') + n;
   const dateOf = (ms) => { if (!ms) return '—'; const d = new Date(ms); return p2(d.getDate()) + '.' + p2(d.getMonth() + 1) + '.' + d.getFullYear(); };
   const stamp = (ms) => { if (!ms) return '—'; const d = new Date(ms); return dateOf(ms) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()); };
-  const som = (v) => Math.round(v || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' so\'m';
+  const grp = (v) => Math.round(v || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  // Tarif narxlari dollarda (yonida taxminiy so'm, Markaziy bank kursi); 2026-12-02 gacha bo'lgan to'lovlar so'mda (cur 'UZS')
+  const som = (v, cur) => (cur === 'UZS' ? grp(v) + ' so\'m'
+    : '$' + grp(v) + (state.rate ? ' (≈ ' + grp(Math.round(v * state.rate / 1000) * 1000) + ' so\'m)' : ''));
   const tariffName = (m) => (m === 12 ? '1 yillik' : m + ' oylik');
 
   async function api(path, body) {
@@ -149,7 +152,7 @@
         <button type="button" class="btn btn-dark btn-sm" data-do="pay" data-id="${esc(t.id)}">${a.active ? 'Uzaytirish' : 'Sotib olish'}</button></div>`).join('');
     const pays = (me.payments || []).map(p => {
       const st = PAY_ST[p.status] || ['past', p.status];
-      return `<tr><td data-th="Sana">${esc(stamp(p.at))}</td><td data-th="Tarif">${esc(tariffName(p.months))}</td><td data-th="Summa" class="num">${esc(som(p.amount))}</td>
+      return `<tr><td data-th="Sana">${esc(stamp(p.at))}</td><td data-th="Tarif">${esc(tariffName(p.months))}</td><td data-th="Summa" class="num">${esc(som(p.amount, p.currency))}</td>
         <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span></td><td data-th="Davr">${p.from ? esc(dateOf(p.from) + ' – ' + dateOf(p.to)) : '—'}</td></tr>`;
     }).join('');
     return `
@@ -340,7 +343,7 @@
 
   async function start() {
     const [tar, panel] = await Promise.all([api('/api/tariffs').catch(() => ({ tariffs: [] })), api('/api/agency/panel').catch(() => ({}))]);
-    state.tariffs = tar.tariffs || []; state.mode = tar.mode || 'manual'; state.panel = panel || {};
+    state.tariffs = tar.tariffs || []; state.mode = tar.mode || 'manual'; state.rate = tar.rate || 0; state.panel = panel || {};
     await loadOps();
     if (!state.me) return;
     shell(); route();

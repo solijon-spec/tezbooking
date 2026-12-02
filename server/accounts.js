@@ -81,6 +81,8 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
   const raw = db.raw;
   const mode = MODES.includes(paymentMode) ? paymentMode : 'manual';
   let notify = () => {};                 // jonli xabar (server/bookings.js dan ulanadi)
+  let fx = null;                         // dollar kursi (server/fx.js) — server.js setFx() bilan ulaydi
+  const rateOf = () => { try { return fx ? fx.info().rate || 0 : 0; } catch (e) { return 0; } };
   const sessions = new Map();            // token -> { agencyId, exp }
   const tries = new Map();
   const accountFails = new Map();        // login -> [xato vaqtlari]
@@ -93,7 +95,8 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
     byLogin: raw.prepare('SELECT * FROM agencies WHERE login = ?'),
     agencies: raw.prepare(`SELECT a.*,
         (SELECT COUNT(*) FROM bookings b WHERE b.agency_id = a.id AND b.status != 'cancelled') AS bookings,
-        (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.agency_id = a.id AND p.status = 'paid') AS paid_total,
+        (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.agency_id = a.id AND p.status = 'paid' AND p.currency = 'USD') AS paid_total,
+        (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.agency_id = a.id AND p.status = 'paid' AND p.currency = 'UZS') AS paid_total_uzs,
         (SELECT COUNT(*) FROM payments p WHERE p.agency_id = a.id AND p.status = 'pending') AS pending
       FROM agencies a ORDER BY a.created_at DESC`),
     insertAgency: raw.prepare(`INSERT INTO agencies (id, name, login, pass_hash, phone, contact, status, paid_until, created_at, markup, source)
@@ -107,8 +110,8 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
     tariffs: raw.prepare('SELECT * FROM tariffs ORDER BY months'),
     tariff: raw.prepare('SELECT * FROM tariffs WHERE id = ?'),
     setTariff: raw.prepare('UPDATE tariffs SET price = ?, active = ? WHERE id = ?'),
-    insertPay: raw.prepare(`INSERT INTO payments (id, agency_id, tariff_id, months, amount, status, provider, created_at, note)
-                            VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`),
+    insertPay: raw.prepare(`INSERT INTO payments (id, agency_id, tariff_id, months, amount, status, provider, created_at, note, currency)
+                            VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, 'USD')`),
     payment: raw.prepare('SELECT * FROM payments WHERE id = ?'),
     payDone: raw.prepare("UPDATE payments SET status = 'paid', paid_at = ?, period_from = ?, period_to = ? WHERE id = ?"),
     payCancel: raw.prepare("UPDATE payments SET status = 'cancelled' WHERE id = ?"),
@@ -129,7 +132,7 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
   const isActive = (a) => !!a && a.status === 'active' && a.paid_until > Date.now();
   const tariffView = (t) => ({ id: t.id, months: t.months, price: t.price, active: !!t.active });
   const payView = (p) => ({
-    id: p.id, tariff: p.tariff_id, months: p.months, amount: p.amount, status: p.status, provider: p.provider,
+    id: p.id, tariff: p.tariff_id, months: p.months, amount: p.amount, currency: p.currency || 'UZS', status: p.status, provider: p.provider,
     at: p.created_at, paidAt: p.paid_at, from: p.period_from, to: p.period_to, note: p.note || '',
     agencyId: p.agency_id, agency: p.agency_name, login: p.agency_login
   });
@@ -137,7 +140,7 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
   const agencyView = (a) => ({
     id: a.id, name: a.name, login: a.login, phone: a.phone, contact: a.contact, status: a.status,
     paidUntil: a.paid_until || null, active: isActive(a), createdAt: a.created_at, lastLogin: a.last_login,
-    bookings: a.bookings, paidTotal: a.paid_total, pending: a.pending, markup: markupOf(a), source: a.source || 'admin'
+    bookings: a.bookings, paidTotal: a.paid_total, paidTotalUzs: a.paid_total_uzs || 0, pending: a.pending, markup: markupOf(a), source: a.source || 'admin'
   });
 
   // ---------- Tariflar ----------
@@ -334,7 +337,8 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
 
   // ---------- Sayt uchun marshrutlar ----------
   async function handle(req, res, pathname) {
-    if (pathname === '/api/tariffs') return sendJson(res, 200, { tariffs: tariffs(true), mode, register: selfRegister, markupDefault: MARKUP_DEFAULT });
+    // Tarif narxlari dollarda; rate — Markaziy bank kursi (sayt "≈ so'm" ni ko'rsatishi uchun), bo'lmasa 0
+    if (pathname === '/api/tariffs') return sendJson(res, 200, { tariffs: tariffs(true), currency: 'USD', rate: rateOf(), mode, register: selfRegister, markupDefault: MARKUP_DEFAULT });
     const route = pathname.slice('/api/agency'.length);
 
     const startSession = (a) => {
@@ -450,6 +454,7 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
     mode, handle, agencyOf, isActive, markupOf, setMarkup, useTelegramCode,
     agency: (id) => q.agency.get(id) || null,
     setNotify: (fn) => { notify = fn; },
+    setFx: (f) => { fx = f; }, rate: rateOf,
     tariffs, setTariff,
     listAgencies, createAgency, updateAgency, resetPassword, setAgencyStatus,
     createPayment, confirmPayment, cancelPayment, listPayments,
