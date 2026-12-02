@@ -336,6 +336,19 @@ Xavfsizlik: parol bazada AES-256-GCM bilan shifrlangan (`server/secret-box.js`; 
 ishlatilmaydi (operator hisobni bloklamasin). Kalit faylini baza zaxirasi bilan birga xavfsiz joyda saqlang.
 `.env` dagi `OPERATOR_<ID>_LOGIN/_PASSWORD` avvalgidek ishlaydi (umumiy natijalar uchun).
 
+### Ikki panel: tur firma paneli (/admin) va owner panel (/owner)
+
+| Manzil | Kim | Kirish | Nima bor |
+|---|---|---|---|
+| `/admin` | tur firma | firma login/paroli | keyingi to'lovgacha necha kun, tarif sotib olish/uzaytirish, to'lovlar; **o'z operator kabinetlarini ulash** (login+parol, tekshirish); **Telegram bot** ulash kodi va post tartibi; ustama, parol |
+| `/owner` | siz (egasi) | `ADMIN_PASSWORD` | **Muammolar** (to'lov kutilmoqda, tarif tugagan/tugayapti, operator logini ishlamayapti, tarif olinmagan, operator ulanmagan, kirmagan), tur firmalar (qo'shish, tarif berish, bloklash, operatorlar), to'lovlarni tasdiqlash (tarif darhol ochiladi), tariflar, bronlar, agentlar, xavfsizlik |
+| `/owner-console` | — | faqat SSH tunnel | eski agentlar konsoli |
+
+Saytdagi «Admin panel» tugmasi firma paneliga (`/admin`) olib boradi; owner panel saytda ko'rsatilmaydi.
+Firma panelidagi operator tekshiruvi firmaga 10 daqiqada 8 tagacha (operator hisobni bloklamasin). Fayllar: `kabinet.html`,
+`js/kabinet.js`, `server/agency-panel.js`; owner panel — `admin.html`, `js/admin.js`, `server/admin.js` (`agencyProblems`).
+Lokal ishda (`ADMIN_PORT=3001`) owner panel — http://localhost:3001, firma paneli — http://localhost:3000/admin.
+
 ### Admin panelni internetga chiqarish (serverda)
 
 Saytda yuqorida **«Admin panel»** tugmasi bor (manzil serverdan keladi). Serverda bir marta:

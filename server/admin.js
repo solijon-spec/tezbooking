@@ -56,6 +56,29 @@ const SESSION_MS = 12 * 3600 * 1000;
 const LOGIN_TRIES_PER_MIN = 5;
 
 const IP_RE = /^(\d{1,3}\.){3}\d{1,3}$|^[0-9a-f:.]{2,45}$/i;
+const DAY = 86400000;
+
+// Owner panel → "Muammolar": har bir firma bo'yicha e'tibor talab qiladigan holatlar (eng muhimlari birinchi).
+// agencies — accounts.listAgencies() + operators: { n, failed } (server/operators.js → countsByAgency)
+function agencyProblems(agencies, now = Date.now()) {
+  const out = [];
+  const add = (a, kind, severity, text) => out.push({ agencyId: a.id, name: a.name, login: a.login, kind, severity, text });
+  (agencies || []).forEach(a => {
+    if (a.status === 'blocked') { add(a, 'blocked', 'info', 'Bloklangan'); return; }
+    const ops = a.operators || { n: 0, failed: 0 };
+    if (a.pending) add(a, 'pending_payment', 'high', a.pending + " ta to'lov tasdiqlanishini kutyapti");
+    if (ops.failed) add(a, 'operator_login_failed', 'high', ops.failed + ' ta operator logini ishlamayapti');
+    if (a.active) {
+      const d = Math.ceil((a.paidUntil - now) / DAY);
+      if (d <= 7) add(a, 'expiring', 'warn', 'Tarif ' + d + ' kunda tugaydi');
+      if (!ops.n) add(a, 'no_operators', 'info', 'Operator ulanmagan (umumiy natijalar bilan ishlaydi)');
+      if (!a.lastLogin || now - a.lastLogin > 14 * DAY) add(a, 'inactive', 'info', "14 kundan beri saytga kirmagan");
+    } else if (a.paidUntil) add(a, 'expired', 'high', 'Tarif muddati tugagan');
+    else if (!a.pending) add(a, 'no_tariff', 'info', 'Tarif olinmagan');
+  });
+  const rank = { high: 0, warn: 1, info: 2 };
+  return out.sort((x, y) => rank[x.severity] - rank[y.severity]);
+}
 
 function createAdminApi({ db, sendJson, readBody, notify, password, accounts, shield, operators }) {
   const sessions = new Map();           // token -> muddati (ms)
@@ -136,9 +159,10 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
           paymentMode: accounts.mode
         }));
       }
-      if (route === '/agencies') {
+      if (route === '/agencies' || route === '/problems') {
         const counts = operators ? operators.countsByAgency() : {};
-        return sendJson(res, 200, { agencies: accounts.listAgencies().map(a => Object.assign(a, { operators: counts[a.id] || { n: 0, failed: 0 } })) });
+        const list = accounts.listAgencies().map(a => Object.assign(a, { operators: counts[a.id] || { n: 0, failed: 0 } }));
+        return sendJson(res, 200, route === '/agencies' ? { agencies: list } : { problems: agencyProblems(list) });
       }
       if (route === '/operators') {
         if (!operators) return sendJson(res, 503, { error: 'operators_disabled' });
@@ -239,4 +263,4 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
   return { handle, enabled, authed: (req) => enabled && authed(req) };
 }
 
-module.exports = { createAdminApi };
+module.exports = { createAdminApi, agencyProblems };

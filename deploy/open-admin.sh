@@ -77,5 +77,6 @@ sleep 2
 systemctl is-active --quiet tezbooking || { echo "Xizmat ishga tushmadi: journalctl -u tezbooking -n 50"; exit 1; }
 curl -fsS http://127.0.0.1:3000/api/health && echo
 echo
-echo "Tayyor. Admin panel: https://<domen>/admin  (saytda yuqoridagi \"Admin panel\" tugmasi)."
-echo "Owner konsoli avvalgidek faqat SSH tunnel orqali."
+echo "Tayyor. Tur firma paneli: https://<domen>/admin  (saytda yuqoridagi \"Admin panel\" tugmasi)."
+echo "Owner panel (ADMIN_PASSWORD): https://<domen>/owner"
+echo "Eski Owner Console (/owner-console) avvalgidek faqat SSH tunnel orqali."

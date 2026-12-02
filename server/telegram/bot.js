@@ -620,7 +620,8 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
   }
   function stop() { running = false; api.abortPoll && api.abortPoll(); }
 
-  return { start, stop, handle, findTours, parseDate, _verifyChannel: verifyChannel };
+  // username — firma panelida "@bot ga /link KOD yuboring" deb ko'rsatish uchun (bot ishga tushgach ma'lum bo'ladi)
+  return { start, stop, handle, findTours, parseDate, username: () => (me && me.username) || '', _verifyChannel: verifyChannel };
 }
 
 module.exports = { createTelegramBot, TXT };

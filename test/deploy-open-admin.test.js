@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { openAdmin, MARK, OLD } = require('../deploy/open-admin-nginx');
+const { openAdmin, MARK, OLD, PREV, NEW } = require('../deploy/open-admin-nginx');
 
 // certbot --nginx dan keyingi ko'rinish: HTTPS blok (shablon tanasi) + HTTP -> HTTPS yo'naltirish bloki
 function certbotLike() {
@@ -23,13 +23,14 @@ test('open-admin: admin and agency routes become public over HTTPS, owner stays 
   const conf = r.conf;
 
   assert.ok(!conf.includes(OLD));
-  assert.match(conf, /location ~ \^\/\(\?:owner\(\?:\\\.html\)\?\|api\/owner\)\(\?:\/\|\$\) \{\n\s+allow 127\.0\.0\.1;\n\s+allow ::1;\n\s+deny all;/,
-    'owner block keeps allow/deny');
+  assert.ok(conf.includes(NEW + '\n        allow 127.0.0.1;\n        allow ::1;\n        deny all;'), 'old owner console stays loopback-only');
+  assert.ok(!/location ~ \^\/\(\?:owner\(\?:/.test(conf), '/owner (owner panel) is no longer restricted');
   assert.strictEqual(conf.split(MARK).length - 1, 1, 'one public block (only the HTTPS server has "location /")');
   const block = conf.slice(conf.indexOf(MARK), conf.indexOf('location / {'));
   assert.ok(block.includes('api/(?:admin|agency|bookings|events|tariffs)'));
-  assert.ok(block.includes('admin(?:\\.html)?|js/admin\\.js'));
-  assert.ok(!/deny all|owner/.test(block), 'public block has no deny and no owner paths');
+  assert.ok(block.includes('admin(?:\\.html)?|owner|js/admin\\.js'));
+  assert.ok(!/deny all|owner-console|api\/owner/.test(block), 'public block has no deny and no old console paths');
+  assert.ok(block.includes('|owner|'), 'owner panel page is public');
   assert.ok(block.includes('proxy_set_header Host $host;'), 'nginx variables are kept literally');
   assert.ok(conf.indexOf(MARK) > conf.indexOf('listen 443 ssl;') && conf.indexOf(MARK) < conf.indexOf('listen 80;'), 'inserted into the HTTPS server block');
   // GET-only qoidasi umumiy sahifalar uchun qoladi
@@ -37,6 +38,16 @@ test('open-admin: admin and agency routes become public over HTTPS, owner stays 
 
   assert.strictEqual(openAdmin(conf).code, 3, 'second run changes nothing');
   assert.strictEqual(openAdmin('server { location / { } }').code, 2, 'unknown config is left untouched');
+});
+
+test('open-admin: a server opened before 2026-12-02 (/owner restricted) is upgraded so /owner becomes the owner panel', () => {
+  const prev = openAdmin(certbotLike()).conf.split(NEW).join(PREV);   // eski natijani taqlid qilamiz
+  assert.ok(prev.includes(PREV) && prev.includes(MARK));
+  const r = openAdmin(prev);
+  assert.strictEqual(r.code, 0);
+  assert.ok(r.conf.includes(NEW) && !r.conf.includes(PREV));
+  assert.strictEqual(r.conf.split(MARK).length - 1, 1, 'public block not duplicated');
+  assert.strictEqual(openAdmin(r.conf).code, 3);
 });
 
 test('open-admin.sh: refuses without HTTPS or a strong admin password, backs up first, uses LF endings', () => {

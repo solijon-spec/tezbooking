@@ -1,21 +1,26 @@
 #!/usr/bin/env node
 'use strict';
 /*
- * deploy/open-admin.sh uchun: nginx sozlamasida admin panel va tur firmalar yo'llarini ochish.
+ * deploy/open-admin.sh uchun: nginx sozlamasida panellar va tur firmalar yo'llarini ochish.
  *   node deploy/open-admin-nginx.js /etc/nginx/sites-available/tezbooking
- * - Owner konsoli (/owner, /api/owner) yopiq qoladi (faqat 127.0.0.1).
- * - admin, js/admin.js, api/admin|agency|bookings|events|tariffs uchun alohida blok har bir "location / {" dan oldin qo'shiladi
- *   (certbot'dan keyin bu faqat HTTPS server bloki; HTTP blok HTTPS'ga yo'naltiradi).
- * Chiqish kodi: 0 — o'zgartirildi, 3 — allaqachon ochilgan, 2 — kutilgan qator topilmadi (fayl o'zgarmaydi).
+ * - /admin — tur firma paneli, /owner — owner panel (ADMIN_PASSWORD), /api/admin|agency|bookings|events|tariffs — ochiq (HTTPS).
+ * - Eski Owner Console (/owner-console, /owner.html, /api/owner) yopiq qoladi (faqat 127.0.0.1).
+ * - Ochiq blok har bir "location / {" dan oldin qo'shiladi (certbot'dan keyin bu faqat HTTPS server bloki).
+ * - 2026-12-02 gacha ochilgan sozlamada /owner yopiq edi (eski konsol) — shu holat ham yangilanadi.
+ * Chiqish kodi: 0 — o'zgartirildi, 3 — allaqachon yangi holatda, 2 — kutilgan qator topilmadi (fayl o'zgarmaydi).
  */
 const fs = require('fs');
 
 const MARK = '# tezbooking: open-admin';
+// Boshlang'ich (setup.sh) holat: hamma panel va firma yo'llari yopiq
 const OLD = 'location ~ ^/(?:owner(?:\\.html)?|admin(?:\\.html)?|js/admin\\.js|api/(?:owner|admin|agency|bookings|events|tariffs))(?:/|$) {';
-const NEW = 'location ~ ^/(?:owner(?:\\.html)?|api/owner)(?:/|$) {';
+// 2026-12-02 gacha open-admin natijasi: /owner (eski konsol) yopiq
+const PREV = 'location ~ ^/(?:owner(?:\\.html)?|api/owner)(?:/|$) {';
+// Hozirgi: faqat eski konsol yopiq, /owner — owner panel
+const NEW = 'location ~ ^/(?:owner-console|owner\\.html|api/owner)(?:/|$) {';
 const BLOCK = `
-    ${MARK} — admin panel va tur firmalar (HTTPS)
-    location ~ ^/(?:admin(?:\\.html)?|js/admin\\.js|api/(?:admin|agency|bookings|events|tariffs))(?:/|$) {
+    ${MARK} — tur firma paneli (/admin), owner panel (/owner) va firma API'si (HTTPS)
+    location ~ ^/(?:admin(?:\\.html)?|owner|js/admin\\.js|api/(?:admin|agency|bookings|events|tariffs))(?:/|$) {
         proxy_pass http://127.0.0.1:3000;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -28,7 +33,11 @@ const BLOCK = `
 `;
 
 function openAdmin(conf) {
-  if (conf.includes(MARK)) return { code: 3, conf };
+  if (conf.includes(MARK)) {
+    if (conf.includes(NEW)) return { code: 3, conf };
+    if (!conf.includes(PREV)) return { code: 2, conf };
+    return { code: 0, conf: conf.split(PREV).join(NEW) };
+  }
   if (!conf.includes(OLD)) return { code: 2, conf };
   let out = conf.split(OLD).join(NEW);
   out = out.replace(/\n[ \t]*location \/ \{/g, (m) => BLOCK + m);
@@ -43,4 +52,4 @@ if (require.main === module) {
   process.exit(r.code);
 }
 
-module.exports = { openAdmin, MARK, OLD };
+module.exports = { openAdmin, MARK, OLD, PREV, NEW };

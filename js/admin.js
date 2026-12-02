@@ -83,7 +83,8 @@
     bq: '', bstatus: 'active', bproduct: '', aq: '', afilter: 'all', pfilter: 'pending', busy: false,
     ag: { data: null, error: '', draft: '', clarify: null, oq: '' },  // Agentlar bo'limi
     sec: null,                                                      // Xavfsizlik bo'limi
-    ops: null, opsError: ''                                         // Operatorlar katalogi
+    ops: null, opsError: '',                                        // Operatorlar katalogi
+    problems: []                                                    // Umumiy → Muammolar (server/admin.js → agencyProblems)
   };
   let es = null, agEs = null;
   let siteUrl = '/';                 // sayt manzili (admin alohida portda bo'lsa — http://localhost:3000)
@@ -132,7 +133,7 @@
   }
 
   const logo = '<img class="logo-brand" src="images/logo-horizontal.png?v=20261120a" width="136" height="34" alt="TezBooking">';
-  const brand = `<div class="ad-brand">${logo}<em>admin</em></div>`;
+  const brand = `<div class="ad-brand">${logo}<em>owner</em></div>`;
 
   // ---------- Kirish va xabar ekranlari ----------
   function screen(title, text, form) {
@@ -154,7 +155,7 @@
     const hint = demoPw
       ? 'Bu demo versiya. Demo paroli: <code>' + esc(demoPw) + '</code> (haqiqiy serverdagi parol bu yerda ishlamaydi).'
       : 'Parol <code>.env</code> faylidagi <code>ADMIN_PASSWORD</code> qatorida.';
-    screen('Admin panelga kirish', hint, `
+    screen('Owner panelga kirish', hint, `
     <form class="ad-form" id="login" novalidate>
       <label class="label" for="pw">Parol</label>
       <input id="pw" class="input" type="password" autocomplete="current-password" required>
@@ -267,7 +268,25 @@
       return `<span class="ad-chip ad-p-${p}"><b>${esc(PRODUCT[p])}</b> ${v.n} ta · ${esc(usd(v.sum))}</span>`;
     }).join('');
     const expiring = state.agencies.filter(a => a.active && daysLeft(a.paidUntil) <= 14);
+    const SEV = { high: ['off', 'Muhim'], warn: ['wait', 'Diqqat'], info: ['past', "Ma'lumot"] };
+    const actionFor = (p) => p.kind === 'pending_payment' ? `<a class="btn btn-sm" href="#payments">To'lovni ko'rish</a>`
+      : (p.kind === 'operator_login_failed' || p.kind === 'no_operators') ? `<button type="button" class="btn btn-sm" data-do="agencyOps" data-id="${esc(p.agencyId)}">Operatorlar</button>`
+        : (p.kind === 'expired' || p.kind === 'expiring' || p.kind === 'no_tariff' || p.kind === 'blocked') ? `<button type="button" class="btn btn-sm" data-do="goAgency" data-id="${esc(p.agencyId)}">Firmani ochish</button>` : '';
+    const problems = state.problems || [];
     return `
+<section class="card ad-table-card" aria-labelledby="h-prob">
+  <h1 id="h-prob" class="h2">Muammolar <span class="count">${problems.filter(p => p.severity !== 'info').length}</span></h1>
+  <p class="hint">Qaysi tur firmada nima e'tibor talab qiladi: to'lov kutilmoqda, tarif tugagan yoki tugayapti, operator logini ishlamayapti va h.k.</p>
+  ${!problems.length ? '<p class="ad-empty muted">Hammasi joyida — muammo yo\'q.</p>' : `
+  <div class="ad-scroll"><table class="ad-table">
+    <thead><tr><th>Firma</th><th>Muammo</th><th>Daraja</th><th><span class="sr-only">Amal</span></th></tr></thead>
+    <tbody>${problems.map(p => `
+      <tr><td data-th="Firma"><b>${esc(p.name)}</b><span class="hint ad-sub"><code>${esc(p.login)}</code></span></td>
+        <td data-th="Muammo">${esc(p.text)}</td>
+        <td data-th="Daraja"><span class="ad-status ad-s-${SEV[p.severity][0]}">${esc(SEV[p.severity][1])}</span></td>
+        <td class="ad-actions">${actionFor(p)}</td></tr>`).join('')}</tbody>
+  </table></div>`}
+</section>
 <section aria-labelledby="h-ov1">
   <h1 id="h-ov1" class="h2">Tur firmalar va tushum</h1>
   ${tiles([
@@ -885,6 +904,8 @@ ${(s.watch || []).length ? `
     if (what === 'editAgency' && agency) return editAgency(agency);
     // ---- Operatorlar ----
     if (what === 'agencyOps' && agency) return showAgencyOps(agency);
+    // Muammolar → firmani "Tur firmalar" ro'yxatida ochish (qidiruvda login bilan)
+    if (what === 'goAgency' && agency) { state.aq = agency.login; state.afilter = 'all'; location.hash = 'agencies'; return; }
     if (what === 'linkCheck' || what === 'linkRemove') {
       const a = agency, opId = btn.dataset.op;
       if (!a) return;
@@ -1116,7 +1137,9 @@ ${(s.watch || []).length ? `
   // ---------- Ma'lumotlarni yuklash ----------
   async function load() {
     try {
-      const [stats, list, ag, pay, tar] = await Promise.all([api('/stats'), api('/bookings'), api('/agencies'), api('/payments'), api('/tariffs')]);
+      const [stats, list, ag, pay, tar, prob] = await Promise.all([api('/stats'), api('/bookings'), api('/agencies'), api('/payments'), api('/tariffs'),
+        api('/problems').catch(() => ({ problems: [] }))]);
+      state.problems = prob.problems || [];
       state.stats = stats; state.bookings = list.bookings; state.today = list.today;
       state.agencies = ag.agencies; state.payments = pay.payments; state.tariffs = tar.tariffs;
       if (state.tab === 'agents') return loadAgents();

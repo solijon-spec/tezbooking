@@ -396,11 +396,13 @@ ownerScheduler.start();
 const ADMIN_PORT = process.env.ADMIN_PORT === undefined ? PORT + 1 : Number(process.env.ADMIN_PORT);
 const ADMIN_SEPARATE = ADMIN_PORT > 0 && ADMIN_PORT !== PORT;
 const SITE_URL = 'http://localhost:' + PORT;
-const ADMIN_URL = ADMIN_SEPARATE ? 'http://localhost:' + ADMIN_PORT : SITE_URL + '/admin';
-// Saytdagi "Admin" tugmasi: serverda (ADMIN_PORT=0) — shu saytning /admin sahifasi; lokal alohida portda — localhost:3001.
-// ADMIN_PUBLIC_URL bilan aniq manzil berish mumkin (masalan, alohida subdomen).
-const ADMIN_LINK = !adminApi.enabled ? ''
-  : (process.env.ADMIN_PUBLIC_URL || '').trim() || (ADMIN_SEPARATE ? (IS_PROD ? '' : ADMIN_URL) : '/admin');
+const ADMIN_URL = ADMIN_SEPARATE ? 'http://localhost:' + ADMIN_PORT : SITE_URL + '/owner';   // owner panel
+// Saytdagi "Admin panel" tugmasi — tur firmalar paneli (/admin, firma login/paroli bilan). Owner panel saytda ko'rsatilmaydi.
+const ADMIN_LINK = (process.env.ADMIN_PUBLIC_URL || '').trim() || '/admin';
+const agencyPanelApi = require('./agency-panel').createAgencyPanelApi({
+  accounts, operators: operatorLinks, sendJson, readBody, paymentMode: accounts.mode,
+  bot: () => (telegramBot && typeof telegramBot.username === 'function' ? telegramBot.username() : '')
+});
 
 const runAdmin = (req, res, pathname, url) => {
   if (pathname === '/api/admin/agents' || pathname.startsWith('/api/admin/agents/')) {
@@ -456,8 +458,10 @@ const server = http.createServer((req, res) => {
   let url;
   try { url = new URL(req.url, 'http://localhost'); } catch (e) { return sendJson(res, 400, { error: 'bad_path' }); }
   const pathname = url.pathname;
-  shield.headers(res, pathname.startsWith('/api/') ? 'api' : (pathname === '/admin' || pathname === '/admin.html' ? 'admin' : 'site'));
-  if (pathname === '/owner' || pathname === '/owner/' || pathname === '/owner.html') {
+  const panelPage = /^\/(admin|owner)\/?$|^\/admin\.html$/.test(pathname);
+  shield.headers(res, pathname.startsWith('/api/') ? 'api' : (panelPage ? 'admin' : 'site'));
+  // Eski Owner Console (agentlar) — /owner-console (nginx'da faqat lokal). /owner endi owner panel (pastda)
+  if (pathname === '/owner-console' || pathname === '/owner-console/' || pathname === '/owner.html') {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.setHeader('Allow', 'GET, HEAD');
       return sendJson(res, 405, { error: 'method_not_allowed' });
@@ -484,8 +488,15 @@ const server = http.createServer((req, res) => {
     });
   }
   if (pathname === '/api/chat') { handleChat(req, res); return; }
-  // Admin alohida portda bo'lsa — sayt portidan admin umuman ochilmaydi
-  if (pathname.startsWith('/api/admin/') || pathname === '/admin' || pathname === '/admin/' || pathname === '/admin.html' || pathname === '/js/admin.js') {
+  // Tur firma admin paneli: /admin (firma login/paroli bilan; API — /api/agency/*)
+  if (pathname === '/admin' || pathname === '/admin/') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method' });
+    req.url = '/kabinet.html';
+    return serveStatic(req, res);
+  }
+  // Owner panel (siz uchun: firmalar, to'lovlar, tariflar, muammolar, agentlar): /owner, API — /api/admin/* (ADMIN_PASSWORD).
+  // Alohida portda bo'lsa (lokal, ADMIN_PORT=3001) — sayt portidan umuman ochilmaydi
+  if (pathname.startsWith('/api/admin/') || pathname === '/owner' || pathname === '/owner/' || pathname === '/admin.html' || pathname === '/js/admin.js') {
     if (ADMIN_SEPARATE) return sendJson(res, 404, { error: 'not_found' });
     if (pathname.startsWith('/api/admin/')) return runAdmin(req, res, pathname, url);
     if (pathname !== '/js/admin.js') { req.url = '/admin.html'; return serveStatic(req, res); }
@@ -500,11 +511,13 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
-  // Firmaning o'zi: qaysi operatorlar ulangan, holati va sayt havolasi (login ko'rinadi, parol — hech qachon)
-  if (pathname === '/api/agency/operators') {
-    const agency = accounts.agencyOf(req);
-    if (!agency) return sendJson(res, 401, { error: 'login_required' });
-    return sendJson(res, 200, { connections: operatorLinks ? operatorLinks.connections(agency.id) : [], active: accounts.isActive(agency) });
+  // Firma admin paneli: o'z operatorlarini ulash/tekshirish, bot nomi (server/agency-panel.js; parol hech qachon qaytmaydi)
+  if (agencyPanelApi.handles(pathname)) {
+    agencyPanelApi.handle(req, res, pathname).catch(e => {
+      console.error('[agency-panel] xato:', e.message);
+      sendJson(res, 500, { error: 'server' });
+    });
+    return;
   }
   if (pathname === '/api/tariffs' || pathname.startsWith('/api/agency/')) {
     accounts.handle(req, res, pathname).catch(e => {
@@ -538,8 +551,9 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log('  AI model:                 ' + CHAT_MODEL + (GUARD_ON ? '  (mavzu tekshiruvi: ' + GUARD_MODEL + ')' : ''));
   console.log('  Claude API kaliti:        ' + (API_KEY ? 'bor' : "YO'Q — .env fayliga ANTHROPIC_API_KEY yozing"));
   console.log('  Baza:                     ' + path.relative(ROOT, DB_FILE) + '  (faol bronlar: ' + db.listActive().length + ')');
-  console.log('  Admin panel:              ' + (adminApi.enabled ? ADMIN_URL : "O'CHIQ — .env fayliga ADMIN_PASSWORD yozing"));
-  console.log('  Owner console:            ' + `http://localhost:${PORT}/owner` + (ownerAuth.enabled ? '  (Owner auth enabled)' : '  (O\'CHIQ — configure OWNER_PASSWORD_HASH)'));
+  console.log('  Owner panel:              ' + (adminApi.enabled ? ADMIN_URL : "O'CHIQ — .env fayliga ADMIN_PASSWORD yozing"));
+  console.log('  Tur firma paneli:         ' + SITE_URL + '/admin  (firma login/paroli bilan)');
+  console.log('  Owner console (agentlar): ' + `http://localhost:${PORT}/owner-console` + (ownerAuth.enabled ? '  (Owner auth enabled)' : '  (O\'CHIQ — configure OWNER_PASSWORD_HASH)'));
   console.log('  Agentlar:                 ' + agentWorkersInfo);
   console.log('  To\'lov rejimi:            ' + (accounts.mode === 'demo'
     ? "DEMO — to'lov pulsiz tasdiqlanadi! Haqiqiy saytda PAYMENT_MODE=manual qiling"

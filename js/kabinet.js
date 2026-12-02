@@ -1,0 +1,358 @@
+/*
+ * TezBooking — tur firma admin paneli (kabinet.html, manzil: /admin).
+ *
+ * Firma o'z login/paroli bilan kiradi (server/accounts.js → /api/agency/login, cookie tb_agency).
+ * Bo'limlar:  Umumiy | Operatorlar | Telegram bot | Sozlamalar
+ *  - Umumiy:      tarif, keyingi to'lovgacha necha kun qoldi, tarif sotib olish/uzaytirish, to'lovlar tarixi
+ *  - Operatorlar: firmaning o'z operator kabinetlari (login + parol) — qidiruv shular orqali (server/agency-panel.js)
+ *  - Telegram:    botni ulash kodi (/link KOD) va post qo'yish tartibi
+ *  - Sozlamalar:  ustama foizi, parolni almashtirish
+ * Parol (firmaniki ham, operator kabinetiniki ham) hech qachon sahifaga qaytmaydi.
+ */
+(function () {
+  'use strict';
+
+  const root = document.getElementById('kabinet');
+  const DAY = 86400000;
+  const TABS = [['home', 'Umumiy'], ['operators', 'Operatorlar'], ['telegram', 'Telegram bot'], ['settings', 'Sozlamalar']];
+  const LINK_ST = { pending: ['wait', 'Tekshirilmagan'], ok: ['ok', 'Kirildi ✓'], failed: ['off', 'Kirib bo\'lmadi'], manual: ['past', 'Faqat havola'] };
+  const LINK_ERR = {
+    auth_failed: 'Login yoki parol noto\'g\'ri. Qidiruvda ishlatilmaydi (operator hisobni bloklamasin) — to\'g\'risini kiriting.',
+    no_form: 'Operator saytida kirish formasi topilmadi.',
+    verification_required: 'Operator sayti «robot emasman» tekshiruvini so\'radi — keyinroq qayta tekshiring.',
+    unreachable: 'Operator sayti javob bermadi. Keyinroq qayta tekshiring.',
+    key_lost: 'Saqlangan parolni ochib bo\'lmadi — parolni qayta kiriting.'
+  };
+  const ERR = {
+    bad_login: 'Login yoki parol noto\'g\'ri.', blocked: 'Firma bloklangan. TezBooking bilan bog\'laning.',
+    rate_limited: 'Juda ko\'p urinish. Birozdan keyin qayta urinib ko\'ring.', bad_operator: 'Operatorni tanlang.',
+    bad_password: 'Parolni kiriting.', too_many_checks: 'Tekshirishlar soni ko\'p bo\'ldi — 10 daqiqadan keyin qayta tekshiring.',
+    bad_tariff: 'Tarif topilmadi.', bad_markup: 'Ustama 0 dan 50 gacha bo\'lsin.', bad_old: 'Joriy parol noto\'g\'ri.',
+    weak: 'Yangi parol kamida 8 belgi, harf va raqamdan iborat bo\'lsin.', operators_disabled: 'Operator ulash hozircha o\'chiq.'
+  };
+  const PAY_ST = { pending: ['wait', 'Kutilmoqda'], paid: ['ok', 'To\'langan'], cancelled: ['off', 'Bekor qilingan'] };
+
+  const state = { tab: 'home', me: null, tariffs: [], mode: 'manual', panel: { bot: '' }, ops: null, tgCode: null, note: '' };
+
+  // ---------- Yordamchilar ----------
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const p2 = (n) => (n < 10 ? '0' : '') + n;
+  const dateOf = (ms) => { if (!ms) return '—'; const d = new Date(ms); return p2(d.getDate()) + '.' + p2(d.getMonth() + 1) + '.' + d.getFullYear(); };
+  const stamp = (ms) => { if (!ms) return '—'; const d = new Date(ms); return dateOf(ms) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()); };
+  const som = (v) => Math.round(v || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' so\'m';
+  const tariffName = (m) => (m === 12 ? '1 yillik' : m + ' oylik');
+
+  async function api(path, body) {
+    const opts = { cache: 'no-store', credentials: 'same-origin' };
+    if (body !== undefined) Object.assign(opts, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const resp = await fetch(path, opts);
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) { const err = new Error(data.error || 'http_' + resp.status); err.status = resp.status; err.code = data.error; throw err; }
+    return data;
+  }
+  async function act(fn) {
+    try { return await fn(); }
+    catch (err) {
+      if (err.status === 401) { showLogin('Sessiya tugadi, qayta kiring.'); return null; }
+      toast(ERR[err.code] || 'Bajarib bo\'lmadi: ' + (err.code || err.message), true);
+      return null;
+    }
+  }
+  let toastTimer = 0;
+  function toast(text, bad) {
+    const el = document.getElementById('toast'); if (!el) return;
+    el.textContent = text;
+    el.className = 'ad-toast show' + (bad ? ' bad' : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.className = 'ad-toast'; }, 4500);
+  }
+
+  const logo = '<img class="logo-brand" src="images/logo-horizontal.png?v=20261120a" width="136" height="34" alt="TezBooking">';
+  const brand = `<div class="ad-brand">${logo}<em>tur firma</em></div>`;
+
+  // ---------- Kirish ----------
+  function showLogin(error) {
+    root.innerHTML = `
+<main class="ad-center">
+  <div class="card ad-login">
+    ${brand}
+    <h1 class="h2">Tur firma paneliga kirish</h1>
+    <p class="muted">TezBooking bergan firma logini va paroli bilan kiring. Akkaunt yo'qmi? Saytda <a href="/">«Kirish» → «Ro'yxatdan o'ting»</a>.</p>
+    <form class="ad-form" id="login" novalidate>
+      <label class="label" for="lg">Login</label>
+      <input id="lg" class="input" autocomplete="username" required>
+      <label class="label" for="pw">Parol</label>
+      <input id="pw" class="input" type="password" autocomplete="current-password" required>
+      <p class="ad-error" role="alert">${esc(error || '')}</p>
+      <button class="btn btn-dark" type="submit">Kirish</button>
+    </form>
+  </div>
+</main>`;
+    const form = document.getElementById('login');
+    document.getElementById('lg').focus();
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const login = document.getElementById('lg').value.trim(), password = document.getElementById('pw').value;
+      if (!login || !password) { showLogin('Login va parolni kiriting.'); return; }
+      form.querySelector('button').disabled = true;
+      try { state.me = await api('/api/agency/login', { login, password }); start(); }
+      catch (err) { showLogin(ERR[err.code] || (err.status === 401 ? ERR.bad_login : 'Server bilan aloqa yo\'q.')); }
+    });
+  }
+
+  // ---------- Panel ----------
+  function shell() {
+    const a = state.me.agency;
+    root.innerHTML = `
+<header class="topbar">
+  <div class="container ad-top">
+    ${brand}
+    <span class="ad-live on"><i></i><span>${esc(a.name)}</span></span>
+    <div class="ad-top-right">
+      <a class="btn btn-ghost btn-sm" href="/">Saytga o'tish</a>
+      <button type="button" class="btn btn-ghost btn-sm" id="logout">Chiqish</button>
+    </div>
+  </div>
+  <nav class="container ad-tabs" aria-label="Bo'limlar" id="tabs"></nav>
+</header>
+<main class="container ad-main" id="view"></main>
+<div class="ad-toast" id="toast" role="status" aria-live="polite"></div>`;
+    document.getElementById('logout').addEventListener('click', async () => {
+      try { await api('/api/agency/logout', {}); } catch (e) { /* baribir chiqamiz */ }
+      state.me = null; showLogin();
+    });
+  }
+  function draw() {
+    document.getElementById('tabs').innerHTML = TABS.map(([id, label]) =>
+      `<a href="#${id}" ${state.tab === id ? 'aria-current="page"' : ''}>${esc(label)}</a>`).join('');
+    document.getElementById('view').innerHTML = { home: viewHome, operators: viewOperators, telegram: viewTelegram, settings: viewSettings }[state.tab]();
+  }
+
+  // ---- Umumiy: tarif va to'lov ----
+  function planBox(a, pending) {
+    if (a.active) {
+      const left = Math.max(0, Math.ceil((a.paidUntil - Date.now()) / DAY));
+      const warn = left <= 7;
+      return `<div class="card ad-tile"><span class="label">Keyingi to'lovgacha</span>
+        <strong class="${warn ? 'ad-s-wait' : ''}">${left} kun</strong>
+        <span class="hint">Tarif ${esc(dateOf(a.paidUntil))} gacha faol${warn ? ' — tez orada uzaytiring' : ''}</span></div>`;
+    }
+    const text = pending ? 'To\'lov tasdiqlanishini kutyapti' : a.paidUntil ? 'Tarif muddati tugagan (' + dateOf(a.paidUntil) + ')' : 'Tarif olinmagan';
+    return `<div class="card ad-tile"><span class="label">Tarif</span><strong class="ad-s-off">Faol emas</strong><span class="hint">${esc(text)}. Bron qilish va o'z operator kabinetlaringiz bilan qidiruv faqat faol tarif bilan ishlaydi.</span></div>`;
+  }
+  function viewHome() {
+    const me = state.me, a = me.agency;
+    const ops = state.ops ? state.ops.connections : [];
+    const okOps = ops.filter(c => c.status === 'ok').length;
+    const tariffs = state.tariffs.map(t => `
+      <div class="card ad-tile"><span class="label">${esc(tariffName(t.months))}</span><strong>${esc(som(t.price))}</strong>
+        <button type="button" class="btn btn-dark btn-sm" data-do="pay" data-id="${esc(t.id)}">${a.active ? 'Uzaytirish' : 'Sotib olish'}</button></div>`).join('');
+    const pays = (me.payments || []).map(p => {
+      const st = PAY_ST[p.status] || ['past', p.status];
+      return `<tr><td data-th="Sana">${esc(stamp(p.at))}</td><td data-th="Tarif">${esc(tariffName(p.months))}</td><td data-th="Summa" class="num">${esc(som(p.amount))}</td>
+        <td data-th="Holat"><span class="ad-status ad-s-${st[0]}">${esc(st[1])}</span></td><td data-th="Davr">${p.from ? esc(dateOf(p.from) + ' – ' + dateOf(p.to)) : '—'}</td></tr>`;
+    }).join('');
+    return `
+<section aria-labelledby="h-home">
+  <h1 id="h-home" class="h2">${esc(a.name)}</h1>
+  <div class="ad-stats">
+    ${planBox(a, (me.pending || []).length)}
+    <a class="card ad-tile ad-tile-link" href="#operators"><span class="label">Operatorlar</span><strong>${ops.length}</strong><span class="hint">${okOps} tasi kabinetga kirdi</span></a>
+    <a class="card ad-tile ad-tile-link" href="#telegram"><span class="label">Telegram bot</span><strong>Post</strong><span class="hint">kanalga tur postlari</span></a>
+    <a class="card ad-tile ad-tile-link" href="#settings"><span class="label">Ustama</span><strong>${esc(a.markup)}%</strong><span class="hint">mijoz narxi = netto + foiz</span></a>
+  </div>
+</section>
+<section class="card ad-table-card" aria-labelledby="h-pay">
+  <h2 id="h-pay" class="h2">${a.active ? 'Tarifni uzaytirish' : 'Tarif sotib olish'}</h2>
+  <p class="hint">${state.mode === 'demo' ? 'Demo rejim: to\'lov pulsiz darhol tasdiqlanadi.'
+    : 'Tarifni tanlang — to\'lov so\'rovi yaratiladi. To\'lovni bank yoki naqd orqali qiling: TezBooking tasdiqlagach tarif darhol ochiladi. Yangi muddat joriy muddat oxiridan qo\'shiladi.'}</p>
+  <div class="ad-stats">${tariffs || '<p class="muted">Tariflar hozircha yo\'q.</p>'}</div>
+</section>
+<section class="card ad-table-card" aria-labelledby="h-hist">
+  <h2 id="h-hist" class="h2">To'lovlar</h2>
+  ${pays ? `<div class="ad-scroll"><table class="ad-table"><thead><tr><th>Sana</th><th>Tarif</th><th class="num">Summa</th><th>Holat</th><th>Davr</th></tr></thead><tbody>${pays}</tbody></table></div>`
+    : '<p class="ad-empty muted">Hali to\'lov yo\'q.</p>'}
+</section>`;
+  }
+
+  // ---- Operatorlar ----
+  function viewOperators() {
+    if (!state.ops) return '<section class="card ad-table-card"><p class="muted">Yuklanmoqda…</p></section>';
+    const { connections, catalog, active } = state.ops;
+    const linked = new Set(connections.map(c => c.operatorId));
+    const options = catalog.map(op => `<option value="${esc(op.id)}">${esc(op.name)}${op.searchable ? '' : ' — faqat havola'}${linked.has(op.id) ? ' (ulangan — yangilash)' : ''}</option>`).join('');
+    const rows = connections.map(c => {
+      const st = LINK_ST[c.status] || ['past', c.status];
+      return `<tr>
+        <td data-th="Operator"><b>${esc(c.name)}</b>${c.site ? `<a class="hint ad-sub" href="${esc(c.site)}" target="_blank" rel="noopener noreferrer">Operator saytini ochish</a>` : ''}</td>
+        <td data-th="Login"><code>${esc(c.login)}</code></td>
+        <td data-th="Holat"><span class="ad-status ad-s-${st[0]}">${esc(st[1])}</span>${c.error ? `<span class="hint ad-sub">${esc(LINK_ERR[c.error] || c.error)}</span>` : ''}${c.checkedAt ? `<span class="hint ad-sub">tekshirildi: ${esc(stamp(c.checkedAt))}</span>` : ''}</td>
+        <td class="ad-actions">
+          ${c.searchable ? `<button type="button" class="btn btn-sm" data-do="check" data-id="${esc(c.operatorId)}">Tekshirish</button>` : ''}
+          <button type="button" class="btn btn-sm ad-danger" data-do="disconnect" data-id="${esc(c.operatorId)}">Uzish</button>
+        </td></tr>`;
+    }).join('');
+    return `
+<section class="card ad-table-card" aria-labelledby="h-ops">
+  <h1 id="h-ops" class="h2">Operator kabinetlaringiz</h1>
+  <p class="hint">Operatorlar bilan shartnomangizdagi <b>o'z</b> kabinet login va parolingizni ulang. Saytda qidirganingizda shu operator
+    sizning kabinetingiz orqali qidiriladi (shartnoma narxlaringiz), natija faqat sizga ko'rinadi. Parol shifrlangan holda saqlanadi.</p>
+  ${active ? '' : '<div class="card ad-notice">Tarifingiz faol emas: o\'z kabinetlaringiz bilan qidiruv tarif faollashgach ishlaydi (hozir umumiy natijalar ko\'rsatiladi).</div>'}
+  ${rows ? `<div class="ad-scroll"><table class="ad-table"><thead><tr><th>Operator</th><th>Login</th><th>Holat</th><th><span class="sr-only">Amallar</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : '<p class="ad-empty muted">Hali operator ulanmagan.</p>'}
+</section>
+<section class="card ad-table-card" aria-labelledby="h-link">
+  <h2 id="h-link" class="h2">Operator ulash yoki loginni yangilash</h2>
+  <form class="ad-grid-form" data-form="link" autocomplete="off">
+    <label><span class="label">Operator</span><select class="input input-sm" name="operatorId" required>${options}</select></label>
+    <label><span class="label">Kabinet logini</span><input class="input input-sm" name="login" required maxlength="200" autocomplete="off"></label>
+    <label><span class="label">Kabinet paroli</span><input class="input input-sm" name="password" type="password" maxlength="200" autocomplete="new-password" placeholder="ulangan operatorda bo'sh — eski parol qoladi"></label>
+    <button class="btn btn-dark" type="submit">Saqlash va tekshirish</button>
+  </form>
+  <p class="hint">Saqlangach login operator saytida bir marta tekshiriladi. Ro'yxatda yo'q operator kerak bo'lsa — TezBooking'ga yozing, qo'shib beramiz.</p>
+</section>`;
+  }
+
+  // ---- Telegram bot ----
+  function viewTelegram() {
+    const bot = state.panel.bot;
+    const code = state.tgCode && state.tgCode.exp > Date.now() ? state.tgCode.code : '';
+    return `
+<section class="card ad-table-card" aria-labelledby="h-tg">
+  <h1 id="h-tg" class="h2">Telegram bot — kanalingizga tur postlari</h1>
+  ${bot ? '' : '<div class="card ad-notice">Telegram bot hozir serverda o\'chiq. TezBooking bilan bog\'laning.</div>'}
+  <ol class="ad-list">
+    <li>Telegram'da ${bot ? `<a href="https://t.me/${esc(bot)}" target="_blank" rel="noopener noreferrer"><b>@${esc(bot)}</b></a>` : 'TezBooking botini'} oching va <b>Start</b> bosing.</li>
+    <li>Pastdagi tugma bilan <b>ulash kodini</b> oling va botga <code>/link KOD</code> deb yuboring (kod 10 daqiqa, bir marta ishlaydi).</li>
+    <li>Kanalingizda botni <b>admin</b> qiling («Post yozish» huquqi) va botga <code>@kanal</code> nomini yuboring (⚙️ Sozlamalar).</li>
+    <li>Botda <b>📝 Post yaratish</b> → davlat → tunlar → qachon → bot operatorlarning haqiqiy narxlaridan eng arzon turlarni ko'rsatadi →
+      birini yoki «Top-5»ni tanlang → <b>📤 Kanalga joylash</b>. Narxga ustamangiz (${esc(state.me.agency.markup)}%) qo'shiladi.</li>
+  </ol>
+  <div class="btn-row">
+    <button type="button" class="btn btn-dark" data-do="tgCode"${bot ? '' : ' disabled'}>Ulash kodini olish</button>
+    ${code ? `<span class="ad-cred"><b>/link ${esc(code)}</b> <span class="hint">— shu matnni botga yuboring (10 daqiqa ichida)</span></span>` : ''}
+  </div>
+</section>`;
+  }
+
+  // ---- Sozlamalar ----
+  function viewSettings() {
+    const a = state.me.agency;
+    return `
+<section class="card ad-table-card" aria-labelledby="h-mk">
+  <h1 id="h-mk" class="h2">Ustama foizi</h1>
+  <p class="hint">Mijoz narxi = operator netto narxi + shu foiz. Saytdagi «Mijoz narxi» va Telegram postlari shundan hisoblanadi.</p>
+  <form class="ad-grid-form" data-form="markup">
+    <label><span class="label">Ustama, %</span><input class="input input-sm" name="markup" type="number" min="0" max="50" step="0.5" value="${esc(a.markup)}" required></label>
+    <button class="btn btn-dark" type="submit">Saqlash</button>
+  </form>
+</section>
+<section class="card ad-table-card" aria-labelledby="h-pw">
+  <h2 id="h-pw" class="h2">Parolni almashtirish</h2>
+  <p class="hint">Login: <code>${esc(a.login)}</code>. Parol almashgach boshqa qurilmalardagi sessiyalar yopiladi.</p>
+  <form class="ad-grid-form" data-form="password" autocomplete="off">
+    <label><span class="label">Joriy parol</span><input class="input input-sm" name="old" type="password" autocomplete="current-password" required></label>
+    <label><span class="label">Yangi parol</span><input class="input input-sm" name="password" type="password" minlength="8" autocomplete="new-password" required></label>
+    <button class="btn btn-dark" type="submit">Almashtirish</button>
+  </form>
+</section>`;
+  }
+
+  // ---------- Hodisalar ----------
+  root.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-do]'); if (!btn || btn.disabled) return;
+    const id = btn.dataset.id, what = btn.dataset.do;
+    if (what === 'pay') {
+      const t = state.tariffs.find(x => x.id === id);
+      if (!t || !confirm(tariffName(t.months) + ' tarif — ' + som(t.price) + '.\nTo\'lov so\'rovi yaratilsinmi?')) return;
+      btn.disabled = true;
+      const r = await act(() => api('/api/agency/pay', { tariff: id }));
+      btn.disabled = false;
+      if (r) {
+        state.me = r;
+        toast(r.payment && r.payment.status === 'paid' ? 'Tarif ' + dateOf(r.agency.paidUntil) + ' gacha faol.' : 'To\'lov so\'rovi yuborildi. To\'lovni amalga oshiring — tasdiqlangach tarif ochiladi.');
+        draw();
+      }
+    }
+    if (what === 'check' || what === 'disconnect') {
+      const c = state.ops && state.ops.connections.find(x => x.operatorId === id);
+      if (what === 'disconnect' && !confirm((c ? c.name : 'Operator') + ' uzilsinmi?\nLogin va parol o\'chiriladi.')) return;
+      btn.disabled = true;
+      if (what === 'check') btn.textContent = 'Tekshirilmoqda…';
+      const r = await act(() => api('/api/agency/operators/' + what, { operatorId: id }));
+      if (r) { if (what === 'check') toast(checkText(r.connection)); await loadOps(); draw(); }
+      else { btn.disabled = false; if (what === 'check') btn.textContent = 'Tekshirish'; }
+    }
+    if (what === 'tgCode') {
+      btn.disabled = true;
+      const r = await act(() => api('/api/agency/telegram-code', {}));
+      btn.disabled = false;
+      if (r) { state.tgCode = { code: r.code, exp: Date.now() + (r.ttl || 600) * 1000 }; draw(); }
+    }
+  });
+  function checkText(c) {
+    if (!c) return 'Saqlandi.';
+    if (c.status === 'ok') return c.name + ': kirildi ✓ — qidiruv endi sizning kabinetingiz orqali.';
+    if (c.status === 'failed') return c.name + ': kirib bo\'lmadi. ' + (LINK_ERR[c.error] || c.error);
+    return c.name + ': saqlandi.';
+  }
+
+  root.addEventListener('submit', async (e) => {
+    const form = e.target, kind = form.dataset.form;
+    if (!kind) return;
+    e.preventDefault();
+    if (!form.reportValidity()) return;
+    const data = Object.fromEntries(new FormData(form));
+    const submit = form.querySelector('[type=submit]');
+    submit.disabled = true;
+    if (kind === 'link') {
+      submit.textContent = 'Tekshirilmoqda…';
+      const r = await act(() => api('/api/agency/operators/connect', { operatorId: data.operatorId, login: data.login, password: data.password || '' }));
+      if (r) {
+        toast(r.error ? ERR[r.error] : r.checked ? checkText(r.connection)
+          : 'Saqlandi. Bu operatorda avtomatik qidiruv yo\'q — saytiga shu login bilan o\'zingiz kirasiz.', r.connection && r.connection.status === 'failed');
+        if (document.activeElement) document.activeElement.blur();
+        await loadOps(); draw(); return;
+      }
+      submit.textContent = 'Saqlash va tekshirish';
+    }
+    if (kind === 'markup') {
+      const r = await act(() => api('/api/agency/markup', { markup: Number(data.markup) }));
+      if (r) { state.me = r; toast('Ustama saqlandi: ' + r.agency.markup + '%.'); draw(); return; }
+    }
+    if (kind === 'password') {
+      const r = await act(() => api('/api/agency/password', { old: data.old, password: data.password }));
+      if (r) { form.reset(); toast('Parol almashtirildi.'); }
+    }
+    submit.disabled = false;
+  });
+
+  // ---------- Yuklash ----------
+  async function loadOps() {
+    try { state.ops = await api('/api/agency/operators'); } catch (e) { if (e.status === 401) showLogin('Sessiya tugadi, qayta kiring.'); }
+  }
+  function route() {
+    const h = location.hash.slice(1);
+    state.tab = TABS.some(t => t[0] === h) ? h : 'home';
+    if (document.getElementById('view')) draw();
+  }
+  window.addEventListener('hashchange', route);
+
+  async function start() {
+    const [tar, panel] = await Promise.all([api('/api/tariffs').catch(() => ({ tariffs: [] })), api('/api/agency/panel').catch(() => ({}))]);
+    state.tariffs = tar.tariffs || []; state.mode = tar.mode || 'manual'; state.panel = panel || {};
+    await loadOps();
+    if (!state.me) return;
+    shell(); route();
+    // Tarif holati (owner to'lovni tasdiqlasa) — har daqiqada yangilanadi
+    setInterval(async () => {
+      if (document.hidden || !state.me) return;
+      try { state.me = await api('/api/agency/me'); if (!document.activeElement || !document.activeElement.closest('form')) draw(); } catch (e) { /* keyingi safar */ }
+    }, 60000);
+  }
+
+  (async function init() {
+    try { state.me = await api('/api/agency/me'); start(); }
+    catch (err) { showLogin(err.status && err.status !== 401 ? 'Server bilan aloqa yo\'q.' : ''); }
+  })();
+})();
