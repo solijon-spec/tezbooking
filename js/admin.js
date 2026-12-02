@@ -135,15 +135,15 @@
   }
 
   const logo = '<img class="logo-brand" src="images/logo-horizontal.png?v=20261120a" width="136" height="34" alt="TezBooking">';
-  const brand = `<div class="ad-brand">${logo}<em>owner</em></div>`;
+  const brand = `<div class="tbx-brand">${logo}<em>owner</em></div>`;
 
   // ---------- Kirish va xabar ekranlari ----------
   function screen(title, text, form) {
     if (es) { es.close(); es = null; }
     if (agEs) { agEs.close(); agEs = null; }
     root.innerHTML = `
-<main class="ad-center">
-  <div class="card ad-login">
+<main class="tbx-center">
+  <div class="card tbx-login">
     ${brand}
     <h1 class="h2">${esc(title)}</h1>
     <p class="muted">${text}</p>
@@ -158,10 +158,10 @@
       ? 'Bu demo versiya. Demo paroli: <code>' + esc(demoPw) + '</code> (haqiqiy serverdagi parol bu yerda ishlamaydi).'
       : 'Parol <code>.env</code> faylidagi <code>ADMIN_PASSWORD</code> qatorida.';
     screen('Owner panelga kirish', hint, `
-    <form class="ad-form" id="login" novalidate>
+    <form class="tbx-form" id="login" novalidate>
       <label class="label" for="pw">Parol</label>
       <input id="pw" class="input" type="password" autocomplete="current-password" required>
-      <p class="ad-error" role="alert">${esc(error || '')}</p>
+      <p class="tbx-error" role="alert">${esc(error || '')}</p>
       <button class="btn btn-dark" type="submit">Kirish</button>
     </form>`);
     const form = document.getElementById('login'), pw = document.getElementById('pw');
@@ -185,21 +185,21 @@
   function shell() {
     root.innerHTML = `
 <header class="topbar">
-  <div class="container ad-top">
+  <div class="container tbx-top">
     ${brand}
-    <span class="ad-live" id="live"><i></i><span>Ulanmoqda…</span></span>
-    <div class="ad-top-right">
+    <span class="tbx-live" id="live"><i></i><span>Ulanmoqda…</span></span>
+    <div class="tbx-top-right">
       <button type="button" class="theme-btn" id="theme-btn"></button>
       <a class="btn btn-ghost btn-sm" href="${esc(siteUrl)}" target="_blank" rel="noopener">Saytga o'tish</a>
       <button type="button" class="btn btn-ghost btn-sm" id="logout">Chiqish</button>
     </div>
   </div>
-  <nav class="container ad-tabs" aria-label="Bo'limlar" id="tabs"></nav>
+  <nav class="container tbx-tabs" aria-label="Bo'limlar" id="tabs"></nav>
 </header>
 <div id="demo-banner"></div>
-<main class="container ad-main" id="view"></main>
-<dialog id="dlg" class="ad-dialog" aria-labelledby="dlg-title"><div id="dlg-body"></div></dialog>
-<div class="ad-toast" id="toast" role="status" aria-live="polite"></div>`;
+<main class="container tbx-main" id="view"></main>
+<dialog id="dlg" class="tbx-dialog" aria-labelledby="dlg-title"><div id="dlg-body"></div></dialog>
+<div class="tbx-toast" id="toast" role="status" aria-live="polite"></div>`;
 
     // Yorug' / qorong'i rejim (js/theme.js)
     const themeBtn = document.getElementById('theme-btn');
@@ -237,7 +237,7 @@
     document.getElementById('tabs').innerHTML = TABS.map(([id, label]) =>
       `<a href="#${id}" ${state.tab === id ? 'aria-current="page"' : ''}>${esc(label)}${id === 'payments' && pend ? ` <span class="count">${pend}</span>` : ''}</a>`).join('');
     document.getElementById('demo-banner').innerHTML = state.stats && state.stats.paymentMode === 'demo'
-      ? `<div class="ad-banner container">Demo to'lov rejimi yoqilgan: tur firmalar tarifni <b>pulsiz</b> faollashtira oladi. Haqiqiy ishga tushirishdan oldin <code>.env</code> da <code>PAYMENT_MODE=manual</code> qiling.</div>` : '';
+      ? `<div class="tbx-banner container">Demo to'lov rejimi yoqilgan: tur firmalar tarifni <b>pulsiz</b> faollashtira oladi. Haqiqiy ishga tushirishdan oldin <code>.env</code> da <code>PAYMENT_MODE=manual</code> qiling.</div>` : '';
   }
 
   function draw() {
@@ -260,14 +260,14 @@
 
   // ---------- Umumiy ----------
   function tiles(list) {
-    return `<div class="ad-stats">${list.map(([label, value, sub, link]) => `
-      <${link ? `a href="#${link}"` : 'div'} class="card ad-tile${link ? ' ad-tile-link' : ''}"><span class="label">${esc(label)}</span><strong>${esc(value)}</strong>${sub ? `<span class="hint">${esc(sub)}</span>` : ''}</${link ? 'a' : 'div'}>`).join('')}</div>`;
+    return `<div class="tbx-stats">${list.map(([label, value, sub, link]) => `
+      <${link ? `a href="#${link}"` : 'div'} class="card tbx-tile${link ? ' tbx-tile-link' : ''}"><span class="label">${esc(label)}</span><strong>${esc(value)}</strong>${sub ? `<span class="hint">${esc(sub)}</span>` : ''}</${link ? 'a' : 'div'}>`).join('')}</div>`;
   }
   function viewOverview() {
     const s = state.stats; if (!s) return '<p class="muted">Yuklanmoqda…</p>';
     const products = Object.keys(PRODUCT).map(p => {
       const v = s.byProduct[p] || { n: 0, sum: 0 };
-      return `<span class="ad-chip ad-p-${p}"><b>${esc(PRODUCT[p])}</b> ${v.n} ta · ${esc(usd(v.sum))}</span>`;
+      return `<span class="tbx-chip tbx-p-${p}"><b>${esc(PRODUCT[p])}</b> ${v.n} ta · ${esc(usd(v.sum))}</span>`;
     }).join('');
     const expiring = state.agencies.filter(a => a.active && daysLeft(a.paidUntil) <= 14);
     const SEV = { high: ['off', 'Muhim'], warn: ['wait', 'Diqqat'], info: ['past', "Ma'lumot"] };
@@ -276,17 +276,17 @@
         : (p.kind === 'expired' || p.kind === 'expiring' || p.kind === 'no_tariff' || p.kind === 'blocked') ? `<button type="button" class="btn btn-sm" data-do="goAgency" data-id="${esc(p.agencyId)}">Firmani ochish</button>` : '';
     const problems = state.problems || [];
     return `
-<section class="card ad-table-card" aria-labelledby="h-prob">
+<section class="card tbx-table-card" aria-labelledby="h-prob">
   <h1 id="h-prob" class="h2">Muammolar <span class="count">${problems.filter(p => p.severity !== 'info').length}</span></h1>
   <p class="hint">Qaysi tur firmada nima e'tibor talab qiladi: to'lov kutilmoqda, tarif tugagan yoki tugayapti, operator logini ishlamayapti va h.k.</p>
-  ${!problems.length ? '<p class="ad-empty muted">Hammasi joyida — muammo yo\'q.</p>' : `
-  <div class="ad-scroll"><table class="ad-table">
+  ${!problems.length ? '<p class="tbx-empty muted">Hammasi joyida — muammo yo\'q.</p>' : `
+  <div class="tbx-scroll"><table class="tbx-table">
     <thead><tr><th>Firma</th><th>Muammo</th><th>Daraja</th><th><span class="sr-only">Amal</span></th></tr></thead>
     <tbody>${problems.map(p => `
-      <tr><td data-th="Firma"><b>${esc(p.name)}</b><span class="hint ad-sub"><code>${esc(p.login)}</code></span></td>
+      <tr><td data-th="Firma"><b>${esc(p.name)}</b><span class="hint tbx-sub"><code>${esc(p.login)}</code></span></td>
         <td data-th="Muammo">${esc(p.text)}</td>
-        <td data-th="Daraja"><span class="ad-status ad-s-${SEV[p.severity][0]}">${esc(SEV[p.severity][1])}</span></td>
-        <td class="ad-actions">${actionFor(p)}</td></tr>`).join('')}</tbody>
+        <td data-th="Daraja"><span class="tbx-status tbx-s-${SEV[p.severity][0]}">${esc(SEV[p.severity][1])}</span></td>
+        <td class="tbx-actions">${actionFor(p)}</td></tr>`).join('')}</tbody>
   </table></div>`}
 </section>
 <section aria-labelledby="h-ov1">
@@ -298,7 +298,7 @@
     ['Shu oy tushum', som(s.revenueMonth), 'tasdiqlangan to\'lovlar'],
     ['Jami tushum', som(s.revenueTotal), '']
   ])}
-  ${expiring.length ? `<div class="card ad-notice"><b>Tarifi 14 kun ichida tugaydi:</b> ${expiring.map(a => `${esc(a.name)} (${dateOf(a.paidUntil)})`).join(', ')}</div>` : ''}
+  ${expiring.length ? `<div class="card tbx-notice"><b>Tarifi 14 kun ichida tugaydi:</b> ${expiring.map(a => `${esc(a.name)} (${dateOf(a.paidUntil)})`).join(', ')}</div>` : ''}
 </section>
 <section aria-labelledby="h-ov2">
   <h2 id="h-ov2" class="h2">Bronlar</h2>
@@ -310,7 +310,7 @@
     ['Faol bronlar summasi', usd(s.activeSum), 'netto narx'],
     ['Bekor qilingan', s.byStatus.cancelled || 0, '']
   ])}
-  <div class="ad-products">${products}</div>
+  <div class="tbx-products">${products}</div>
 </section>`;
   }
 
@@ -331,10 +331,10 @@
     const seg = [['all', 'Hammasi'], ['paid', 'To\'lagan'], ['unpaid', 'To\'lamagan'], ['blocked', 'Bloklangan']];
     const tariffOpts = state.tariffs.filter(t => t.active).map(t => `<option value="${t.id}">${esc(tariffName(t.months))} — ${esc(som(t.price))}</option>`).join('');
     return `
-<section class="card ad-table-card" aria-labelledby="h-new">
+<section class="card tbx-table-card" aria-labelledby="h-new">
   <h1 id="h-new" class="h2">Yangi tur firma</h1>
   <p class="hint">Login va parolni firmaga bering — u saytga shu bilan kiradi. Parolni bo'sh qoldirsangiz, avtomatik yaratiladi.</p>
-  <form class="ad-grid-form" id="f-agency" autocomplete="off">
+  <form class="tbx-grid-form" id="f-agency" autocomplete="off">
     <label><span class="label">Firma nomi *</span><input class="input input-sm" name="name" required maxlength="120"></label>
     <label><span class="label">Login *</span><input class="input input-sm" name="login" required pattern="[A-Za-z0-9._\\-]{3,32}" maxlength="32" placeholder="masalan: sayyoh"></label>
     <label><span class="label">Telefon</span><input class="input input-sm" name="phone" maxlength="40" placeholder="+998 90 123 45 67"></label>
@@ -344,36 +344,36 @@
     <button class="btn btn-dark" type="submit">Qo'shish</button>
   </form>
 </section>
-<section class="card ad-table-card" aria-labelledby="h-ag">
-  <div class="ad-toolbar">
+<section class="card tbx-table-card" aria-labelledby="h-ag">
+  <div class="tbx-toolbar">
     <h2 id="h-ag" class="h2">Tur firmalar <span class="count">${list.length}</span></h2>
-    <input id="aq" class="input input-sm ad-search" type="search" placeholder="Qidirish: nomi, login, telefon…" value="${esc(state.aq)}" aria-label="Firmalarni qidirish">
+    <input id="aq" class="input input-sm tbx-search" type="search" placeholder="Qidirish: nomi, login, telefon…" value="${esc(state.aq)}" aria-label="Firmalarni qidirish">
     <div class="seg" role="group" aria-label="Holat">${seg.map(([v, l]) => `<button type="button" data-do="afilter" data-id="${v}" aria-pressed="${state.afilter === v}">${l}</button>`).join('')}</div>
   </div>
-  ${!list.length ? `<p class="ad-empty muted">${state.agencies.length ? 'Filtrga mos firma topilmadi.' : 'Hali tur firmalar yo\'q. Yuqoridagi forma orqali qo\'shing.'}</p>` : `
-  <div class="ad-scroll"><table class="ad-table">
+  ${!list.length ? `<p class="tbx-empty muted">${state.agencies.length ? 'Filtrga mos firma topilmadi.' : 'Hali tur firmalar yo\'q. Yuqoridagi forma orqali qo\'shing.'}</p>` : `
+  <div class="tbx-scroll"><table class="tbx-table">
     <thead><tr><th>Firma</th><th>Login</th><th>Tarif</th><th class="num">Bronlar</th><th class="num">To'lagan</th><th>Oxirgi kirish</th><th><span class="sr-only">Amallar</span></th></tr></thead>
     <tbody>${list.map(a => {
       const st = agencyState(a);
       return `
       <tr class="${a.status === 'blocked' ? 'is-off' : ''}">
-        <td data-th="Firma"><b>${esc(a.name)}</b><span class="hint ad-sub">${esc([a.contact, a.phone].filter(Boolean).join(' · ') || '—')}</span><span class="hint ad-sub">Ustama ${esc(a.markup != null ? a.markup : 10)}%${a.source === 'self' ? ' · o\'zi ro\'yxatdan o\'tgan' : ''}</span></td>
+        <td data-th="Firma"><b>${esc(a.name)}</b><span class="hint tbx-sub">${esc([a.contact, a.phone].filter(Boolean).join(' · ') || '—')}</span><span class="hint tbx-sub">Ustama ${esc(a.markup != null ? a.markup : 10)}%${a.source === 'self' ? ' · o\'zi ro\'yxatdan o\'tgan' : ''}</span></td>
         <td data-th="Login"><code>${esc(a.login)}</code></td>
-        <td data-th="Tarif"><span class="ad-status ad-s-${st[0]}">${esc(st[1])}</span>${a.pending ? `<a class="hint ad-sub" href="#payments">${a.pending} ta to'lov kutilmoqda</a>` : ''}</td>
+        <td data-th="Tarif"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span>${a.pending ? `<a class="hint tbx-sub" href="#payments">${a.pending} ta to'lov kutilmoqda</a>` : ''}</td>
         <td data-th="Bronlar" class="num">${a.bookings}</td>
         <td data-th="To'lagan" class="num nowrap">${esc(som(a.paidTotal))}</td>
         <td data-th="Oxirgi kirish" class="nowrap">${esc(stamp(a.lastLogin))}</td>
-        <td class="ad-actions">
-          <form class="ad-inline" data-form="extend" data-id="${a.id}">
+        <td class="tbx-actions">
+          <form class="tbx-inline" data-form="extend" data-id="${a.id}">
             <select class="input input-sm" name="tariff" aria-label="Tarif">${tariffOpts}</select>
             <button class="btn btn-sm" type="submit">Tarif berish</button>
           </form>
-          <button type="button" class="btn btn-sm" data-do="agencyOps" data-id="${a.id}" title="Firmaning operator kabinetlari (login va parol)">Operatorlar${a.operators && a.operators.n ? ` <span class="count">${a.operators.n}</span>` : ''}${a.operators && a.operators.failed ? ` <span class="ad-status ad-s-off">${a.operators.failed} xato</span>` : ''}</button>
+          <button type="button" class="btn btn-sm" data-do="agencyOps" data-id="${a.id}" title="Firmaning operator kabinetlari (login va parol)">Operatorlar${a.operators && a.operators.n ? ` <span class="count">${a.operators.n}</span>` : ''}${a.operators && a.operators.failed ? ` <span class="tbx-status tbx-s-off">${a.operators.failed} xato</span>` : ''}</button>
           <button type="button" class="btn btn-sm" data-do="editAgency" data-id="${a.id}">Tahrirlash</button>
           <button type="button" class="btn btn-sm" data-do="resetPw" data-id="${a.id}">Parol berish</button>
           ${a.status === 'blocked'
             ? `<button type="button" class="btn btn-sm" data-do="unblock" data-id="${a.id}">Faollashtirish</button>`
-            : `<button type="button" class="btn btn-sm ad-danger" data-do="block" data-id="${a.id}">Bloklash</button>`}
+            : `<button type="button" class="btn btn-sm tbx-danger" data-do="block" data-id="${a.id}">Bloklash</button>`}
         </td>
       </tr>`;
     }).join('')}</tbody>
@@ -386,16 +386,16 @@
     : op.searchable ? (op.loginOnly ? ['ok', 'Qidiruvda · firma logini bilan'] : ['ok', 'Qidiruvda · ochiq + firma logini'])
       : ['past', 'Faqat havola (avtomatik qidiruv yo\'q)']);
   function viewOperators() {
-    if (state.opsError) return `<section class="card ad-table-card"><p class="ad-error">${esc(state.opsError)}</p></section>`;
+    if (state.opsError) return `<section class="card tbx-table-card"><p class="tbx-error">${esc(state.opsError)}</p></section>`;
     const list = state.ops;
-    if (!list) return '<section class="card ad-table-card"><p class="muted">Yuklanmoqda…</p></section>';
+    if (!list) return '<section class="card tbx-table-card"><p class="muted">Yuklanmoqda…</p></section>';
     return viewPrefetch(list) + viewBudget(list) + `
-<section class="card ad-table-card" aria-labelledby="h-opnew">
+<section class="card tbx-table-card" aria-labelledby="h-opnew">
   <h1 id="h-opnew" class="h2">Yangi operator qo'shish</h1>
   <p class="hint">Operatorning agentlik kabineti manzilini kiriting. <b>SAMO-Tour</b> saytlari (manzilida odatda <code>search_tour</code> yoki <code>cl_refer</code> bo'ladi)
     darhol qidiruvga ulanadi: firmaga login/parol berilgach, qidiruv o'sha firmaning kabineti orqali ishlaydi.
     <b>Boshqa tizim</b> — avtomatik qidiruv hali yo'q: firma uchun sayt havolasi va login saqlanadi, agent operator saytiga o'zi kiradi.</p>
-  <form class="ad-grid-form" data-form="addOperator" autocomplete="off">
+  <form class="tbx-grid-form" data-form="addOperator" autocomplete="off">
     <label><span class="label">Operator nomi *</span><input class="input input-sm" name="name" required minlength="2" maxlength="60" placeholder="masalan: Sun Way Tour"></label>
     <label><span class="label">Kabinet manzili *</span><input class="input input-sm" name="url" type="url" required pattern="https://.+" placeholder="https://online.operator.uz/search_tour"></label>
     <label><span class="label">Platforma</span><select class="input input-sm" name="platform"><option value="samo">SAMO-Tour (avtomatik qidiruv)</option><option value="other">Boshqa tizim (faqat havola)</option></select></label>
@@ -403,23 +403,23 @@
     <button class="btn btn-dark" type="submit">Qo'shish</button>
   </form>
 </section>
-<section class="card ad-table-card" aria-labelledby="h-ops">
+<section class="card tbx-table-card" aria-labelledby="h-ops">
   <h2 id="h-ops" class="h2">Operatorlar <span class="count">${list.length}</span></h2>
   <p class="hint">Firmaga operator ulash: <a href="#agencies">Tur firmalar</a> → «Operatorlar» tugmasi. Kodga kiritilgan operatorlarni o'chirib bo'lmaydi.</p>
-  <div class="ad-scroll"><table class="ad-table">
+  <div class="tbx-scroll"><table class="tbx-table">
     <thead><tr><th>Operator</th><th>Platforma</th><th>Holat</th><th class="num">Ulangan firmalar</th><th><span class="sr-only">Amallar</span></th></tr></thead>
     <tbody>${list.map(op => {
       const st = opStatus(op);
       return `
       <tr class="${op.enabled ? '' : 'is-off'}">
-        <td data-th="Operator"><b>${esc(op.name)}</b>${op.site ? `<a class="hint ad-sub" href="${esc(op.site)}" target="_blank" rel="noopener noreferrer">${esc(op.site)}</a>` : ''}</td>
-        <td data-th="Platforma">${esc(PLATFORM[op.platform] || op.platform)}${op.builtin ? '<span class="hint ad-sub">kodda</span>' : ''}</td>
-        <td data-th="Holat"><span class="ad-status ad-s-${st[0]}">${esc(st[1])}</span></td>
+        <td data-th="Operator"><b>${esc(op.name)}</b>${op.site ? `<a class="hint tbx-sub" href="${esc(op.site)}" target="_blank" rel="noopener noreferrer">${esc(op.site)}</a>` : ''}</td>
+        <td data-th="Platforma">${esc(PLATFORM[op.platform] || op.platform)}${op.builtin ? '<span class="hint tbx-sub">kodda</span>' : ''}</td>
+        <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span></td>
         <td data-th="Ulangan firmalar" class="num">${op.agencies}</td>
-        <td class="ad-actions">${op.builtin ? '' : `
+        <td class="tbx-actions">${op.builtin ? '' : `
           <button type="button" class="btn btn-sm" data-do="opToggle" data-id="${esc(op.id)}">${op.enabled ? 'O\'chirish' : 'Yoqish'}</button>
           ${op.searchable || !op.enabled ? `<button type="button" class="btn btn-sm" data-do="opOpen" data-id="${esc(op.id)}">${op.loginOnly ? 'Ochiq qidiruvni yoqish' : 'Faqat firma logini bilan'}</button>` : ''}
-          <button type="button" class="btn btn-sm ad-danger" data-do="opDelete" data-id="${esc(op.id)}">Katalogdan olib tashlash</button>`}
+          <button type="button" class="btn btn-sm tbx-danger" data-do="opDelete" data-id="${esc(op.id)}">Katalogdan olib tashlash</button>`}
         </td>
       </tr>`;
     }).join('')}</tbody>
@@ -444,17 +444,17 @@
         <td data-th="Operator"><b>${esc(name(o.id))}</b></td>
         <td data-th="Bazada yangi" class="num">${o.fresh} / ${p.plan}</td>
         <td data-th="Soatiga" class="num">${o.jobsHour} / ${o.perHour}</td>
-        <td data-th="Oxirgi">${esc(lastTxt)}${o.skipped.length ? `<span class="hint ad-sub">sotmaydi: ${esc(o.skipped.join(', ').toUpperCase())}</span>` : ''}</td>
-        <td data-th="Holat"><span class="ad-status ad-s-${st[0]}">${esc(st[1])}</span></td>
+        <td data-th="Oxirgi">${esc(lastTxt)}${o.skipped.length ? `<span class="hint tbx-sub">sotmaydi: ${esc(o.skipped.join(', ').toUpperCase())}</span>` : ''}</td>
+        <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span></td>
       </tr>`;
     }).join('');
     return `
-<section class="card ad-table-card" aria-labelledby="h-prefetch">
+<section class="card tbx-table-card" aria-labelledby="h-prefetch">
   <h1 id="h-prefetch" class="h2">Bazaga yig'ish</h1>
   <p class="hint">Agentlar operatorlardan asosiy qidiruvlarni (${esc(p.countries.join(', ').toUpperCase())}; bugundan +${esc(p.centers.join(', +'))} kun, ±3 kun; 7 tun; 2 katta)
     limit ichida, bir tekis tortib bazaga yozadi. Sayt, bot va agentlar avval bazadan oladi — ${p.targetMin} daqiqadan yangi bo'lsa operatorga so'rov ketmaydi.
     "Bazada yangi" — ro'yxatdagi ${p.plan} ta qidiruvdan nechtasi oxirgi ${p.targetMin} daqiqada olingan.</p>
-  <div class="ad-scroll"><table class="ad-table"><thead><tr><th>Operator</th><th class="num">Bazada yangi</th><th class="num">Soatiga (qidiruv)</th><th>Oxirgi yig'ish</th><th>Holat</th></tr></thead><tbody>${rows}</tbody></table></div>
+  <div class="tbx-scroll"><table class="tbx-table"><thead><tr><th>Operator</th><th class="num">Bazada yangi</th><th class="num">Soatiga (qidiruv)</th><th>Oxirgi yig'ish</th><th>Holat</th></tr></thead><tbody>${rows}</tbody></table></div>
 </section>`;
   }
 
@@ -471,21 +471,21 @@
         <td data-th="Operator"><b>${esc(name(o.id))}</b></td>
         <td data-th="1 soat" class="num">${o.hour} / ${o.limit}</td>
         <td data-th="24 soat" class="num">${o.day}</td>
-        <td data-th="CAPTCHA (24 soat)" class="num">${o.captchasDay}${o.lastCaptcha ? `<span class="hint ad-sub">oxirgisi ${esc(stamp(o.lastCaptcha))}</span>` : ''}</td>
-        <td data-th="Holat"><span class="ad-status ad-s-${st[0]}">${esc(st[1])}</span></td>
-        <td class="ad-actions"><form class="ad-inline" data-form="opLimit" data-id="${esc(o.id)}">
+        <td data-th="CAPTCHA (24 soat)" class="num">${o.captchasDay}${o.lastCaptcha ? `<span class="hint tbx-sub">oxirgisi ${esc(stamp(o.lastCaptcha))}</span>` : ''}</td>
+        <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span></td>
+        <td class="tbx-actions"><form class="tbx-inline" data-form="opLimit" data-id="${esc(o.id)}">
           <input class="input input-sm" name="limit" type="number" min="${b.settings.min}" max="${b.settings.max}" value="${o.limit}" aria-label="Soatlik limit" style="width:90px">
           <button class="btn btn-sm" type="submit">Saqlash</button></form></td>
       </tr>`;
     }).join('');
     return `
-<section class="card ad-table-card" aria-labelledby="h-budget">
+<section class="card tbx-table-card" aria-labelledby="h-budget">
   <h1 id="h-budget" class="h2">So'rovlar va limitlar</h1>
   <p class="hint">Har bir operatorga soatiga ko'pi bilan shuncha so'rov yuboriladi (sukut ${b.settings.base}). Operator CAPTCHA so'rasa — limit o'zi yarmiga
     tushadi (eng kami ${b.settings.min}); 6 soat CAPTCHA'siz o'tsa — 20% oshadi (eng ko'pi ${b.settings.max}). Bir necha kunda har operatorning
     xavfsiz chegarasi shu jadvaldan ko'rinadi. Limit tugasa operator so'ralmaydi — oldingi natijasi ko'rsatiladi.</p>
-  ${rows ? `<div class="ad-scroll"><table class="ad-table"><thead><tr><th>Operator</th><th class="num">1 soat / limit</th><th class="num">24 soat</th><th class="num">CAPTCHA (24 soat)</th><th>Holat</th><th>Soatlik limit</th></tr></thead><tbody>${rows}</tbody></table></div>`
-    : '<p class="ad-empty muted">Hali so\'rov yuborilmagan (server qayta ishga tushgandan beri).</p>'}
+  ${rows ? `<div class="tbx-scroll"><table class="tbx-table"><thead><tr><th>Operator</th><th class="num">1 soat / limit</th><th class="num">24 soat</th><th class="num">CAPTCHA (24 soat)</th><th>Holat</th><th>Soatlik limit</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : '<p class="tbx-empty muted">Hali so\'rov yuborilmagan (server qayta ishga tushgandan beri).</p>'}
 </section>`;
   }
 
@@ -510,22 +510,22 @@
       <div class="row-between"><h2 id="dlg-title" class="h2">${esc(a.name)}: operatorlar</h2><button type="button" class="btn btn-sm" data-close>Yopish</button></div>
       <p class="muted">Firmaning <b>o'z</b> kabinet logini va paroli. Qidiruvda shu operator firmaning kabineti orqali qidiriladi (uning shartnoma narxlari),
         natijalar faqat shu firmaga ko'rinadi. Parol shifrlangan holda saqlanadi va bu yerda qayta ko'rsatilmaydi.</p>
-      ${note ? `<div class="card ad-notice">${note}</div>` : ''}
-      ${links.length ? `<div class="ad-scroll"><table class="ad-table">
+      ${note ? `<div class="card tbx-notice">${note}</div>` : ''}
+      ${links.length ? `<div class="tbx-scroll"><table class="tbx-table">
         <thead><tr><th>Operator</th><th>Login</th><th>Holat</th><th><span class="sr-only">Amallar</span></th></tr></thead>
         <tbody>${links.map(c => {
           const st = LINK_ST[c.status] || ['past', c.status];
           return `<tr>
-            <td data-th="Operator"><b>${esc(c.name)}</b>${c.site ? `<a class="hint ad-sub" href="${esc(c.site)}" target="_blank" rel="noopener noreferrer">Saytni ochish</a>` : ''}</td>
+            <td data-th="Operator"><b>${esc(c.name)}</b>${c.site ? `<a class="hint tbx-sub" href="${esc(c.site)}" target="_blank" rel="noopener noreferrer">Saytni ochish</a>` : ''}</td>
             <td data-th="Login"><code>${esc(c.login)}</code></td>
-            <td data-th="Holat"><span class="ad-status ad-s-${st[0]}">${esc(st[1])}</span>${c.error ? `<span class="hint ad-sub">${esc(LINK_ERR[c.error] || c.error)}</span>` : ''}${c.checkedAt ? `<span class="hint ad-sub">tekshirildi: ${esc(stamp(c.checkedAt))}</span>` : ''}</td>
-            <td class="ad-actions">
+            <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span>${c.error ? `<span class="hint tbx-sub">${esc(LINK_ERR[c.error] || c.error)}</span>` : ''}${c.checkedAt ? `<span class="hint tbx-sub">tekshirildi: ${esc(stamp(c.checkedAt))}</span>` : ''}</td>
+            <td class="tbx-actions">
               ${c.searchable ? `<button type="button" class="btn btn-sm" data-do="linkCheck" data-id="${a.id}" data-op="${esc(c.operatorId)}">Tekshirish</button>` : ''}
-              <button type="button" class="btn btn-sm ad-danger" data-do="linkRemove" data-id="${a.id}" data-op="${esc(c.operatorId)}">Uzish</button>
+              <button type="button" class="btn btn-sm tbx-danger" data-do="linkRemove" data-id="${a.id}" data-op="${esc(c.operatorId)}">Uzish</button>
             </td></tr>`;
-        }).join('')}</tbody></table></div>` : '<p class="ad-empty muted">Hali operator ulanmagan.</p>'}
+        }).join('')}</tbody></table></div>` : '<p class="tbx-empty muted">Hali operator ulanmagan.</p>'}
       <h3 class="h2" style="font-size:16px;margin-top:16px">Operator ulash yoki loginni yangilash</h3>
-      <form class="ad-form" data-form="linkOp" data-id="${a.id}" autocomplete="off">
+      <form class="tbx-form" data-form="linkOp" data-id="${a.id}" autocomplete="off">
         <label><span class="label">Operator</span><select class="input" name="operatorId" required>${options}</select></label>
         <label><span class="label">Kabinet logini</span><input class="input" name="login" required maxlength="200" autocomplete="off"></label>
         <label><span class="label">Kabinet paroli</span><input class="input" name="password" type="password" maxlength="200" autocomplete="new-password" placeholder="ulangan operatorda bo'sh qoldirsangiz — eski parol qoladi"></label>
@@ -542,7 +542,7 @@
   };
   function viewSecurity() {
     const s = state.sec;
-    if (!s) return '<section class="card ad-table-card"><p class="muted">Yuklanmoqda…</p></section>';
+    if (!s) return '<section class="card tbx-table-card"><p class="muted">Yuklanmoqda…</p></section>';
     const last = s.last24h || {};
     const kpi = [
       ['Hozir bloklangan', s.activeBans || 0, 'IP manzil'],
@@ -552,47 +552,47 @@
     ];
     const bans = (s.bans || []).filter(b => b.active).concat((s.bans || []).filter(b => !b.active).slice(0, 20));
     return `
-${s.demo ? '<div class="ad-banner">Brauzer demosi: xavfsizlik qalqoni faqat serverda (npm start) ishlaydi.</div>' : !s.enabled ? '<div class="ad-banner">Qalqon o\'chirilgan (.env: SHIELD=off). Yoqish tavsiya etiladi.</div>' : ''}
+${s.demo ? '<div class="tbx-banner">Brauzer demosi: xavfsizlik qalqoni faqat serverda (npm start) ishlaydi.</div>' : !s.enabled ? '<div class="tbx-banner">Qalqon o\'chirilgan (.env: SHIELD=off). Yoqish tavsiya etiladi.</div>' : ''}
 ${tiles(kpi)}
-<section class="card ad-table-card" aria-labelledby="h-sec">
+<section class="card tbx-table-card" aria-labelledby="h-sec">
   <h1 id="h-sec" class="h2">Xavfsizlik qalqoni</h1>
   <p class="hint">Shubhali harakatlar IP'ga ball qo'shadi (10 ball — blok). Blok muddati har safar oshadi: ${esc((s.steps || []).map(m => m >= 1440 ? (m / 1440) + ' kun' : m >= 60 ? (m / 60) + ' soat' : m + ' daq').join(' → '))}.
     Sizning IP: <code>${esc(s.you || '—')}</code> (lokal va SHIELD_ALLOW_IPS dagi IP'lar bloklanmaydi).</p>
-  <form class="ad-grid-form" data-form="ban" autocomplete="off">
+  <form class="tbx-grid-form" data-form="ban" autocomplete="off">
     <label><span class="label">IP manzil</span><input class="input input-sm" name="ip" required maxlength="45" placeholder="203.0.113.5"></label>
     <label><span class="label">Muddat</span><select class="input input-sm" name="minutes"><option value="60">1 soat</option><option value="1440" selected>1 kun</option><option value="10080">7 kun</option><option value="525600">1 yil</option></select></label>
     <label><span class="label">Sabab</span><input class="input input-sm" name="reason" maxlength="100" placeholder="qo'lda"></label>
     <button class="btn btn-dark" type="submit">Bloklash</button>
   </form>
 </section>
-<section class="card ad-table-card" aria-labelledby="h-bans">
+<section class="card tbx-table-card" aria-labelledby="h-bans">
   <h2 id="h-bans" class="h2">Bloklangan IP'lar <span class="count">${s.activeBans || 0}</span></h2>
-  ${!bans.length ? '<p class="ad-empty muted">Hozircha bloklangan IP yo\'q.</p>' : `
-  <div class="ad-scroll"><table class="ad-table">
+  ${!bans.length ? '<p class="tbx-empty muted">Hozircha bloklangan IP yo\'q.</p>' : `
+  <div class="tbx-scroll"><table class="tbx-table">
     <thead><tr><th>IP</th><th>Holat</th><th>Sabab</th><th class="num">Marta</th><th>Qachongacha</th><th><span class="sr-only">Amallar</span></th></tr></thead>
     <tbody>${bans.map(b => `
       <tr class="${b.active ? '' : 'is-off'}">
         <td data-th="IP"><code>${esc(b.ip)}</code></td>
-        <td data-th="Holat"><span class="ad-status ad-s-${b.active ? 'off' : 'past'}">${b.active ? 'Bloklangan' : 'Muddati tugagan'}</span>${b.manual ? '<span class="hint ad-sub">qo\'lda</span>' : ''}</td>
+        <td data-th="Holat"><span class="tbx-status tbx-s-${b.active ? 'off' : 'past'}">${b.active ? 'Bloklangan' : 'Muddati tugagan'}</span>${b.manual ? '<span class="hint tbx-sub">qo\'lda</span>' : ''}</td>
         <td data-th="Sabab">${esc(b.reason || '—')}</td>
         <td data-th="Marta" class="num">${esc(b.strikes)}</td>
         <td data-th="Qachongacha" class="nowrap">${esc(stamp(b.until))}</td>
-        <td class="ad-actions">${b.active ? `<button type="button" class="btn btn-sm" data-do="unban" data-id="${esc(b.ip)}">Blokdan chiqarish</button>` : ''}</td>
+        <td class="tbx-actions">${b.active ? `<button type="button" class="btn btn-sm" data-do="unban" data-id="${esc(b.ip)}">Blokdan chiqarish</button>` : ''}</td>
       </tr>`).join('')}</tbody>
   </table></div>`}
 </section>
 ${(s.watch || []).length ? `
-<section class="card ad-table-card" aria-labelledby="h-watch">
+<section class="card tbx-table-card" aria-labelledby="h-watch">
   <h2 id="h-watch" class="h2">Kuzatuvdagi IP'lar</h2>
   <p class="hint">Ball vaqt o'tishi bilan kamayadi (har 10 daqiqada yarmiga).</p>
-  <div class="ad-scroll"><table class="ad-table"><thead><tr><th>IP</th><th class="num">Ball (10 dan)</th><th></th></tr></thead>
+  <div class="tbx-scroll"><table class="tbx-table"><thead><tr><th>IP</th><th class="num">Ball (10 dan)</th><th></th></tr></thead>
   <tbody>${s.watch.map(w => `<tr><td data-th="IP"><code>${esc(w.ip)}</code></td><td data-th="Ball" class="num">${esc(w.score)}</td>
-    <td class="ad-actions"><button type="button" class="btn btn-sm ad-danger" data-do="banIp" data-id="${esc(w.ip)}">Bloklash</button></td></tr>`).join('')}</tbody></table></div>
+    <td class="tbx-actions"><button type="button" class="btn btn-sm tbx-danger" data-do="banIp" data-id="${esc(w.ip)}">Bloklash</button></td></tr>`).join('')}</tbody></table></div>
 </section>` : ''}
-<section class="card ad-table-card" aria-labelledby="h-ev">
+<section class="card tbx-table-card" aria-labelledby="h-ev">
   <h2 id="h-ev" class="h2">Oxirgi hodisalar</h2>
-  ${!(s.events || []).length ? '<p class="ad-empty muted">Hodisalar yo\'q.</p>' : `
-  <div class="ad-scroll"><table class="ad-table">
+  ${!(s.events || []).length ? '<p class="tbx-empty muted">Hodisalar yo\'q.</p>' : `
+  <div class="tbx-scroll"><table class="tbx-table">
     <thead><tr><th>Vaqt</th><th>IP</th><th>Hodisa</th><th>Tafsilot</th></tr></thead>
     <tbody>${s.events.slice(0, 120).map(e => `
       <tr><td data-th="Vaqt" class="nowrap">${esc(stamp(e.at))}</td><td data-th="IP"><code>${esc(e.ip)}</code></td>
@@ -611,29 +611,29 @@ ${(s.watch || []).length ? `
     const list = state.payments.filter(p => state.pfilter === 'all' || p.status === state.pfilter);
     const seg = [['pending', 'Kutilmoqda'], ['paid', 'To\'langan'], ['cancelled', 'Bekor qilingan'], ['all', 'Hammasi']];
     return `
-<section class="card ad-table-card" aria-labelledby="h-pay">
-  <div class="ad-toolbar">
+<section class="card tbx-table-card" aria-labelledby="h-pay">
+  <div class="tbx-toolbar">
     <h1 id="h-pay" class="h2">To'lovlar <span class="count">${list.length}</span></h1>
     <div class="seg" role="group" aria-label="Holat">${seg.map(([v, l]) => `<button type="button" data-do="pfilter" data-id="${v}" aria-pressed="${state.pfilter === v}">${l}</button>`).join('')}</div>
   </div>
-  ${state.stats && state.stats.paymentMode !== 'demo' ? '<p class="hint ad-hint">Firma saytda tarifni tanlaganda shu yerda "Kutilmoqda" bo\'lib chiqadi. Pul hisobingizga tushganini tekshirib, "Tasdiqlash"ni bosing — tarif darhol faollashadi.</p>' : ''}
-  ${!list.length ? '<p class="ad-empty muted">Bu ro\'yxatda to\'lov yo\'q.</p>' : `
-  <div class="ad-scroll"><table class="ad-table">
+  ${state.stats && state.stats.paymentMode !== 'demo' ? '<p class="hint tbx-hint">Firma saytda tarifni tanlaganda shu yerda "Kutilmoqda" bo\'lib chiqadi. Pul hisobingizga tushganini tekshirib, "Tasdiqlash"ni bosing — tarif darhol faollashadi.</p>' : ''}
+  ${!list.length ? '<p class="tbx-empty muted">Bu ro\'yxatda to\'lov yo\'q.</p>' : `
+  <div class="tbx-scroll"><table class="tbx-table">
     <thead><tr><th>Sana</th><th>Firma</th><th>Tarif</th><th class="num">Summa</th><th>Usul</th><th>Holat</th><th>Davr</th><th><span class="sr-only">Amallar</span></th></tr></thead>
     <tbody>${list.map(p => {
       const st = PAY_STATUS[p.status] || ['past', p.status];
       return `
       <tr class="${p.status === 'cancelled' ? 'is-off' : ''}">
         <td data-th="Sana" class="nowrap">${esc(stamp(p.at))}</td>
-        <td data-th="Firma"><b>${esc(p.agency)}</b><span class="hint ad-sub">${esc(p.login)}</span></td>
+        <td data-th="Firma"><b>${esc(p.agency)}</b><span class="hint tbx-sub">${esc(p.login)}</span></td>
         <td data-th="Tarif">${esc(tariffName(p.months))}</td>
         <td data-th="Summa" class="num nowrap">${esc(som(p.amount))}</td>
-        <td data-th="Usul">${esc(PROVIDER[p.provider] || p.provider)}${p.note === 'admin' ? '<span class="hint ad-sub">admin bergan</span>' : ''}</td>
-        <td data-th="Holat"><span class="ad-status ad-s-${st[0]}">${esc(st[1])}</span></td>
+        <td data-th="Usul">${esc(PROVIDER[p.provider] || p.provider)}${p.note === 'admin' ? '<span class="hint tbx-sub">admin bergan</span>' : ''}</td>
+        <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span></td>
         <td data-th="Davr" class="nowrap">${p.from ? esc(dateOf(p.from) + ' – ' + dateOf(p.to)) : '—'}</td>
-        <td class="ad-actions">${p.status === 'pending' ? `
+        <td class="tbx-actions">${p.status === 'pending' ? `
           <button type="button" class="btn btn-sm btn-dark" data-do="confirmPay" data-id="${p.id}">Tasdiqlash</button>
-          <button type="button" class="btn btn-sm ad-danger" data-do="cancelPay" data-id="${p.id}">Bekor qilish</button>` : ''}
+          <button type="button" class="btn btn-sm tbx-danger" data-do="cancelPay" data-id="${p.id}">Bekor qilish</button>` : ''}
         </td>
       </tr>`;
     }).join('')}</tbody>
@@ -646,9 +646,9 @@ ${(s.watch || []).length ? `
     return `
 <section aria-labelledby="h-tar">
   <h1 id="h-tar" class="h2">Tariflar</h1>
-  <p class="hint ad-hint">Narxlar so'mda. Tur firmalar saytda shu tariflarni ko'radi. O'chirilgan tarif saytda ko'rinmaydi.</p>
-  <div class="ad-tariffs">${state.tariffs.map(t => `
-    <form class="card ad-tariff" data-form="tariff" data-id="${t.id}">
+  <p class="hint tbx-hint">Narxlar so'mda. Tur firmalar saytda shu tariflarni ko'radi. O'chirilgan tarif saytda ko'rinmaydi.</p>
+  <div class="tbx-tariffs">${state.tariffs.map(t => `
+    <form class="card tbx-tariff" data-form="tariff" data-id="${t.id}">
       <h2 class="h2">${esc(tariffName(t.months))}</h2>
       <label><span class="label">Narx (so'm)</span><input class="input" name="price" type="number" min="0" step="1000" value="${t.price}" required></label>
       <span class="hint">oyiga ${esc(som(t.price / t.months))}</span>
@@ -671,19 +671,19 @@ ${(s.watch || []).length ? `
     const list = filteredBookings();
     const seg = [['active', 'Faol'], ['cancelled', 'Bekor qilingan'], ['all', 'Hammasi']];
     return `
-<section class="card ad-table-card" aria-labelledby="h-bookings">
-  <div class="ad-toolbar">
+<section class="card tbx-table-card" aria-labelledby="h-bookings">
+  <div class="tbx-toolbar">
     <h1 id="h-bookings" class="h2">Bronlar <span class="count">${list.length}</span></h1>
-    <input id="bq" class="input input-sm ad-search" type="search" placeholder="Qidirish: nomi, firma, operator…" value="${esc(state.bq)}" aria-label="Bronlarni qidirish">
+    <input id="bq" class="input input-sm tbx-search" type="search" placeholder="Qidirish: nomi, firma, operator…" value="${esc(state.bq)}" aria-label="Bronlarni qidirish">
     <div class="seg" role="group" aria-label="Holat">${seg.map(([v, l]) => `<button type="button" data-do="bstatus" data-id="${v}" aria-pressed="${state.bstatus === v}">${l}</button>`).join('')}</div>
-    <select id="bproduct" class="input input-sm ad-select" aria-label="Turi">
+    <select id="bproduct" class="input input-sm tbx-select" aria-label="Turi">
       <option value="">Barcha turlar</option>
       ${Object.keys(PRODUCT).map(p => `<option value="${p}"${state.bproduct === p ? ' selected' : ''}>${PRODUCT[p]}</option>`).join('')}
     </select>
     <button type="button" class="btn btn-sm" data-do="csv">CSV yuklab olish</button>
   </div>
-  ${!list.length ? `<p class="ad-empty muted">${state.bookings.length ? 'Filtrga mos bron topilmadi.' : 'Hali bronlar yo\'q. Saytda bron qilinganda shu yerda ko\'rinadi.'}</p>` : `
-  <div class="ad-scroll"><table class="ad-table">
+  ${!list.length ? `<p class="tbx-empty muted">${state.bookings.length ? 'Filtrga mos bron topilmadi.' : 'Hali bronlar yo\'q. Saytda bron qilinganda shu yerda ko\'rinadi.'}</p>` : `
+  <div class="tbx-scroll"><table class="tbx-table">
     <thead><tr><th>Yaratilgan</th><th>Firma</th><th>Turi</th><th>Nomi</th><th>Band kunlar</th><th class="num">Narx</th><th>Holat</th><th><span class="sr-only">Amallar</span></th></tr></thead>
     <tbody>${list.map(b => {
       const off = b.status === 'cancelled';
@@ -694,16 +694,16 @@ ${(s.watch || []).length ? `
       <tr class="${off ? 'is-off' : ''}">
         <td data-th="Yaratilgan" class="nowrap">${esc(stamp(b.at))}</td>
         <td data-th="Firma">${esc(b.agency || '—')}</td>
-        <td data-th="Turi"><span class="ad-chip ad-p-${esc(b.product)}">${esc(PRODUCT[b.product] || b.product)}</span></td>
-        <td data-th="Nomi"><b>${esc(b.title)}</b><span class="hint ad-sub">${esc(b.op)}</span></td>
+        <td data-th="Turi"><span class="tbx-chip tbx-p-${esc(b.product)}">${esc(PRODUCT[b.product] || b.product)}</span></td>
+        <td data-th="Nomi"><b>${esc(b.title)}</b><span class="hint tbx-sub">${esc(b.op)}</span></td>
         <td data-th="Band kunlar" class="nowrap">${esc(range(b))}</td>
         <td data-th="Narx" class="num">${esc(usd(b.price))}</td>
-        <td data-th="Holat"><span class="ad-status ad-s-${st[0]}">${esc(st[1])}</span></td>
-        <td class="ad-actions">
+        <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span></td>
+        <td class="tbx-actions">
           <button type="button" class="btn btn-sm" data-do="history" data-id="${esc(b.key)}">Tarix (${b.events})</button>
           ${off
             ? `<button type="button" class="btn btn-sm" data-do="restore" data-id="${esc(b.key)}">Tiklash</button>`
-            : `<button type="button" class="btn btn-sm ad-danger" data-do="cancelBooking" data-id="${esc(b.key)}">Bekor qilish</button>`}
+            : `<button type="button" class="btn btn-sm tbx-danger" data-do="cancelBooking" data-id="${esc(b.key)}">Bekor qilish</button>`}
         </td>
       </tr>`;
     }).join('')}</tbody>
@@ -712,11 +712,11 @@ ${(s.watch || []).length ? `
   }
 
   // ---------- Agentlar (Main Agent, navbat, ishchilar, operatorlar) ----------
-  const badge = (map, v) => { const s = map[v] || ['past', String(v || '—').replace(/_/g, ' ')]; return `<span class="ad-status ad-s-${s[0]}">${esc(s[1])}</span>`; };
+  const badge = (map, v) => { const s = map[v] || ['past', String(v || '—').replace(/_/g, ' ')]; return `<span class="tbx-status tbx-s-${s[0]}">${esc(s[1])}</span>`; };
   function viewAgents() {
     const g = state.ag;
     if (!g.data) return g.error
-      ? `<section class="card ad-table-card"><h1 class="h2">Agentlar</h1><p class="muted">${esc(g.error)}</p></section>`
+      ? `<section class="card tbx-table-card"><h1 class="h2">Agentlar</h1><p class="muted">${esc(g.error)}</p></section>`
       : '<p class="muted">Yuklanmoqda…</p>';
     const d = g.data, ov = d.overview || {}, sites = ov.websites || {}, tk = ov.tasks || {};
     const ast = d.main.agentStatus || {}, wc = d.main.workerCounts || {}, set = d.settings || {};
@@ -727,7 +727,7 @@ ${(s.watch || []).length ? `
     return `
 <section aria-labelledby="h-agst">
   <h1 id="h-agst" class="h2">Agentlar</h1>
-  <p class="hint ad-hint">Main Agent topshiriqni tahlil qiladi, navbatga qo'yadi va ulangan operatorlarning ishchilariga (worker) tarqatadi. Natijalar shu yerda solishtiriladi.</p>
+  <p class="hint tbx-hint">Main Agent topshiriqni tahlil qiladi, navbatga qo'yadi va ulangan operatorlarning ishchilariga (worker) tarqatadi. Natijalar shu yerda solishtiriladi.</p>
   ${tiles([
     ['Main Agent', ast.parser === 'llm' ? 'AI' : 'Faol', ast.parser === 'llm' ? 'AI tahlilchi (' + (ast.llmProvider || 'llm') + ')' : 'qoidaviy tahlilchi'],
     ['Ishchilar (adapter)', ast.adaptersRegistered || 0, (wc.running || 0) + ' tasi hozir ishlamoqda'],
@@ -735,20 +735,20 @@ ${(s.watch || []).length ? `
     ['Faol vazifalar', tk.active || 0, (tk.completed || 0) + ' yakunlangan · ' + (tk.failed || 0) + ' xato'],
     ['Ogohlantirishlar', openAlerts.length, openAlerts.length ? 'ko\'rib chiqish kerak' : 'hammasi joyida']
   ])}
-  ${!ast.adaptersRegistered ? '<div class="card ad-notice"><b>Hozircha birorta ishchi (adapter) o\'rnatilmagan.</b> Topshiriqlar saqlanadi, lekin operatorlarga yuborilmaydi ("Mos operator yo\'q"). Sinab ko\'rish uchun: <code>npm run demo</code> — taqlidiy ishchi bilan.</div>' : ''}
+  ${!ast.adaptersRegistered ? '<div class="card tbx-notice"><b>Hozircha birorta ishchi (adapter) o\'rnatilmagan.</b> Topshiriqlar saqlanadi, lekin operatorlarga yuborilmaydi ("Mos operator yo\'q"). Sinab ko\'rish uchun: <code>npm run demo</code> — taqlidiy ishchi bilan.</div>' : ''}
 </section>
 
-<section class="card ad-table-card" aria-labelledby="h-agcmd">
+<section class="card tbx-table-card" aria-labelledby="h-agcmd">
   <h2 id="h-agcmd" class="h2">Agentga topshiriq</h2>
   <p class="hint">Oddiy so'z bilan yozing (o'zbek, rus yoki ingliz tilida). Ma'lumot yetishmasa, agent aniqlashtiruvchi savol beradi.</p>
-  <form class="ad-form" data-form="agcmd">
-    <textarea id="ag-cmd" class="input ad-textarea" name="command" rows="3" maxlength="4000" required placeholder="Masalan: Antalyaga 15-dekabr 7 kecha 2 kishi hammasi kiritilgan 2000 dollargacha">${esc(g.draft)}</textarea>
+  <form class="tbx-form" data-form="agcmd">
+    <textarea id="ag-cmd" class="input tbx-textarea" name="command" rows="3" maxlength="4000" required placeholder="Masalan: Antalyaga 15-dekabr 7 kecha 2 kishi hammasi kiritilgan 2000 dollargacha">${esc(g.draft)}</textarea>
     <div class="btn-row"><button class="btn btn-dark" type="submit">Agentga yuborish</button></div>
   </form>
-  ${g.clarify ? `<div class="card ad-notice"><b>Agent aniqlashtirishni so'radi:</b><ul class="ad-ask">${(g.clarify.missing || []).map(f => `<li>${esc(ASK[f] || f)}</li>`).join('')}</ul><span class="hint">Matnni to'ldirib, qayta yuboring.</span></div>` : ''}
-  <details class="ad-details">
+  ${g.clarify ? `<div class="card tbx-notice"><b>Agent aniqlashtirishni so'radi:</b><ul class="tbx-ask">${(g.clarify.missing || []).map(f => `<li>${esc(ASK[f] || f)}</li>`).join('')}</ul><span class="hint">Matnni to'ldirib, qayta yuboring.</span></div>` : ''}
+  <details class="tbx-details">
     <summary>Aniq parametrlar bilan topshiriq</summary>
-    <form class="ad-grid-form" data-form="agsearch" autocomplete="off">
+    <form class="tbx-grid-form" data-form="agsearch" autocomplete="off">
       <label><span class="label">Shahar / kurort *</span><input class="input input-sm" name="destination" required maxlength="120" placeholder="Antalya"></label>
       <label><span class="label">Davlat *</span><select class="input input-sm" name="country" required><option value="">Tanlang</option>${COUNTRY_OPTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
       <label><span class="label">Uchish sanasi *</span><input class="input input-sm" type="date" name="date" min="${esc(minDate)}" required></label>
@@ -766,10 +766,10 @@ ${(s.watch || []).length ? `
   </details>
 </section>
 
-<section class="card ad-table-card" aria-labelledby="h-agtasks">
-  <div class="ad-toolbar"><h2 id="h-agtasks" class="h2">Vazifalar <span class="count">${tasks.length}</span></h2></div>
-  ${!tasks.length ? '<p class="ad-empty muted">Hali vazifalar yo\'q. Yuqorida agentga topshiriq bering.</p>' : `
-  <div class="ad-scroll"><table class="ad-table">
+<section class="card tbx-table-card" aria-labelledby="h-agtasks">
+  <div class="tbx-toolbar"><h2 id="h-agtasks" class="h2">Vazifalar <span class="count">${tasks.length}</span></h2></div>
+  ${!tasks.length ? '<p class="tbx-empty muted">Hali vazifalar yo\'q. Yuqorida agentga topshiriq bering.</p>' : `
+  <div class="tbx-scroll"><table class="tbx-table">
     <thead><tr><th>Yaratilgan</th><th>Topshiriq</th><th>Holat</th><th>Jarayon</th><th class="num">Takliflar</th><th><span class="sr-only">Amallar</span></th></tr></thead>
     <tbody>${tasks.map(t => {
       const pct = Math.max(0, Math.min(100, t.progressPercent || 0));
@@ -777,47 +777,47 @@ ${(s.watch || []).length ? `
       return `
       <tr class="${t.status === 'cancelled' ? 'is-off' : ''}">
         <td data-th="Yaratilgan" class="nowrap">${esc(stamp(t.createdAt))}</td>
-        <td data-th="Topshiriq"><b>${esc(t.command || '—')}</b>${t.errorCode ? `<span class="hint ad-sub">${esc(t.errorCode)}</span>` : ''}</td>
+        <td data-th="Topshiriq"><b>${esc(t.command || '—')}</b>${t.errorCode ? `<span class="hint tbx-sub">${esc(t.errorCode)}</span>` : ''}</td>
         <td data-th="Holat">${badge(TASK_ST, t.status)}</td>
-        <td data-th="Jarayon"><span class="ad-bar" title="${pct}%"><i style="width:${pct}%"></i></span><span class="hint ad-sub">${t.completedWorkers || 0}/${t.totalWorkers || 0} ishchi${t.failedWorkers ? ' · ' + t.failedWorkers + ' xato' : ''}</span></td>
+        <td data-th="Jarayon"><span class="tbx-bar" title="${pct}%"><i style="width:${pct}%"></i></span><span class="hint tbx-sub">${t.completedWorkers || 0}/${t.totalWorkers || 0} ishchi${t.failedWorkers ? ' · ' + t.failedWorkers + ' xato' : ''}</span></td>
         <td data-th="Takliflar" class="num">${t.offersFound || 0}</td>
-        <td class="ad-actions">
+        <td class="tbx-actions">
           <button type="button" class="btn btn-sm" data-do="agOffers" data-id="${esc(t.id)}">Natijalar</button>
-          ${live ? `<button type="button" class="btn btn-sm ad-danger" data-do="agCancel" data-id="${esc(t.id)}">To'xtatish</button>` : ''}
+          ${live ? `<button type="button" class="btn btn-sm tbx-danger" data-do="agCancel" data-id="${esc(t.id)}">To'xtatish</button>` : ''}
         </td>
       </tr>`;
     }).join('')}</tbody>
   </table></div>`}
 </section>
 
-<section class="card ad-table-card" aria-labelledby="h-agops">
-  <div class="ad-toolbar">
+<section class="card tbx-table-card" aria-labelledby="h-agops">
+  <div class="tbx-toolbar">
     <h2 id="h-agops" class="h2">Operatorlar <span class="count">${sites2.length}</span></h2>
-    <input id="ag-oq" class="input input-sm ad-search" type="search" placeholder="Qidirish: nomi, manzil…" value="${esc(g.oq)}" aria-label="Operatorlarni qidirish">
+    <input id="ag-oq" class="input input-sm tbx-search" type="search" placeholder="Qidirish: nomi, manzil…" value="${esc(g.oq)}" aria-label="Operatorlarni qidirish">
     <button type="button" class="btn btn-sm" data-do="agAddSite">+ Operator qo'shish</button>
   </div>
-  <p class="hint ad-hint">Agent faqat <b>yoqilgan</b>, <b>tasdiqlangan</b> va ishchisi o'rnatilgan operatorlarga topshiriq yuboradi.
+  <p class="hint tbx-hint">Agent faqat <b>yoqilgan</b>, <b>tasdiqlangan</b> va ishchisi o'rnatilgan operatorlarga topshiriq yuboradi.
     "Oxirgi agent topshirig'i" — shu bo'limdan berilgan topshiriq oxirgi marta muvaffaqiyatli tugagan vaqt. Saytdagi qidiruvlar va bazaga
     yig'ish bu yerda hisoblanmaydi — ular <b>Operatorlar → Bazaga yig'ish / So'rovlar va limitlar</b> bo'limida.</p>
-  <div class="ad-scroll"><table class="ad-table">
+  <div class="tbx-scroll"><table class="tbx-table">
     <thead><tr><th>Operator</th><th>Integratsiya</th><th>Ishchi</th><th>Kabinet</th><th>Oxirgi agent topshirig'i</th><th>Yoqilgan</th></tr></thead>
     <tbody>${sites2.map(s => `
       <tr class="${s.enabled ? '' : 'is-off'}">
-        <td data-th="Operator"><b>${esc(s.name)}</b><span class="hint ad-sub">${esc(s.url)}</span></td>
+        <td data-th="Operator"><b>${esc(s.name)}</b><span class="hint tbx-sub">${esc(s.url)}</span></td>
         <td data-th="Integratsiya">${badge(INT_ST, s.integrationStatus)}</td>
         <td data-th="Ishchi">${badge(WORK_ST, s.workerStatus)}</td>
-        <td data-th="Kabinet">${badge(AUTH_ST, s.authStatus || 'not_configured')}${s.lastSuccessfulLogin ? `<span class="hint ad-sub">${esc(stamp(s.lastSuccessfulLogin))}</span>` : ''}</td>
+        <td data-th="Kabinet">${badge(AUTH_ST, s.authStatus || 'not_configured')}${s.lastSuccessfulLogin ? `<span class="hint tbx-sub">${esc(stamp(s.lastSuccessfulLogin))}</span>` : ''}</td>
         <td data-th="Oxirgi agent topshirig'i" class="nowrap">${esc(stamp(s.lastSuccessfulSearch))}</td>
-        <td data-th="Yoqilgan"><label class="ad-switch"><input type="checkbox" data-site="${esc(s.id)}"${s.enabled ? ' checked' : ''} aria-label="${esc(s.name)} yoqilgan"><span></span></label></td>
+        <td data-th="Yoqilgan"><label class="tbx-switch"><input type="checkbox" data-site="${esc(s.id)}"${s.enabled ? ' checked' : ''} aria-label="${esc(s.name)} yoqilgan"><span></span></label></td>
       </tr>`).join('')}</tbody>
   </table></div>
 </section>
 
-<div class="ad-two">
-  <section class="card ad-table-card" aria-labelledby="h-agset">
+<div class="tbx-two">
+  <section class="card tbx-table-card" aria-labelledby="h-agset">
     <h2 id="h-agset" class="h2">Sozlamalar</h2>
     <p class="hint">Navbat cheklovlari — bir vaqtda nechta ishchi ishlaydi, qayta urinishlar va kutish vaqti.</p>
-    <form class="ad-grid-form" data-form="agsettings">
+    <form class="tbx-grid-form" data-form="agsettings">
       <label><span class="label">Jami parallel ishchilar</span><input class="input input-sm" type="number" name="workerConcurrency" min="1" max="50" value="${esc(set.worker_concurrency)}" required></label>
       <label><span class="label">Bitta operatorga</span><input class="input input-sm" type="number" name="perOperatorConcurrency" min="1" max="10" value="${esc(set.per_operator_concurrency)}" required></label>
       <label><span class="label">Qayta urinishlar</span><input class="input input-sm" type="number" name="retryLimit" min="0" max="5" value="${esc(set.retry_limit)}" required></label>
@@ -826,19 +826,19 @@ ${(s.watch || []).length ? `
       <button class="btn btn-dark" type="submit">Saqlash</button>
     </form>
   </section>
-  <section class="card ad-table-card" aria-labelledby="h-agal">
+  <section class="card tbx-table-card" aria-labelledby="h-agal">
     <h2 id="h-agal" class="h2">Ogohlantirishlar <span class="count">${openAlerts.length}</span></h2>
-    ${!(d.alerts || []).length ? '<p class="ad-empty muted">Ogohlantirishlar yo\'q.</p>' : `
-    <ul class="ad-list">${(d.alerts || []).slice(0, 20).map(a => `
-      <li class="${a.status === 'open' ? '' : 'is-off'}"><div><b>${esc(a.message)}</b><span class="hint ad-sub">${esc(String(a.type || '').replace(/_/g, ' '))} · ${esc(stamp(a.createdAt))}</span></div>
-        ${a.status === 'open' ? `<button type="button" class="btn btn-sm" data-do="agResolve" data-id="${esc(a.id)}">Hal qilindi</button>` : '<span class="ad-status ad-s-ok">Hal qilingan</span>'}</li>`).join('')}</ul>`}
+    ${!(d.alerts || []).length ? '<p class="tbx-empty muted">Ogohlantirishlar yo\'q.</p>' : `
+    <ul class="tbx-list">${(d.alerts || []).slice(0, 20).map(a => `
+      <li class="${a.status === 'open' ? '' : 'is-off'}"><div><b>${esc(a.message)}</b><span class="hint tbx-sub">${esc(String(a.type || '').replace(/_/g, ' '))} · ${esc(stamp(a.createdAt))}</span></div>
+        ${a.status === 'open' ? `<button type="button" class="btn btn-sm" data-do="agResolve" data-id="${esc(a.id)}">Hal qilindi</button>` : '<span class="tbx-status tbx-s-ok">Hal qilingan</span>'}</li>`).join('')}</ul>`}
   </section>
 </div>
 
-<section class="card ad-table-card" aria-labelledby="h-aglog">
+<section class="card tbx-table-card" aria-labelledby="h-aglog">
   <h2 id="h-aglog" class="h2">Ishchilar jurnali</h2>
-  ${!(d.logs || []).length ? '<p class="ad-empty muted">Hali yozuvlar yo\'q — vazifa bajarilganda shu yerda ko\'rinadi.</p>' : `
-  <div class="ad-scroll"><table class="ad-table">
+  ${!(d.logs || []).length ? '<p class="tbx-empty muted">Hali yozuvlar yo\'q — vazifa bajarilganda shu yerda ko\'rinadi.</p>' : `
+  <div class="tbx-scroll"><table class="tbx-table">
     <thead><tr><th>Vaqt</th><th>Operator</th><th>Hodisa</th><th>Holat</th><th class="num">Urinish</th><th>Tafsilot</th></tr></thead>
     <tbody>${d.logs.slice(0, 30).map(l => `
       <tr>
@@ -847,7 +847,7 @@ ${(s.watch || []).length ? `
         <td data-th="Hodisa">${esc(LOG_EV[l.eventType] || String(l.eventType || 'status').replace(/_/g, ' '))}</td>
         <td data-th="Holat">${badge(TASK_ST, l.status)}</td>
         <td data-th="Urinish" class="num">${l.attempts || 0}</td>
-        <td data-th="Tafsilot">${esc(l.errorCode || '')}${l.message ? `<span class="hint ad-sub">${esc(l.message)}</span>` : ''}</td>
+        <td data-th="Tafsilot">${esc(l.errorCode || '')}${l.message ? `<span class="hint tbx-sub">${esc(l.message)}</span>` : ''}</td>
       </tr>`).join('')}</tbody>
   </table></div>`}
 </section>`;
@@ -870,17 +870,17 @@ ${(s.watch || []).length ? `
       <p class="muted">${esc(task.command || '')} · ${badge(TASK_ST, task.status)}</p>
       ${!rows.length ? `<p class="muted">${task.status === 'blocked' ? 'Mos (yoqilgan va tasdiqlangan) operator ishchisi yo\'q — topshiriq hech qayerga yuborilmadi.' : ['queued', 'running'].indexOf(task.status) >= 0 ? 'Ishchilar operatorlardan qidirmoqda…' : 'Takliflar topilmadi. Sababi "Ishchilar jurnali"da: operator bu davlatga sotmaydi, shu kunga tur yo\'q yoki kurort/filtrga mos kelmadi.'}</p>` : `
       <p class="hint">${rows.length} ta taklif · ${ops} ta operator · eng arzoni ${esc(group(rows[0].totalPrice))} ${esc(rows[0].currency)}. Sana ±3 kun oralig'ida qidirildi (saytdagidek). Narxlar — operatorning ochiq qidiruv sahifasidan (netto, butun guruh uchun); bron paytida operator tasdiqlaydi.</p>
-      <div class="ad-scroll"><table class="ad-table">
+      <div class="tbx-scroll"><table class="tbx-table">
         <thead><tr><th>Mehmonxona</th><th>Operator</th><th>Sana</th><th>Ovqat / xona</th><th class="num">Narx</th><th>Mavjudlik</th></tr></thead>
         <tbody>${rows.slice(0, SHOW).map(o => {
           const x = o.offer || {};
           const url = safeUrl(o.sourceUrl);
           return `<tr>
-          <td data-th="Mehmonxona"><b>${esc(o.hotelName)}</b>${x.hotelStars ? ' <span class="hint">' + '★'.repeat(x.hotelStars) + '</span>' : ''}${x.hotelLocation ? `<span class="hint ad-sub">${esc(x.hotelLocation)}</span>` : ''}${focusOk ? `<button type="button" class="btn-link ad-sub" data-do="agHotel" data-id="${esc(task.id)}" data-hotel="${esc(o.hotelName)}" title="Barcha agentlar faqat shu mehmonxonaning turlarini qidiradi">Shu mehmonxona: barcha agentlar</button>` : ''}</td>
+          <td data-th="Mehmonxona"><b>${esc(o.hotelName)}</b>${x.hotelStars ? ' <span class="hint">' + '★'.repeat(x.hotelStars) + '</span>' : ''}${x.hotelLocation ? `<span class="hint tbx-sub">${esc(x.hotelLocation)}</span>` : ''}${focusOk ? `<button type="button" class="btn-link tbx-sub" data-do="agHotel" data-id="${esc(task.id)}" data-hotel="${esc(o.hotelName)}" title="Barcha agentlar faqat shu mehmonxonaning turlarini qidiradi">Shu mehmonxona: barcha agentlar</button>` : ''}</td>
           <td data-th="Operator" class="nowrap">${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(o.operatorName)} ↗</a>` : esc(o.operatorName)}</td>
-          <td data-th="Sana" class="nowrap">${esc(dmy(x.checkIn))}${x.nights ? ' · ' + esc(x.nights) + ' kecha' : ''}${x.departure ? `<span class="hint ad-sub">✈ ${esc(x.departure)}</span>` : ''}</td>
-          <td data-th="Ovqat / xona">${x.mealPlan && x.mealPlan !== 'unknown' ? `<b>${esc(x.mealPlan)}</b> <span class="hint">${esc(MEAL_UZ[x.mealPlan] || '')}</span>` : '—'}${x.roomType ? `<span class="hint ad-sub">${esc(x.roomType)}</span>` : ''}</td>
-          <td data-th="Narx" class="num nowrap"><b>${esc(group(o.totalPrice))} ${esc(o.currency)}</b>${x.gds ? '<span class="hint ad-sub">GDS reys</span>' : ''}</td>
+          <td data-th="Sana" class="nowrap">${esc(dmy(x.checkIn))}${x.nights ? ' · ' + esc(x.nights) + ' kecha' : ''}${x.departure ? `<span class="hint tbx-sub">✈ ${esc(x.departure)}</span>` : ''}</td>
+          <td data-th="Ovqat / xona">${x.mealPlan && x.mealPlan !== 'unknown' ? `<b>${esc(x.mealPlan)}</b> <span class="hint">${esc(MEAL_UZ[x.mealPlan] || '')}</span>` : '—'}${x.roomType ? `<span class="hint tbx-sub">${esc(x.roomType)}</span>` : ''}</td>
+          <td data-th="Narx" class="num nowrap"><b>${esc(group(o.totalPrice))} ${esc(o.currency)}</b>${x.gds ? '<span class="hint tbx-sub">GDS reys</span>' : ''}</td>
           <td data-th="Mavjudlik">${badge(AVAIL, o.availability)}</td></tr>`;
         }).join('')}</tbody>
       </table></div>
@@ -899,9 +899,9 @@ ${(s.watch || []).length ? `
   function toast(text, bad) {
     const el = document.getElementById('toast'); if (!el) return;
     el.textContent = text;
-    el.className = 'ad-toast show' + (bad ? ' bad' : '');
+    el.className = 'tbx-toast show' + (bad ? ' bad' : '');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.className = 'ad-toast'; }, 4000);
+    toastTimer = setTimeout(() => { el.className = 'tbx-toast'; }, 4000);
   }
   // Login va parolni bir marta ko'rsatish (keyin tiklab bo'lmaydi — faqat yangisini yaratish mumkin)
   function showCredentials(title, a, password) {
@@ -909,7 +909,7 @@ ${(s.watch || []).length ? `
     dialog(`
       <h2 id="dlg-title" class="h2">${esc(title)}</h2>
       <p class="muted">${esc(a.name)} uchun kirish ma'lumotlari. <b>Parol faqat hozir ko'rinadi</b> — nusxa olib, firmaga yuboring.</p>
-      <dl class="ad-cred"><dt>Login</dt><dd><code>${esc(a.login)}</code></dd><dt>Parol</dt><dd><code>${esc(password)}</code></dd></dl>
+      <dl class="tbx-cred"><dt>Login</dt><dd><code>${esc(a.login)}</code></dd><dt>Parol</dt><dd><code>${esc(password)}</code></dd></dl>
       <div class="btn-row"><button type="button" class="btn btn-dark" id="copy-cred">Nusxa olish</button><button type="button" class="btn" data-close>Yopish</button></div>`);
     document.getElementById('copy-cred').addEventListener('click', (e) => {
       const done = () => { e.target.textContent = 'Nusxa olindi ✓'; };
@@ -923,10 +923,10 @@ ${(s.watch || []).length ? `
       <h2 id="dlg-title" class="h2">Parol berish</h2>
       <p class="muted">${esc(a.name)} (<code>${esc(a.login)}</code>) uchun kirish paroli. O'zingiz yozing — u siz o'zgartirmaguncha o'zgarmaydi.
         Firma bir marta kirsa, "Chiqish" bosmaguncha saytda kirgan holda qoladi.</p>
-      <form id="setpw-form" class="ad-form" novalidate>
+      <form id="setpw-form" class="tbx-form" novalidate>
         <label><span class="label">Yangi parol</span><input class="input" name="password" minlength="8" maxlength="64" autocomplete="off" placeholder="kamida 8 belgi; bo'sh — avtomatik"></label>
         <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="signOut"> Firmani hamma qurilmalardan chiqarish (parol begona qo'lga tushgan bo'lsa)</label>
-        <p class="ad-error" id="setpw-err" hidden></p>
+        <p class="tbx-error" id="setpw-err" hidden></p>
         <div class="btn-row"><button type="submit" class="btn btn-dark">Saqlash</button><button type="button" class="btn" data-close>Bekor qilish</button></div>
       </form>`);
     const form = document.getElementById('setpw-form');
@@ -948,17 +948,17 @@ ${(s.watch || []).length ? `
     dialog(`
       <div class="row-between"><h2 id="dlg-title" class="h2">Bron tarixi</h2><button type="button" class="btn btn-sm" data-close>Yopish</button></div>
       <p class="muted">${esc(b.title)} · ${esc(b.op)} · ${esc(range(b))}${b.agency ? ' · ' + esc(b.agency) : ''}</p>
-      <ol class="ad-events">${r.events.map(ev => {
+      <ol class="tbx-events">${r.events.map(ev => {
         const extra = ev.payload ? [ev.payload.agency, BY[ev.payload.by] || ev.payload.by, BY[ev.payload.source] || ev.payload.source].filter(Boolean).join(' · ') : '';
         return `<li><b>${esc(EVENT[ev.type] || ev.type)}</b> <span class="muted">${esc(stamp(ev.at))}</span>${extra ? `<span class="hint"> · ${esc(extra)}</span>` : ''}</li>`;
       }).join('')}</ol>
-      <p class="hint ad-key">Kalit: ${esc(b.key)}</p>`);
+      <p class="hint tbx-key">Kalit: ${esc(b.key)}</p>`);
   }
 
   function editAgency(a) {
     dialog(`
       <h2 id="dlg-title" class="h2">Firmani tahrirlash</h2>
-      <form class="ad-form" data-form="editAgency" data-id="${a.id}">
+      <form class="tbx-form" data-form="editAgency" data-id="${a.id}">
         <label><span class="label">Firma nomi</span><input class="input" name="name" value="${esc(a.name)}" required maxlength="120"></label>
         <label><span class="label">Telefon</span><input class="input" name="phone" value="${esc(a.phone)}" maxlength="40"></label>
         <label><span class="label">Mas'ul shaxs</span><input class="input" name="contact" value="${esc(a.contact)}" maxlength="120"></label>

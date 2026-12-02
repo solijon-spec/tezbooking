@@ -622,9 +622,9 @@ html.wp-lock { overflow: hidden; }
   .offers { animation: tb-fade 0.25s ease backwards; }
 
   /* Sichqoncha bilan: kartalar biroz ko'tariladi, rasmlar sekin kattalashadi */
-  .hotel, .hot, .day, .chip, .tile img, .hot-img, .btn, .acc-card, .ad-tile { transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease, background-color 0.2s ease, filter 0.2s ease; }
+  .hotel, .hot, .day, .chip, .tile img, .hot-img, .btn, .acc-card, .tbx-tile { transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease, background-color 0.2s ease, filter 0.2s ease; }
   .hotel:hover { box-shadow: 0 10px 28px rgba(10, 35, 80, 0.09); transform: translateY(-2px); }
-  .hot:hover, .day:not(:disabled):hover, .acc-card:hover, .ad-tile-link:hover { transform: translateY(-3px); box-shadow: 0 10px 24px rgba(10, 35, 80, 0.1); }
+  .hot:hover, .day:not(:disabled):hover, .acc-card:hover, .tbx-tile-link:hover { transform: translateY(-3px); box-shadow: 0 10px 24px rgba(10, 35, 80, 0.1); }
   .hot { position: relative; }
   .hot:hover .hot-img, .hotel:hover .tile img { transform: scale(1.05); }
   .tile { isolation: isolate; }
@@ -692,7 +692,7 @@ html.wp-lock { overflow: hidden; }
   .panel, .chat, .msg-ai, .chat-chip, .chat-retry, .acc-modal, .topbar, .chat-form textarea, select, textarea, input[type=text], input[type=password], input[type=email], input[type=number], input[type=search], input[type=date]) {
   background-color: var(--surface); color: var(--navy); border-color: var(--line-strong);
 }
-:root[data-theme="dark"] :is(.settings, .chat-log, .chat-suggest, .compare, .acc-info, .acc-top-in, .ad-cred) { background: var(--surface-2); color: var(--navy); }
+:root[data-theme="dark"] :is(.settings, .chat-log, .chat-suggest, .compare, .acc-info, .acc-top-in, .tbx-cred) { background: var(--surface-2); color: var(--navy); }
 :root[data-theme="dark"] :is(.offers, .orow, .compare) { border-color: var(--line); }
 :root[data-theme="dark"] .topbar { border-bottom-color: var(--line); }
 
@@ -739,17 +739,17 @@ html.wp-lock { overflow: hidden; }
 :root[data-theme="dark"] .toast { background: #1E3A70; }
 
 /* Admin panel (css/admin.css) */
-:root[data-theme="dark"] code, :root[data-theme="dark"] .ad-chip, :root[data-theme="dark"] .ad-s-past { background: #1C2A45; color: #C5D2EC; }
-:root[data-theme="dark"] .ad-table tbody tr:hover { background: var(--surface-3); }
-:root[data-theme="dark"] :is(.ad-p-tour, .ad-s-now, .ad-s-wait) { background: #3A2708; color: #FFC266; }
-:root[data-theme="dark"] .ad-p-hotel { background: #172C57; color: #A9C6FF; }
-:root[data-theme="dark"] :is(.ad-p-flight, .ad-s-ok) { background: #0F3326; color: #7EE2B0; }
-:root[data-theme="dark"] .ad-s-off { background: #3A1416; color: #FF9EA1; }
-:root[data-theme="dark"] :is(.ad-danger, .ad-error) { color: #FF8A8E; }
-:root[data-theme="dark"] .ad-danger { border-color: #6A2A2D; }
-:root[data-theme="dark"] .ad-danger:hover { background: #3A1416; }
-:root[data-theme="dark"] :is(.ad-banner, .ad-notice) { background: #2A1F0C; color: #FFC266; border-color: #5A3E12; }
-:root[data-theme="dark"] .ad-toast { background: var(--ink); }
+:root[data-theme="dark"] code, :root[data-theme="dark"] .tbx-chip, :root[data-theme="dark"] .tbx-s-past { background: #1C2A45; color: #C5D2EC; }
+:root[data-theme="dark"] .tbx-table tbody tr:hover { background: var(--surface-3); }
+:root[data-theme="dark"] :is(.tbx-p-tour, .tbx-s-now, .tbx-s-wait) { background: #3A2708; color: #FFC266; }
+:root[data-theme="dark"] .tbx-p-hotel { background: #172C57; color: #A9C6FF; }
+:root[data-theme="dark"] :is(.tbx-p-flight, .tbx-s-ok) { background: #0F3326; color: #7EE2B0; }
+:root[data-theme="dark"] .tbx-s-off { background: #3A1416; color: #FF9EA1; }
+:root[data-theme="dark"] :is(.tbx-danger, .tbx-error) { color: #FF8A8E; }
+:root[data-theme="dark"] .tbx-danger { border-color: #6A2A2D; }
+:root[data-theme="dark"] .tbx-danger:hover { background: #3A1416; }
+:root[data-theme="dark"] :is(.tbx-banner, .tbx-notice) { background: #2A1F0C; color: #FFC266; border-color: #5A3E12; }
+:root[data-theme="dark"] .tbx-toast { background: var(--ink); }
 
 /* Mavzu almashganda ranglar yumshoq o'tsin (harakatni kamaytirish so'ralmagan bo'lsa) */
 @media (prefers-reduced-motion: no-preference) {
