@@ -410,7 +410,8 @@ const runAdmin = (req, res, pathname, url) => {
       sendJson(res, 500, { error: 'server' });
     });
   }
-  return adminApi.handle(req, res, pathname, url, { siteUrl: SITE_URL }).catch(e => {
+  // Admin sayt ichida (ADMIN_PORT=0, serverda) — "Saytga o'tish" shu saytning bosh sahifasi; alohida portda — localhost:PORT
+  return adminApi.handle(req, res, pathname, url, { siteUrl: ADMIN_SEPARATE ? SITE_URL : '/' }).catch(e => {
     console.error('[admin] xato:', e.message);
     sendJson(res, 500, { error: 'server' });
   });
