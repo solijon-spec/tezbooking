@@ -82,6 +82,63 @@ test('live: an operator skipped because of its limit keeps its previous packages
   live.stop();
 });
 
+test('budget: pace() spaces requests to one operator by the minimum gap; other operators are not delayed', async () => {
+  const b = createBudget({ env: { LIVE_OP_MIN_GAP_MS: '120' } });
+  const t0 = Date.now();
+  await b.pace('kompas'); await b.pace('kompas'); await b.pace('kompas');
+  assert.ok(Date.now() - t0 >= 220, '3 requests need at least 2 gaps');
+  const t1 = Date.now();
+  await b.pace('prestige');
+  assert.ok(Date.now() - t1 < 60, 'another operator goes at once');
+  const off = createBudget({ env: { LIVE_OP_MIN_GAP_MS: '0' } });
+  const t2 = Date.now();
+  await off.pace('x'); await off.pace('x');
+  assert.ok(Date.now() - t2 < 60, "'0' disables pacing");
+});
+
+test('live: when an operator later blocks (CAPTCHA / limit / timeout), the last good packages are shown, marked stale', async () => {
+  let t = Date.parse('2026-12-02T10:00:00Z');
+  let mode = 'ok';
+  const live = createLive({
+    sendJson: () => {}, now: () => t, env: {}, refreshMs: 0, captchaCooldownMs: 20 * 60000,
+    operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }, { id: 'prestige', search: 'https://b.example/search_tour' }],
+    searches: {
+      tours: async (op) => {
+        if (op.id === 'kompas' && mode === 'captcha') throw Object.assign(new Error('captcha'), { code: 'LIVE_VERIFICATION_REQUIRED' });
+        if (op.id === 'kompas' && mode === 'budget') throw Object.assign(new Error('budget'), { code: 'LIVE_BUDGET' });
+        return { offers: [{ opId: op.id, hotel: 'H ' + op.id, checkIn: '2026-12-10', nights: 7, price: 1000, avail: 'ok' }] };
+      },
+      hotels: async () => ({ offers: [] }), flights: async () => ({ offers: [] })
+    },
+    config: { globalConcurrency: 4, operatorConcurrency: 2, maxQueue: 10, perClientRate: 100, globalRate: 100, tourTickets: false }
+  });
+  const params = { country: 'tr', date: '2026-12-10', nights: '7', adults: '2', window: '0' };
+  const first = await live.searchOne('tours', 'kompas', params);
+  assert.strictEqual(first.status, 'ok');
+  assert.ok(!first.stale);
+
+  mode = 'budget'; t += 60000;
+  const throttled = await live.searchOne('tours', 'kompas', params);
+  assert.strictEqual(throttled.status, 'ok');
+  assert.strictEqual(throttled.stale, true);
+  assert.strictEqual(throttled.staleAt, Date.parse('2026-12-02T10:00:00Z'));
+  assert.strictEqual(throttled.offers.length, 1);
+  assert.strictEqual(throttled.offers[0].stale, true);
+
+  mode = 'captcha'; t += 60000;
+  const blocked = await live.searchOne('tours', 'kompas', params);
+  assert.strictEqual(blocked.stale, true, 'CAPTCHA — old packages still shown');
+  assert.strictEqual(blocked.error, 'verification_required', 'the reason is kept for the panel');
+
+  const other = await live.searchOne('tours', 'kompas', Object.assign({}, params, { date: '2026-12-20' }));
+  assert.notStrictEqual(other.status, 'ok', 'a query never answered before has nothing old to show');
+
+  t += 25 * 3600000;
+  const tooOld = await live.searchOne('tours', 'kompas', params);
+  assert.ok(!tooOld.stale, 'data older than 24 hours is not shown');
+  live.stop();
+});
+
 test('live: after a restart, an operator that hit CAPTCHA recently (budget file) is still paused — no new request', async () => {
   let t = Date.parse('2026-12-02T10:00:00Z');
   let calls = 0;

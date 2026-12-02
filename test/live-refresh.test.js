@@ -40,8 +40,13 @@ test('active search is re-fetched every 5 minutes; failed operator does not keep
   const again = await s.live.search('tours', params);
   const by = Object.fromEntries(again.offers.map(o => [o.opId, o.price]));
   assert.strictEqual(by.kompas, 1001, 'fresh price from the operator');
-  assert.strictEqual(by.centrum, undefined, 'failed operator has no stale offer');
-  assert.strictEqual(again.operators.find(o => o.id === 'centrum').status, 'error');
+  // Javob bermagan operator: oxirgi narx faqat "stale" belgisi bilan (sayt "Oxirgi ma'lumot (vaqt)" deb ko'rsatadi)
+  const centrum = again.offers.find(o => o.opId === 'centrum');
+  assert.strictEqual(centrum.stale, true, 'failed operator keeps its old price only marked stale');
+  assert.ok(!again.offers.find(o => o.opId === 'kompas').stale);
+  const st = again.operators.find(o => o.id === 'centrum');
+  assert.strictEqual(st.stale, true);
+  assert.strictEqual(st.error, 'timeout');
 });
 
 test('search nobody looked at for 30 minutes is not background-refreshed', async () => {
@@ -96,10 +101,13 @@ test('fresh page search bypasses cached packages and does not restore old offers
   fail = true;
   const refreshed = await request(true);
   assert.strictEqual(calls, 2, 'fresh request reaches the operator instead of using the cache');
-  assert.deepStrictEqual(refreshed.offers, [], 'failed operator results do not fall back to old packages');
-  assert.strictEqual(refreshed.operators[0].status, 'error');
+  // Operator javob bermasa — oxirgi paketlar ko'rsatiladi, lekin "stale" (eski) deb aniq belgilanadi; yangi deb o'tkazilmaydi
+  assert.strictEqual(refreshed.offers.length, 1);
+  assert.strictEqual(refreshed.offers[0].stale, true, 'old packages are marked stale, never passed off as fresh');
+  assert.strictEqual(refreshed.operators[0].stale, true);
+  assert.strictEqual(refreshed.operators[0].error, 'timeout');
   const cachedFailure = await request(false);
-  assert.deepStrictEqual(cachedFailure.offers, [], 'the replaced cache no longer contains old packages');
+  assert.ok(cachedFailure.offers.every(o => o.stale), 'cache holds only the stale-marked copy');
 });
 
 test('operator allowlist constrains public and agent searches and rejects unknown IDs', async t => {

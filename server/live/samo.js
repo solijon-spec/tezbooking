@@ -115,7 +115,10 @@ const budgetError = () => Object.assign(new Error('operator request budget exhau
 
 async function http(op, url, opts, signal, fetchImpl = safeFetch) {
   const allowedOrigin = new URL(op.search).origin;
-  if (budget && !budget.take(op.id)) throw budgetError();
+  if (budget) {
+    if (!budget.take(op.id)) throw budgetError();
+    await budget.pace(op.id);                       // so'rovlar orasida kamida 1,5 s (LIVE_OP_MIN_GAP_MS)
+  }
   const r = await fetchImpl(url, Object.assign({ signal, allowedOrigin }, opts));
   if (!r.ok) {
     const error = new Error('supplier request failed');

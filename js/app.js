@@ -978,10 +978,15 @@
     // Operatorlar filtri. Jonli rejimda: haqiqiy narx bergan operatorlar "demo" belgisisiz
     const liveOps = {};
     const liveErrors = {};
+    const staleOps = {};       // operator hozir javob bermadi — oldingi (staleAt) natija ko'rsatilmoqda
+    const staleTime = ms => { const d = new Date(ms), p = n => String(n).padStart(2, '0');
+      const hm = p(d.getHours()) + ':' + p(d.getMinutes());
+      return new Date().toDateString() === d.toDateString() ? hm : p(d.getDate()) + '.' + p(d.getMonth() + 1) + ' ' + hm; };
     const servedOps = {};      // jonli rejimda server qidirgan operatorlar (ulanmagan "demo" operatorlar ro'yxatda ko'rsatilmaydi)
     // Jonli: operator javob berdi (takliflar bo'lmasa ham — "bu davlatga sotmaydi", "shu kunlarga yo'q"); xato yoki band — hisoblanmaydi
     if (liveMode) dests.forEach(c => { const e = D.live.entry(c, q, state.date); if (e) e.ops.forEach(x => {
       servedOps[x.id] = true;
+      if (x.stale && x.staleAt) staleOps[x.id] = Math.min(staleOps[x.id] || Infinity, x.staleAt);
       if (x.status !== 'error' && x.status !== 'busy') liveOps[x.id] = true;
       else if (x.error) liveErrors[x.id] = x.error;
     }); });
@@ -993,7 +998,8 @@
         r.offers.forEach(x => { if (x.op.id === o.id) { cnt++; mn = Math.min(mn, x.price); } });
       });
       return { id: o.id, name: o.name, color: o.color, site: o.site, sys: o.sys, live: o.live || !!liveOps[o.id], cnt, on: state.ops[o.id] !== false,
-        sub: liveErrors[o.id] === 'verification_required' ? t('op_verification_required')
+        sub: staleOps[o.id] ? t('op_stale', { time: staleTime(staleOps[o.id]) }) + ' · ' + t('offers_n', { n: cnt })
+          : liveErrors[o.id] === 'verification_required' ? t('op_verification_required')
           : (o.own ? t('op_own') + ' · ' : '') + t('offers_n', { n: cnt }) + (isFinite(mn) ? ' · ' + t('from_price', { p: money(shown(mn)) }) : '') };
     }).sort((a, b) => b.cnt - a.cnt);    // ko'p taklif berganlari tepada
 

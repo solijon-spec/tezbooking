@@ -209,6 +209,8 @@ function registerLiveWorkers({ live, service, workers, maxOffers = MAX_OFFERS, u
         reportAuth(siteId, liveId);
         if (context.signal.aborted) throw workerError('worker_aborted');
         if (result.status === 'error' || result.status === 'busy') throw workerError(result.error || 'upstream_unavailable');
+        // Operator hozir bloklagan / javob bermagan — oxirgi olingan paketlar (24 soat ichida) beriladi, jurnalda belgilanadi
+        if (result.stale) context.log('stale_data', { ageMin: Math.round((now() - (result.staleAt || now())) / 60000), reason: String(result.error || '').slice(0, 40) });
         const cityApplied = !!result.cityApplied;
         const offers = Array.isArray(result.offers) ? result.offers.slice() : [];
         let pageCount = 1;

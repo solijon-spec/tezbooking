@@ -23,6 +23,9 @@ function createBudget({ env = process.env, file = null, now = Date.now } = {}) {
   const MIN = num(env.LIVE_OP_REQ_MIN, 10);
   const MAX = Math.max(MIN, num(env.LIVE_OP_REQ_MAX, 120));
   const BASE = Math.min(MAX, Math.max(MIN, num(env.LIVE_OP_REQ_PER_HOUR, 40)));
+  // Bitta operatorga ketma-ket so'rovlar orasidagi eng kam oraliq (ms): bir qidiruvning sahifalari birdaniga ketmasin
+  const GAP = env.LIVE_OP_MIN_GAP_MS === '0' ? 0 : num(env.LIVE_OP_MIN_GAP_MS, 1500);
+  const nextAt = new Map();
   const ops = new Map();   // id -> { limit, reqs: [vaqtlar, 24 soat], captchas: [vaqtlar, 24 soat], lastCaptcha, lastChange, denied }
 
   const state = (id) => {
@@ -103,10 +106,20 @@ function createBudget({ env = process.env, file = null, now = Date.now } = {}) {
     } catch (e) { /* fayl yo'q — sukut */ }
   }
 
+  // Navbatdagi so'rov vaqti: oldingisidan kamida GAP ms keyin (operatorga "to'lqin" bo'lib bormasin)
+  function pace(id) {
+    if (!GAP) return Promise.resolve();
+    const t = Date.now();
+    const at = Math.max(t, nextAt.get(id) || 0);
+    nextAt.set(id, at + GAP);
+    const wait = at - t;
+    return wait > 0 ? new Promise(resolve => { const tm = setTimeout(resolve, wait); if (tm.unref) tm.unref(); }) : Promise.resolve();
+  }
+
   // Oxirgi CAPTCHA vaqti (faylda saqlanadi) — server qayta ishga tushganda pauza unutilmasin
   const lastCaptchaOf = (id) => (ops.get(id) || {}).lastCaptcha || 0;
 
-  return { take, onCaptcha, setLimit, stats, lastCaptchaOf, settings: { base: BASE, min: MIN, max: MAX } };
+  return { take, pace, onCaptcha, setLimit, stats, lastCaptchaOf, settings: { base: BASE, min: MIN, max: MAX, gapMs: GAP } };
 }
 
 module.exports = { createBudget };

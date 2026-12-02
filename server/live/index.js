@@ -238,8 +238,39 @@ function createLive({
     return limiter.run(operator.id, () => searches[kind](operator, query));
   }
 
-  // Bitta operator: natija yoki xavfsiz xato holati (istisno otilmaydi)
+  // ---------- Oxirgi muvaffaqiyatli natija (operator bloklaganda / javob bermaganda ko'rsatish uchun) ----------
+  // Kalit: tur + operator (firma kabineti bo'lsa — uning kaliti) + aniq so'rov. STALE_MAX_MS (24 soat) ichida saqlanadi.
+  // Operator CAPTCHA so'rasa, vaqti tugasa yoki limit tugasa — shu paketlar "stale" belgisi va olingan vaqti bilan beriladi
+  // (sayt: "Oxirgi ma'lumot (14:20) — operator hozir javob bermayapti"). Narx/joy o'zgargan bo'lishi mumkin — bron paytida tekshiriladi.
+  const lastGood = new Map();
+  const STALE_MAX_MS = Math.max(10 * 60000, Number(env.LIVE_STALE_MAX_MS) || 24 * 3600000);
+  const MAX_GOOD = 3000;
+  const goodKey = (kind, operator, query) => kind + '|' + (operator.authKey || operator.id) + '|' + JSON.stringify(query);
+  const STALE_ON = new Set(['verification_required', 'timeout', 'throttled', 'busy', 'upstream_unavailable', 'source_blocked']);
+
   async function runOperator(kind, operator, query) {
+    return withStale(kind, operator, query, await runOperatorFresh(kind, operator, query));
+  }
+  function withStale(kind, operator, query, result) {
+    const k = goodKey(kind, operator, query);
+    if (result.status !== 'error' && result.status !== 'busy') {
+      if (result.offers.length) {
+        lastGood.delete(k);
+        lastGood.set(k, { at: now(), offers: result.offers, more: result.more, next: result.next, cityApplied: result.cityApplied });
+        if (lastGood.size > MAX_GOOD) lastGood.delete(lastGood.keys().next().value);
+      }
+      return result;
+    }
+    const g = lastGood.get(k);
+    if (!g || !STALE_ON.has(result.error) || now() - g.at > STALE_MAX_MS) return result;
+    return Object.assign({}, result, {
+      status: 'ok', stale: true, staleAt: g.at, count: g.offers.length,
+      offers: g.offers.map(o => Object.assign({}, o, { stale: true })), cityApplied: g.cityApplied
+    });
+  }
+
+  // Bitta operator: natija yoki xavfsiz xato holati (istisno otilmaydi)
+  async function runOperatorFresh(kind, operator, query) {
     const started = now();
     let result;
     // Operator "robot emasman" (CAPTCHA) so'ragan: SAMO buni bitta IP'dan so'rov ko'payganda yoqadi. Har qidiruvda yana so'rash
@@ -282,7 +313,7 @@ function createLive({
     // Sekin operator butun javobni ushlab turmasin: siteWaitMs dan keyin u "timeout" deb belgilanadi
     const capped = (operator) => {
       let timer;
-      const late = new Promise(resolve => { timer = setTimeout(() => resolve({ id: operator.id, status: 'error', error: 'timeout', count: 0, ms: siteWaitMs, offers: [] }), siteWaitMs); });
+      const late = new Promise(resolve => { timer = setTimeout(() => resolve(withStale(kind, operator, query, { id: operator.id, status: 'error', error: 'timeout', count: 0, ms: siteWaitMs, offers: [] })), siteWaitMs); });
       return Promise.race([runOperator(kind, operator, query), late]).finally(() => clearTimeout(timer));
     };
     // query.op — faqat shu operator (sayt: "Operatordan yana yuklash", query.page dan boshlab)
@@ -290,7 +321,7 @@ function createLive({
     const results = await Promise.all(list.map(capped));
     return {
       offers: [].concat(...results.map(result => result.offers)),
-      operators: results.map(({ id, status, count, ms, error, more, next, cityApplied }) => ({ id, status, count, ms, error, more, next, cityApplied })),
+      operators: results.map(({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt }) => ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt })),
       at: now()
     };
   }
@@ -456,7 +487,7 @@ function createLive({
         const ops = (entry.scope || PUBLIC).ops().filter(op => only.includes(op.id));
         const results = await Promise.all(ops.map(op => runOperator(entry.kind, op, entry.query)));
         const byId = new Map(results.map(r => [r.id, r]));
-        const pick = ({ id, status, count, ms, error, more, next, cityApplied }) => ({ id, status, count, ms, error, more, next, cityApplied });
+        const pick = ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt }) => ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt });
         entry.data = Object.assign({}, entry.data, {
           offers: entry.data.offers.filter(o => !byId.has(o.opId)).concat(...results.map(r => r.offers)),
           operators: entry.data.operators.map(s => (byId.has(s.id) ? pick(byId.get(s.id)) : s))
