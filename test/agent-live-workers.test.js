@@ -221,3 +221,16 @@ test('live worker automatically loads additional pages up to 800 offers', async 
   assert.equal(result.offers.length, 800);
   assert.deepEqual(pages, [1, 2]);
 });
+
+test('agent: with a hotel name the place filter is skipped (operator already filtered the hotel; district names like Al Barsha)', () => {
+  const offers = [
+    { hotel: 'ORCHID HOTEL AL BARSHA', city: 'Аль Барша', price: 900, avail: 'ok', seats: 'ok', checkIn: '2026-12-10', nights: 7 },
+    { hotel: 'Other Hotel', city: 'Аль Барша', price: 800, avail: 'ok', seats: 'ok', checkIn: '2026-12-10', nights: 7 }
+  ];
+  const withHotel = selectOffers(offers, { destination: 'Dubai', country: 'ae', date: '2026-12-10', hotelName: 'Orchid Hotel Al Barsha' }, { uzsRate: 0, limit: 10 });
+  assert.deepStrictEqual(withHotel.offers.map(o => o.hotel), ['ORCHID HOTEL AL BARSHA']);
+  assert.strictEqual(withHotel.placeFiltered, false);
+  // Mehmonxonasiz ham: Al Barsha — Dubay tumani
+  const plain = selectOffers(offers, { destination: 'Dubai', country: 'ae', date: '2026-12-10' }, { uzsRate: 0, limit: 10 });
+  assert.strictEqual(plain.offers.length, 2);
+});

@@ -48,7 +48,11 @@ const REGIONS = {
   phuket: ['phuket', 'пхукет', 'patong', 'патонг', 'karon', 'карон', 'kata', 'ката', 'kamala', 'камала', 'bang tao', 'банг тао'],
   bali: ['bali', 'бали', 'kuta', 'кута', 'nusa dua', 'нуса дуа', 'ubud', 'убуд', 'seminyak', 'семиньяк', 'jimbaran', 'джимбаран',
     'sanur', 'санур', 'canggu', 'чангу', 'legian', 'легиан'],
-  dubai: ['dubai', 'дубай', 'дубаи', 'deira', 'дейра', 'jumeirah', 'джумейр', 'bur dubai', 'бур дубай'],
+  dubai: ['dubai', 'дубай', 'дубаи', 'deira', 'дейра', 'jumeirah', 'джумейр', 'bur dubai', 'бур дубай',
+    // Dubay tumanlari (operatorlar mehmonxona shahri o'rniga tumanni yozadi)
+    'barsha', 'барша', 'marina', 'марина', 'jbr', 'downtown', 'даунтаун', 'business bay', 'бизнес бей', 'palm', 'пальм',
+    'karama', 'карама', 'bur dubai', 'al quoz', 'аль куоз', 'tecom', 'теком', 'jlt', 'jvc', 'silicon oasis', 'силикон',
+    'garhoud', 'гархуд', 'naif', 'наиф', 'satwa', 'сатва', 'creek', 'крик', 'festival city', 'фестивал'],
   'nha trang': ['nha trang', 'нячанг', 'нья чанг', 'cam ranh', 'камрань'],
   'phu quoc': ['phu quoc', 'фукуок', 'фу куок', 'duong dong', 'зыонг донг'],
   'da nang': ['da nang', 'danang', 'дананг', 'да нанг', 'hoi an', 'хойан', 'хой ан']
@@ -122,7 +126,10 @@ function selectOffers(offers, parameters, { uzsRate, limit, cityApplied = false 
   list = list.filter(o => !soldOut(o));
   // Operator shaharni o'zi filtrlagan bo'lsa (SAMO TOWNS, Pegas hudud, Asialuxe shahar) — nom bo'yicha qayta saralanmaydi:
   // operator tumanni yozadi ("Султанахмет" — Istanbul), nom bo'yicha saralash ularni tashlab yuborardi
-  const matchesPlace = cityApplied ? null : destinationMatcher(parameters.destination, parameters.country);
+  // Mehmonxona nomi berilgan bo'lsa — kurort bo'yicha qayta saralanmaydi: mehmonxona aniqroq, operator uni o'zi topgan.
+  // (2026-11-26: "Orchid Hotel Al Barsha" — Kompas va Centrum 100 tadan paket topgan, lekin "Al Barsha" Dubay nomlari
+  // ro'yxatida yo'qligi uchun hammasi "destination_no_match" bo'lib tashlangan edi)
+  const matchesPlace = cityApplied || parameters.hotelName ? null : destinationMatcher(parameters.destination, parameters.country);
   const before = list.length;
   if (matchesPlace) list = list.filter(matchesPlace);
   const placeFiltered = !!matchesPlace && before > 0 && list.length === 0;
