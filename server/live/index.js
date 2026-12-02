@@ -352,7 +352,10 @@ function createLive({
   function noAnswer(dk) {
     const n = (failRun.get(dk) || 0) + 1;
     failRun.set(dk, n);
-    if (n >= DOWN_AFTER) downUntil.set(dk, now() + DOWN_MS);
+    if (n >= DOWN_AFTER) {
+      downUntil.set(dk, now() + DOWN_MS);
+      if (budget && budget.setDown && dk.indexOf(':') < 0) budget.setDown(dk, now() + DOWN_MS);   // umumiy operator — faylga ham
+    }
   }
 
   // Bitta operator: natija yoki xavfsiz xato holati (istisno otilmaydi)
@@ -370,8 +373,10 @@ function createLive({
       return { id: operator.id, status: 'error', error: 'verification_required', count: 0, ms: 0, offers: [], retryAt: cooledUntil };
     }
     const dk = operator.authKey || operator.id;
-    if ((downUntil.get(dk) || 0) > now()) {
-      return { id: operator.id, status: 'error', error: 'timeout', count: 0, ms: 0, offers: [], retryAt: downUntil.get(dk) };
+    // O'chiq sayt: shu jarayondagi holat yoki (qayta ishga tushgandan keyin) limit faylidagi holat
+    const downAt = Math.max(downUntil.get(dk) || 0, !operator.authKey && budget && budget.downOf ? budget.downOf(operator.id) : 0);
+    if (downAt > now()) {
+      return { id: operator.id, status: 'error', error: 'timeout', count: 0, ms: 0, offers: [], retryAt: downAt };
     }
     try {
       const response = await searchOperator(kind, operator, query);
@@ -392,6 +397,7 @@ function createLive({
       if (response.cityApplied) result.cityApplied = true;
       if (budget && budget.onSuccess) budget.onSuccess(operator.id);
       failRun.delete(dk); downUntil.delete(dk);
+      if (!operator.authKey && budget && budget.downOf && budget.downOf(operator.id)) budget.setDown(operator.id, 0);
     } catch (error) {
       const failure = safeFailure(error);
       if (failure.error === 'verification_required') captchaUntil.set(operator.id, now() + pauseFor(operator.id));

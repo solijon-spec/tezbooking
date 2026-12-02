@@ -100,7 +100,7 @@ function createBudget({ env = process.env, file = null, now = Date.now } = {}) {
     saveTimer = setTimeout(() => {
       saveTimer = null;
       const data = {};
-      ops.forEach((s, id) => { data[id] = { limit: s.limit, lastCaptcha: s.lastCaptcha, lastChange: s.lastChange, captchas: s.captchas, streak: s.streak || 0 }; });
+      ops.forEach((s, id) => { data[id] = { limit: s.limit, lastCaptcha: s.lastCaptcha, lastChange: s.lastChange, captchas: s.captchas, streak: s.streak || 0, downUntil: s.downUntil || 0 }; });
       try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(data)); } catch (e) { /* saqlanmasa — xotirada davom etadi */ }
     }, 1000);
     if (saveTimer.unref) saveTimer.unref();
@@ -116,6 +116,7 @@ function createBudget({ env = process.env, file = null, now = Date.now } = {}) {
         s.lastChange = Number(d.lastChange) || now();
         s.captchas = Array.isArray(d.captchas) ? d.captchas.filter(Number.isFinite) : [];
         // Eski fayllarda streak yo'q: oxirgi 24 soatdagi CAPTCHA to'lqinlari (10 daqiqadan uzoq oraliq) soni
+        s.downUntil = Number(d.downUntil) || 0;
         if (Number.isFinite(d.streak)) s.streak = Math.max(0, Math.min(20, d.streak));
         else s.streak = s.captchas.filter((c, i, a) => i === 0 || c - a[i - 1] > 10 * 60000).length;
       });
@@ -135,6 +136,11 @@ function createBudget({ env = process.env, file = null, now = Date.now } = {}) {
   // Oxirgi CAPTCHA vaqti (faylda saqlanadi) — server qayta ishga tushganda pauza unutilmasin
   const lastCaptchaOf = (id) => (ops.get(id) || {}).lastCaptcha || 0;
 
+  // Ishlamayotgan sayt holati (server/live/index.js: 3 marta javobsiz → 10 daqiqa so'ralmaydi) — faylda saqlanadi,
+  // deploy/qayta ishga tushgandan keyin ham birinchi qidiruvlar o'chiq saytni 50 soniya kutmasin
+  function setDown(id, until) { const s = state(id); s.downUntil = Number(until) || 0; save(); }
+  const downOf = (id) => (ops.get(id) || {}).downUntil || 0;
+
   // Shu soatda yana nechta so'rov yuborish mumkin (rejali yig'ish foydalanuvchilarga joy qoldirishi uchun)
   function headroom(id) {
     const t = now(), s = state(id);
@@ -143,7 +149,7 @@ function createBudget({ env = process.env, file = null, now = Date.now } = {}) {
   }
   const limitOf = (id) => state(id).limit;
 
-  return { take, pace, onCaptcha, onSuccess, pauseMs, headroom, limitOf, setLimit, stats, lastCaptchaOf, settings: { base: BASE, min: MIN, max: MAX, gapMs: GAP } };
+  return { take, pace, onCaptcha, onSuccess, pauseMs, headroom, limitOf, setDown, downOf, setLimit, stats, lastCaptchaOf, settings: { base: BASE, min: MIN, max: MAX, gapMs: GAP } };
 }
 
 module.exports = { createBudget };

@@ -112,6 +112,30 @@ test('an aged database answer (1–6 h) is returned at once and refreshed in the
   s.live.stop();
 });
 
+test('a dead site stays skipped after a restart (state in the budget file)', async t => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-down-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'operator-budget.json');
+  let clock = Date.now();
+  let calls = 0;
+  const make = (budget) => createLive({
+    sendJson: () => {}, now: () => clock, env: {}, refreshMs: 0, budget,
+    operators: [{ id: 'malva', search: 'https://m.example/search_tour' }],
+    searches: { tours: async () => { calls++; throw Object.assign(new Error('t'), { name: 'AbortError' }); }, hotels: async () => ({ offers: [] }), flights: async () => ({ offers: [] }) },
+    config: CONFIG
+  });
+  const first = make(createBudget({ env: { LIVE_OP_MIN_GAP_MS: '0' }, file, now: () => clock }));
+  for (const d of ['2026-12-10', '2026-12-11', '2026-12-12']) await first.searchOne('tours', 'malva', { country: 'tr', date: d, nights: '7', adults: '2', window: '0' });
+  first.stop();
+  await new Promise(r => setTimeout(r, 1200));                     // budget fayli yozilsin
+  const second = make(createBudget({ env: { LIVE_OP_MIN_GAP_MS: '0' }, file, now: () => clock }));   // "deploy"
+  const r = await second.searchOne('tours', 'malva', { country: 'tr', date: '2026-12-13', nights: '7', adults: '2', window: '0' });
+  assert.strictEqual(r.error, 'timeout');
+  assert.strictEqual(calls, 3, 'not asked again after restart');
+  second.stop();
+});
+
 test('"does not sell this country" is remembered too — the operator is not asked again within the hour', async () => {
   const s = setup({ sells: (op, q) => q.country !== 'mv' });
   const params = { country: 'mv', date: '2026-12-10', nights: '7', adults: '2', window: '3' };
