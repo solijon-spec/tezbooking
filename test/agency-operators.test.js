@@ -251,3 +251,24 @@ test('search: an agency with its own cabinet gets its contract prices; others st
   const sun = response.body.catalog.find(c => c.id === 'c-sunway');
   assert.deepStrictEqual({ name: sun.name, own: sun.own, site: sun.site }, { name: 'Sun Way', own: true, site: 'https://s.example/' });
 });
+
+test('a hanging operator login is cut off and the search continues without it; it is not retried on every search', async () => {
+  const { createAuth } = require('../server/live/auth');
+  let t = 1000, calls = 0;
+  const auth = createAuth({
+    logonTimeoutMs: 50, unavailableRetryMs: 5 * 60000,
+    // Sahifa tugamaydi (Centrum kabi): faqat signal bilan to'xtaydi
+    logon: (op, creds, signal) => { calls++; return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))); }
+  });
+  const op = { id: 'centrum', search: 'https://c.example/search_tour', creds: { login: 'l', password: 'p' }, authKey: 'a:x:centrum' };
+  const started = Date.now();
+  assert.strictEqual(await auth.session(op, null, { now: () => t }), '', 'no cookie — search goes on via the public page');
+  assert.ok(Date.now() - started < 2000, 'did not wait for the whole search timeout');
+  assert.strictEqual(auth.status('a:x:centrum').error, 'auth_unavailable');
+  t += 60000;
+  assert.strictEqual(await auth.session(op, null, { now: () => t }), '');
+  assert.strictEqual(calls, 1, 'not retried within 5 minutes');
+  t += 5 * 60000;
+  await auth.session(op, null, { now: () => t });
+  assert.strictEqual(calls, 2, 'retried after the pause');
+});

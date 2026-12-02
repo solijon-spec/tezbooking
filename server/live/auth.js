@@ -18,8 +18,11 @@ const { credentialsFor } = require('./credentials');
 const DENIED = new Set(['LIVE_AUTH_FAILED', 'LIVE_AUTH_NO_FORM']);
 const authError = (code) => Object.assign(new Error('supplier login failed'), { code });
 
-function createAuth({ logon, ttlMs = 20 * 60000, retryMs = 30 * 60000 }) {
-  const state = new Map();   // opId -> { value, at } | { failedAt } | { pending }
+// logonTimeoutMs: kirish shundan uzoq cho'zilsa — to'xtatiladi va qidiruv loginsiz (ochiq sahifa) davom etadi.
+//   2026-12-01: Centrum'ning kirish sahifasi serverdan 30 s+ "oqib" kelib tugamasdi — butun qidiruv 40 s da uzilardi.
+// unavailableRetryMs: tarmoq sababli kirib bo'lmasa (parol emas) — shuncha vaqt qayta urinilmaydi (har qidiruv osilmasin).
+function createAuth({ logon, ttlMs = 20 * 60000, retryMs = 30 * 60000, logonTimeoutMs = 20000, unavailableRetryMs = 5 * 60000 }) {
+  const state = new Map();   // opId -> { value, at } | { failedAt, soft? } | { pending }
   const info = new Map();    // opId -> { status, at, error }
 
   const credsOf = (op, env) => (op.creds && op.creds.login && op.creds.password ? op.creds : credentialsFor(op.id, env));
@@ -32,15 +35,24 @@ function createAuth({ logon, ttlMs = 20 * 60000, retryMs = 30 * 60000 }) {
     const a = state.get(k);
     if (a && a.pending) return a.pending;
     if (a && a.value && now() - a.at < ttlMs) return Promise.resolve(a.value);
-    if (a && a.failedAt && now() - a.failedAt < retryMs) return Promise.resolve('');
-    const pending = Promise.resolve().then(() => logon(op, creds, signal, fetchImpl)).then(value => {
+    if (a && a.failedAt && now() - a.failedAt < (a.soft ? unavailableRetryMs : retryMs)) return Promise.resolve('');
+    // Kirishning o'z vaqt chegarasi (qidiruv bekor qilinsa — kirish ham to'xtaydi)
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), logonTimeoutMs);
+    if (timer.unref) timer.unref();
+    const onAbort = () => ctl.abort();
+    if (signal) { if (signal.aborted) ctl.abort(); else signal.addEventListener('abort', onAbort, { once: true }); }
+    const cleanup = () => { clearTimeout(timer); if (signal) signal.removeEventListener('abort', onAbort); };
+    const pending = Promise.resolve().then(() => logon(op, creds, ctl.signal, fetchImpl)).then(value => {
+      cleanup();
       state.set(k, { value, at: now() });
       info.set(k, { status: 'authenticated', at: now() });
       return value;
     }, error => {
+      cleanup();
       const denied = !!error && DENIED.has(error.code);
-      if (denied) state.set(k, { failedAt: now() });
-      else state.delete(k);                     // tarmoq xatosi — keyingi qidiruvda yana urinadi
+      // Parol rad etildi — retryMs (30 daq); tarmoq / sekin sayt — unavailableRetryMs (5 daq), shu vaqt loginsiz qidiriladi
+      state.set(k, denied ? { failedAt: now() } : { failedAt: now(), soft: true });
       info.set(k, { status: 'failed', at: now(), error: denied ? 'auth_failed' : 'auth_unavailable' });
       return '';
     });
