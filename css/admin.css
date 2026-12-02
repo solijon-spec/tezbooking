@@ -2,6 +2,12 @@
 
 code { font-size: 13px; background: #E9EDF3; padding: 1px 6px; border-radius: 6px; }
 
+/* Skriptlar ishlamasa (kengaytma bloklagan) — 4 soniyadan keyin ko'rinadigan tushuntirish (admin.html) */
+.ad-fallback { max-width: 560px; margin: 64px auto; padding: 24px; border-radius: 16px; background: var(--card, #fff); color: var(--ink, #0B1B2B);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, .08); line-height: 1.5; opacity: 0; animation: ad-fallback-in .2s ease 4s forwards; }
+.ad-fallback ol { padding-left: 20px; }
+@keyframes ad-fallback-in { to { opacity: 1; } }
+
 /* ---------- Brend ---------- */
 .ad-brand { display: flex; align-items: center; gap: 10px; font-family: var(--display); font-weight: 800; font-size: 20px; }
 .ad-brand > span > span { color: var(--accent); }

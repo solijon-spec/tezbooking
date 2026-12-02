@@ -14,11 +14,22 @@
   <!-- Saytning asosiy uslublari (ranglar, tugmalar) + admin uchun qo'shimchalar -->
   <link rel="stylesheet" href="css/styles.css?v=20261124a">
   <script src="js/theme.js?v=20261120a"></script>
-  <link rel="stylesheet" href="css/admin.css?v=20261124b">
+  <link rel="stylesheet" href="css/admin.css?v=20261202a">
 </head>
 <body class="admin">
   <!-- Admin panel: js/admin.js. Ishlashi uchun server kerak: npm start -> http://localhost:3001 -->
-  <div id="admin"></div>
+  <div id="admin">
+    <!-- Skriptlar ishga tushsa bu matn darhol almashtiriladi. Ishlamasa (brauzer kengaytmasi bloklagan) — 4 soniyadan keyin ko'rinadi. -->
+    <div class="ad-fallback">
+      <h1 class="h2">Panel yuklanmadi</h1>
+      <p>Brauzer sahifa skriptlarini ishga tushirmadi. Ko'pincha buni reklama/xavfsizlik kengaytmasi (extension) qiladi —
+        manzilda "owner"/"admin" so'zi bo'lgani uchun.</p>
+      <ol>
+        <li>Manzil satri yonidagi kengaytma belgisini bosing va <b>tezbooking.uz</b> uchun o'chiring, so'ng sahifani yangilang (F5).</li>
+        <li>Yoki panelni <b>inkognito oynada</b> oching: Ctrl+Shift+N → tezbooking.uz/owner.</li>
+      </ol>
+    </div>
+  </div>
   <noscript>Admin panel ishlashi uchun JavaScript yoqilgan bo'lishi kerak.</noscript>
   <!-- Demo rejim (faqat GitHub Pages yoki ?demo): server API'si brauzerda taqlid qilinadi -->
   <script src="js/data.js?v=20261201a"></script>
