@@ -2451,10 +2451,17 @@
       return st;
     };
     // Akkaunt o'zgarsa (kirdi / chiqdi / to'ladi): bronlar va operatorlar katalogi qayta olinadi, xabar ko'rsatiladi
+    // Kim kirgan (firma logini yoki ''): birinchi tekshiruvda natija tozalanmaydi — faqat firma haqiqatan almashganda
+    // (aks holda sayt ochilganda natija chiqib, yo'qolib, qayta chiqardi)
+    let accKey;
     window.TezAccount.onChange(async (note) => {
       await migrateLocal();
       await pullBookings();
-      if (liveReady) {
+      const info = window.TezAccount.info ? window.TezAccount.info() : {};
+      const key = info && info.loggedIn && info.agency ? info.agency.login : '';
+      const switched = accKey !== undefined && accKey !== key;
+      accKey = key;
+      if (liveReady && switched) {
         // Boshqa firma kirgan bo'lishi mumkin: oldingi natijalar (uning kabinet narxlari) tashlanadi, qidiruv qaytadan
         D.live.clearAll();
         try { await loadCatalog(); } catch (e) { /* tarmoq — eski katalog qoladi */ }
