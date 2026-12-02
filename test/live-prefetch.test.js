@@ -1,0 +1,102 @@
+'use strict';
+
+// Bazadan berish (dbFreshMs) va rejali yig'ish (prefetch): operatorga so'rovlar kam va bir tekis
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createBudget } = require('../server/live/budget');
+const { createLive } = require('../server/live');
+
+const MIN = 60000;
+const CONFIG = { globalConcurrency: 4, operatorConcurrency: 2, maxQueue: 10, perClientRate: 100, globalRate: 100, tourTickets: false };
+const iso = (ms) => new Date(ms + 5 * 3600000).toISOString().slice(0, 10);   // Toshkent sanasi
+
+function setup({ prefetch = null, dbFreshMs = 60 * MIN, budget = null, sells = () => true } = {}) {
+  let clock = Date.parse('2026-12-02T07:00:00Z');
+  const calls = [];
+  const live = createLive({
+    sendJson: () => {}, now: () => clock, env: {}, refreshMs: 0, dbFreshMs, prefetch, budget,
+    operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }, { id: 'pegas', search: 'https://b.example/', adapter: 'pegas' }],
+    searches: {
+      tours: async (op, q) => {
+        calls.push(op.id + ' ' + q.country + ' ' + q.date);
+        if (!sells(op, q)) return { offers: [], note: 'no_country' };
+        return { offers: [{ opId: op.id, hotel: 'H ' + op.id, checkIn: q.date, nights: q.nights, price: 1000, avail: 'ok' }] };
+      },
+      hotels: async () => ({ offers: [] }), flights: async () => ({ offers: [] })
+    },
+    config: CONFIG
+  });
+  return { live, calls, tick: (ms) => { clock += ms; }, now: () => clock };
+}
+
+test('a search answered within the last hour is served from the database — no new operator request', async () => {
+  const s = setup();
+  const params = { country: 'tr', date: '2026-12-10', nights: '7', adults: '2', window: '3' };
+  const first = await s.live.searchOne('tours', 'kompas', params);
+  assert.strictEqual(first.status, 'ok');
+  s.tick(30 * MIN);
+  const again = await s.live.searchOne('tours', 'kompas', params);
+  assert.strictEqual(s.calls.length, 1, 'served from the database');
+  assert.strictEqual(again.offers.length, 1);
+  assert.strictEqual(again.dbAt, Date.parse('2026-12-02T07:00:00Z'), 'real fetch time is reported');
+  s.tick(31 * MIN);
+  await s.live.searchOne('tours', 'kompas', params);
+  assert.strictEqual(s.calls.length, 2, 'older than an hour — asked again');
+  s.live.stop();
+});
+
+test('"does not sell this country" is remembered too — the operator is not asked again within the hour', async () => {
+  const s = setup({ sells: (op, q) => q.country !== 'mv' });
+  const params = { country: 'mv', date: '2026-12-10', nights: '7', adults: '2', window: '3' };
+  assert.strictEqual((await s.live.searchOne('tours', 'kompas', params)).status, 'no_country');
+  s.tick(10 * MIN);
+  assert.strictEqual((await s.live.searchOne('tours', 'kompas', params)).status, 'no_country');
+  assert.strictEqual(s.calls.length, 1);
+  s.live.stop();
+});
+
+test('prefetch: each operator gets one planned search per its share of the limit; the site then gets it from the database', async () => {
+  const budget = createBudget({ env: { LIVE_OP_MIN_GAP_MS: '0' } });
+  const s = setup({ budget, prefetch: { countries: ['tr', 'ae'], centers: [7], tickMs: 0 } });
+  const today = iso(s.now());
+  const week = new Date(Date.parse(today + 'T00:00:00Z') + 7 * 86400000).toISOString().slice(0, 10);
+  assert.strictEqual(await s.live.prefetchTick(), 2);
+  assert.deepStrictEqual(s.calls.sort(), ['kompas tr ' + week, 'pegas tr ' + week]);
+  assert.strictEqual(await s.live.prefetchTick(), 0, 'not again right away');
+  // Kompas (SAMO, limit 40): 40 × 0.6 / 8 = 3 qidiruv soatiga → 20 daqiqada bitta; Pegas — 6 soatiga → 10 daqiqada bitta
+  s.tick(11 * MIN);
+  assert.strictEqual(await s.live.prefetchTick(), 1);
+  assert.ok(s.calls.includes('pegas ae ' + week));
+  s.tick(10 * MIN);
+  assert.strictEqual(await s.live.prefetchTick(), 1, 'kompas after 20 minutes (pegas has nothing stale left)');
+  assert.ok(s.calls.includes('kompas ae ' + week));
+
+  const before = s.calls.length;
+  const site = await s.live.search('tours', { country: 'tr', date: week, nights: '7', adults: '2', window: '3', children: '', from: 'tas' });
+  assert.strictEqual(s.calls.length, before, 'the site search is served from the database');
+  assert.strictEqual(site.offers.length, 2);
+  const st = s.live.prefetchStats().operators.find(o => o.id === 'kompas');
+  assert.deepStrictEqual({ fresh: st.fresh, perHour: st.perHour }, { fresh: 2, perHour: 3 });
+  s.live.stop();
+});
+
+test('prefetch skips an operator in a CAPTCHA pause or without enough hourly limit, and countries it does not sell', async () => {
+  const budget = createBudget({ env: { LIVE_OP_MIN_GAP_MS: '0' } });
+  const s = setup({ budget, prefetch: { countries: ['mv', 'tr'], centers: [7], tickMs: 0, perHour: 60 }, sells: (op, q) => q.country !== 'mv' });
+  budget.onCaptcha('kompas');                                   // pauzada
+  assert.strictEqual(await s.live.prefetchTick(), 1);
+  assert.ok(s.calls.every(c => c.startsWith('pegas')), 'kompas is paused — not asked');
+  assert.ok(s.calls[0].startsWith('pegas mv'));
+  s.tick(2 * MIN);
+  await s.live.prefetchTick();
+  assert.ok(s.calls[1].startsWith('pegas tr'), 'mv is skipped after "no_country"');
+  assert.deepStrictEqual(s.live.prefetchStats().operators.find(o => o.id === 'pegas').skipped, ['mv']);
+  s.live.stop();
+
+  const b2 = createBudget({ env: { LIVE_OP_MIN_GAP_MS: '0', LIVE_OP_REQ_PER_HOUR: '10' } });
+  for (let i = 0; i < 5; i++) b2.take('kompas');                // soatlik limitdan 5 tasi qoldi — bitta qidiruvga (8) yetmaydi
+  const s2 = setup({ budget: b2, prefetch: { countries: ['tr'], centers: [7], tickMs: 0 } });
+  await s2.live.prefetchTick();
+  assert.ok(!s2.calls.some(c => c.startsWith('kompas')), 'not enough limit left — users keep it');
+  s2.live.stop();
+});

@@ -137,6 +137,10 @@ function createLive({
   budget = null,
   // Oxirgi muvaffaqiyatli natijalar fayli (server/live/last-good.js); null — faqat xotirada
   lastGoodFile = null,
+  // Bazadan berish: shu qidiruv bazada dbFreshMs dan yangi bo'lsa — operatorga so'rov yuborilmaydi (0 — o'chiq; server.js: 1 soat)
+  dbFreshMs = 0,
+  // Rejali yig'ish (bazani to'ldirish): { countries, nights, adults, centers, ... } yoki null (o'chiq)
+  prefetch = null,
   // Admin paneldan qo'shilgan operatorlar: () => [{ id, name, search, adapter, loginOnly, site }] (har chaqiruvda joriy ro'yxat)
   extraOperators = () => []
 }) {
@@ -251,8 +255,25 @@ function createLive({
   const goodKey = (kind, operator, query) => kind + '|' + (operator.authKey || operator.id) + '|' + JSON.stringify(query);
   const STALE_ON = new Set(['verification_required', 'timeout', 'throttled', 'busy', 'upstream_unavailable', 'source_blocked']);
 
-  async function runOperator(kind, operator, query) {
+  // fresh: true — bazaga qaramay operatorning o'zidan (rejali yig'ish)
+  async function runOperator(kind, operator, query, { fresh = false } = {}) {
+    if (!fresh) {
+      const hit = fromDb(kind, operator, query);
+      if (hit) return hit;
+    }
     return withStale(kind, operator, query, await runOperatorFresh(kind, operator, query));
+  }
+  // Bazadan berish: aynan shu qidiruv dbFreshMs ichida olingan bo'lsa — operatorga so'rov ketmaydi.
+  // Sayt, Telegram bot, agentlar va fon yangilanishi bir xil natijani oladi; operator soatiga kam so'rov ko'radi.
+  function fromDb(kind, operator, query) {
+    if (!dbFreshMs) return null;
+    const g = lastGood.get(goodKey(kind, operator, query));
+    if (!g || now() - g.at > dbFreshMs) return null;
+    const offers = g.offers || [];
+    const result = { id: operator.id, status: g.status || (offers.length ? 'ok' : 'empty'), count: offers.length, ms: 0, offers, dbAt: g.at };
+    if (g.more && g.next > 1) Object.assign(result, { more: true, next: g.next });
+    if (g.cityApplied) result.cityApplied = true;
+    return result;
   }
   // "Yaqin" kalit: sanasiz (va sahifasiz) — shu operator, davlat, tunlar, mehmonlar, shahar/mehmonxona bir xil
   const nearKey = (kind, operator, query) => {
@@ -289,11 +310,13 @@ function createLive({
     const k = goodKey(kind, operator, query);
     const nk = nearKey(kind, operator, query);
     if (result.status !== 'error' && result.status !== 'busy') {
-      if (result.offers.length) lastGood.set(k, { at: now(), offers: result.offers, cityApplied: result.cityApplied }, nk);
+      // Bo'sh javob ham saqlanadi ("bu davlatga sotmaydi", "shu kunlarga yo'q") — bazadan berishda operator qayta so'ralmasin
+      lastGood.set(k, { at: now(), status: result.status, offers: result.offers, more: result.more, next: result.next, cityApplied: result.cityApplied }, nk);
       return result;
     }
     if (!STALE_ON.has(result.error)) return result;
-    const g = lastGood.get(k) || (nk ? nearbyGood(nk, query) : null);
+    let g = lastGood.get(k);
+    if (!g || !(g.offers || []).length) g = nk ? nearbyGood(nk, query) : null;
     if (!g) return result;
     return Object.assign({}, result, {
       status: 'ok', stale: true, staleAt: g.at, count: g.offers.length,
@@ -357,7 +380,7 @@ function createLive({
     const results = await Promise.all(list.map(capped));
     return {
       offers: [].concat(...results.map(result => result.offers)),
-      operators: results.map(({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt }) => ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt })),
+      operators: results.map(({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt }) => ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt })),
       at: now()
     };
   }
@@ -523,7 +546,7 @@ function createLive({
         const ops = (entry.scope || PUBLIC).ops().filter(op => only.includes(op.id));
         const results = await Promise.all(ops.map(op => runOperator(entry.kind, op, entry.query)));
         const byId = new Map(results.map(r => [r.id, r]));
-        const pick = ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt }) => ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt });
+        const pick = ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt }) => ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt });
         entry.data = Object.assign({}, entry.data, {
           offers: entry.data.offers.filter(o => !byId.has(o.opId)).concat(...results.map(r => r.offers)),
           operators: entry.data.operators.map(s => (byId.has(s.id) ? pick(byId.get(s.id)) : s))
@@ -552,6 +575,108 @@ function createLive({
   if (refreshMs) {
     refreshTimer = setInterval(() => { refreshTick().catch(() => {}); }, Math.min(60000, Math.max(10000, Math.round(refreshMs / 5))));
     if (refreshTimer.unref) refreshTimer.unref();
+  }
+
+  // ---------- Rejali yig'ish: operatorlar limit ichida, bir tekis so'ralib, baza to'ldiriladi ----------
+  // Ro'yxat: asosiy davlatlar × bugundan +7, +14, +3, +21, +28 kun (±3 kun oynasi, sayt so'rovi bilan bir xil kalit) × 7 tun × 2 katta.
+  // Har operatorga soatiga nechta qidiruv: SAMO — soatlik limitning `share` qismi / SEARCH_COST (bitta qidiruv ≈ 8 so'rov:
+  // tanlangan kunning 6 sahifasi + qo'shni kunlar + sessiya), qolgan qismi foydalanuvchilarga; boshqalar (Pegas, Asialuxe) — perHour.
+  // CAPTCHA pauzasidagi yoki limiti yetmayotgan operator so'ralmaydi. "Bu davlatga sotmaydi" — 24 soat shu davlat so'ralmaydi.
+  const PF = prefetch ? Object.assign({
+    countries: ['tr', 'ae', 'eg', 'th', 'vn', 'my'], nights: [7], adults: [2], centers: [7, 14, 3, 21, 28],
+    share: 0.6, perHour: 6, tickMs: 120000, targetMs: 3600000, parallel: 3, searchCost: 8, startDelayMs: 60000
+  }, prefetch) : null;
+  const pf = new Map();          // operator -> { lastAt, jobs: [vaqtlar], skip: Map(davlat -> gacha), last: {...}, busy }
+  const pfOf = (id) => { let s = pf.get(id); if (!s) { s = { lastAt: 0, jobs: [], skip: new Map(), last: null, busy: false }; pf.set(id, s); } return s; };
+  const todayIso = () => new Date(now() + 5 * 3600000).toISOString().slice(0, 10);     // Toshkent vaqti
+  function pfPlan() {
+    const today = todayIso();
+    const items = [];
+    PF.centers.forEach(c => PF.countries.forEach(country => PF.nights.forEach(n => PF.adults.forEach(a => {
+      items.push({ country, params: { country, date: isoShift(today, c), window: '3', nights: String(n), adults: String(a), children: '', from: 'tas' } });
+    }))));
+    return items;
+  }
+  const pausedUntil = (id) => {
+    const lastCap = budget && budget.lastCaptchaOf ? budget.lastCaptchaOf(id) : 0;
+    return Math.max(captchaUntil.get(id) || 0, lastCap ? lastCap + pauseFor(id) : 0);
+  };
+  const usesBudget = (op) => !!budget && !op.adapter;                 // limit faqat SAMO so'rovlariga (samo.js http)
+  function pfPerHour(op) {
+    if (!usesBudget(op)) return PF.perHour;
+    return Math.max(1, Math.floor(budget.limitOf(op.id) * PF.share / PF.searchCost));
+  }
+  function pfNext(op) {
+    const s = pfOf(op.id), t = now();
+    if (s.busy || t - s.lastAt < 3600000 / pfPerHour(op)) return null;
+    if (pausedUntil(op.id) > t) return null;
+    if (usesBudget(op) && budget.headroom(op.id) < PF.searchCost) return null;
+    let best = null;
+    for (const item of pfPlan()) {
+      if ((s.skip.get(item.country) || 0) > t) continue;
+      let query;
+      try { query = queryOf('tours', item.params); } catch (e) { continue; }
+      const g = lastGood.get(goodKey('tours', op, query));
+      if (g && t - g.at < PF.targetMs) continue;
+      best = { item, query };                                   // ro'yxat tartibida birinchi eskirgani (yaqin sanalar, asosiy davlatlar oldin)
+      break;
+    }
+    return best;
+  }
+  async function pfRun(op, job) {
+    const s = pfOf(op.id);
+    s.busy = true; s.lastAt = now(); s.jobs.push(now());
+    while (s.jobs.length && now() - s.jobs[0] > 24 * 3600000) s.jobs.shift();
+    try {
+      const r = await runOperator('tours', op, job.query, { fresh: true });
+      s.last = { at: now(), country: job.item.country, date: job.query.date, status: r.status, error: r.error || null, count: r.stale ? 0 : r.count };
+      if (r.status === 'no_country' || r.status === 'no_departure') s.skip.set(job.item.country, now() + 24 * 3600000);
+    } catch (e) { s.last = { at: now(), country: job.item.country, date: job.query.date, status: 'error', error: 'failed', count: 0 }; }
+    finally { s.busy = false; }
+  }
+  let pfTicking = false;
+  async function prefetchTick() {
+    if (!PF || pfTicking) return 0;
+    pfTicking = true;
+    try {
+      const jobs = [];
+      for (const op of publicOperators()) {
+        if (jobs.length >= PF.parallel) break;
+        const job = pfNext(op);
+        if (job) jobs.push(pfRun(op, job));
+      }
+      await Promise.all(jobs);
+      return jobs.length;
+    } finally { pfTicking = false; }
+  }
+  function prefetchStats() {
+    if (!PF) return null;
+    const t = now();
+    const plan = pfPlan();
+    return {
+      plan: plan.length, targetMin: Math.round(PF.targetMs / 60000), countries: PF.countries, centers: PF.centers,
+      operators: publicOperators().map(op => {
+        const s = pfOf(op.id);
+        let fresh = 0;
+        plan.forEach(item => {
+          let q; try { q = queryOf('tours', item.params); } catch (e) { return; }
+          const g = lastGood.get(goodKey('tours', op, q));
+          if (g && t - g.at < PF.targetMs) fresh++;
+        });
+        return { id: op.id, perHour: pfPerHour(op), jobsHour: s.jobs.filter(x => t - x < 3600000).length, jobsDay: s.jobs.length,
+          lastAt: s.lastAt || null, last: s.last, fresh, skipped: [...s.skip.entries()].filter(([, until]) => until > t).map(([c]) => c),
+          pausedUntil: pausedUntil(op.id) > t ? pausedUntil(op.id) : null };
+      })
+    };
+  }
+  let pfTimer = null, pfStart = null;
+  if (PF && PF.tickMs) {
+    pfStart = setTimeout(() => {
+      prefetchTick().catch(() => {});
+      pfTimer = setInterval(() => { prefetchTick().catch(() => {}); }, PF.tickMs);
+      if (pfTimer.unref) pfTimer.unref();
+    }, PF.startDelayMs);
+    if (pfStart.unref) pfStart.unref();
   }
 
   function queryOf(kind, params) {
@@ -605,13 +730,19 @@ function createLive({
     // Owner panel → Operatorlar: so'rovlar soni (1 soat / 24 soat), limit, CAPTCHA'lar, pauza
     budgetStats: () => ({
       settings: budget ? budget.settings : null,
+      prefetch: prefetchStats(),
       operators: (budget ? budget.stats() : []).map(s => {
         const until = Math.max(captchaUntil.get(s.id) || 0, s.lastCaptcha ? s.lastCaptcha + pauseFor(s.id) : 0);
         return Object.assign(s, { pausedUntil: until > now() ? until : null });
       })
     }),
     setOperatorLimit: (id, limit) => (budget ? budget.setLimit(id, limit) : null),
-    stop: () => { if (refreshTimer) clearInterval(refreshTimer); refreshTimer = null; lastGood.close(); }
+    prefetchTick, prefetchStats,
+    stop: () => {
+      if (refreshTimer) clearInterval(refreshTimer); refreshTimer = null;
+      if (pfStart) clearTimeout(pfStart); if (pfTimer) clearInterval(pfTimer); pfStart = pfTimer = null;
+      lastGood.close();
+    }
   };
 }
 

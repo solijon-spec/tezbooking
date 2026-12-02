@@ -326,8 +326,15 @@ accounts.setNotify(bookingsApi.notify);
 let operatorLinks = null;
 // SAMO operatorlariga soatlik so'rov limiti (CAPTCHA'ga qarab o'zi moslashadi; holat — data/operator-budget.json)
 const liveBudget = require('./live/budget').createBudget({ file: path.join(path.dirname(DB_FILE), 'operator-budget.json') });
+// Qidiruvlar avval bazadan (1 soat ichida olingan bo'lsa — operatorga so'rov ketmaydi); baza rejali yig'ish bilan to'ldiriladi
+// (LIVE_PREFETCH=0 — o'chiq; LIVE_PREFETCH_COUNTRIES=tr,ae,eg,...)
+const prefetchOn = process.env.LIVE_PREFETCH !== '0';
+const prefetchCountries = String(process.env.LIVE_PREFETCH_COUNTRIES || '').split(',').map(s => s.trim().toLowerCase()).filter(s => /^[a-z]{2}$/.test(s));
 const live = require('./live').createLive({ sendJson, clientIp, budget: liveBudget,
-  lastGoodFile: path.join(path.dirname(DB_FILE), 'live-last-good.db'), extraOperators: () => (operatorLinks ? operatorLinks.extraOperators() : []) });
+  lastGoodFile: path.join(path.dirname(DB_FILE), 'live-last-good.db'),
+  dbFreshMs: Math.max(0, Number(process.env.LIVE_DB_FRESH_MS) || 3600000),
+  prefetch: prefetchOn ? (prefetchCountries.length ? { countries: prefetchCountries } : {}) : null,
+  extraOperators: () => (operatorLinks ? operatorLinks.extraOperators() : []) });
 // Tur firmalarning o'z operator kabinetlari (login + shifrlangan parol). Kalit: OPERATOR_SECRET_KEY yoki data/operator-secret.key
 try {
   const box = require('./secret-box').createSecretBox({ keyFile: path.join(path.dirname(DB_FILE), 'operator-secret.key') });

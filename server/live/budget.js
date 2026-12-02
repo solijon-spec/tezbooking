@@ -135,7 +135,15 @@ function createBudget({ env = process.env, file = null, now = Date.now } = {}) {
   // Oxirgi CAPTCHA vaqti (faylda saqlanadi) — server qayta ishga tushganda pauza unutilmasin
   const lastCaptchaOf = (id) => (ops.get(id) || {}).lastCaptcha || 0;
 
-  return { take, pace, onCaptcha, onSuccess, pauseMs, setLimit, stats, lastCaptchaOf, settings: { base: BASE, min: MIN, max: MAX, gapMs: GAP } };
+  // Shu soatda yana nechta so'rov yuborish mumkin (rejali yig'ish foydalanuvchilarga joy qoldirishi uchun)
+  function headroom(id) {
+    const t = now(), s = state(id);
+    prune(s, t); recover(s, t);
+    return s.limit - lastHour(s, t);
+  }
+  const limitOf = (id) => state(id).limit;
+
+  return { take, pace, onCaptcha, onSuccess, pauseMs, headroom, limitOf, setLimit, stats, lastCaptchaOf, settings: { base: BASE, min: MIN, max: MAX, gapMs: GAP } };
 }
 
 module.exports = { createBudget };

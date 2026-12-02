@@ -601,7 +601,9 @@
       if (e && e.partial && livePending[sig]) loading++;
       else if (e) {
         done++; e.ops.forEach(o => { if (o.status === 'ok') ops[o.id] = (ops[o.id] || 0) + o.count; });
-        at = at ? Math.min(at, e.srvAt || e.at) : (e.srvAt || e.at);
+        // Bazadan berilgan natija — operatordan olingan haqiqiy vaqti (dbAt) ko'rsatiladi
+        const dbAt = Math.min.apply(null, e.ops.filter(o => o.status === 'ok' && o.dbAt && !o.stale).map(o => o.dbAt).concat([e.srvAt || e.at]));
+        at = at ? Math.min(at, dbAt) : dbAt;
       }
       else if (liveFailed[sig]) failed++;
       else loading++;

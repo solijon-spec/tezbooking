@@ -388,7 +388,7 @@
     if (state.opsError) return `<section class="card ad-table-card"><p class="ad-error">${esc(state.opsError)}</p></section>`;
     const list = state.ops;
     if (!list) return '<section class="card ad-table-card"><p class="muted">Yuklanmoqda…</p></section>';
-    return viewBudget(list) + `
+    return viewPrefetch(list) + viewBudget(list) + `
 <section class="card ad-table-card" aria-labelledby="h-opnew">
   <h1 id="h-opnew" class="h2">Yangi operator qo'shish</h1>
   <p class="hint">Operatorning agentlik kabineti manzilini kiriting. <b>SAMO-Tour</b> saytlari (manzilida odatda <code>search_tour</code> yoki <code>cl_refer</code> bo'ladi)
@@ -427,6 +427,36 @@
   }
 
   // So'rovlar va limitlar: operator CAPTCHA'ga tushmasligi uchun soatlik limit (CAPTCHA bo'lsa o'zi yarmiga tushadi)
+  // Rejali yig'ish: har operator bazasi qanchalik yangi, soatiga nechta qidiruv, oxirgi natija
+  const PF_STATUS = { ok: 'paketlar olindi', empty: 'paket yo\'q', no_country: 'bu davlatga sotmaydi', no_departure: 'Toshkentdan uchmaydi',
+    verification_required: 'CAPTCHA', timeout: 'javob bermadi', throttled: 'limit', busy: 'band', auth_failed: 'kirib bo\'lmadi' };
+  function viewPrefetch(list) {
+    const p = state.budget && state.budget.prefetch;
+    if (!p) return '';
+    const name = (id) => (list.find(o => o.id === id) || { name: id }).name;
+    const rows = p.operators.map(o => {
+      const l = o.last;
+      const lastTxt = l ? `${stamp(l.at).slice(11)} · ${l.country.toUpperCase()} ${l.date.slice(8)}.${l.date.slice(5, 7)} · ${PF_STATUS[l.error || l.status] || (l.error || l.status)}${l.count ? ' (' + l.count + ')' : ''}` : '—';
+      const st = o.pausedUntil ? ['off', 'CAPTCHA pauzasi — ' + stamp(o.pausedUntil).slice(11) + ' gacha']
+        : o.fresh >= p.plan ? ['ok', 'Baza yangi'] : o.fresh ? ['wait', 'To\'ldirilmoqda'] : ['wait', 'Navbatda'];
+      return `<tr>
+        <td data-th="Operator"><b>${esc(name(o.id))}</b></td>
+        <td data-th="Bazada yangi" class="num">${o.fresh} / ${p.plan}</td>
+        <td data-th="Soatiga" class="num">${o.jobsHour} / ${o.perHour}</td>
+        <td data-th="Oxirgi">${esc(lastTxt)}${o.skipped.length ? `<span class="hint ad-sub">sotmaydi: ${esc(o.skipped.join(', ').toUpperCase())}</span>` : ''}</td>
+        <td data-th="Holat"><span class="ad-status ad-s-${st[0]}">${esc(st[1])}</span></td>
+      </tr>`;
+    }).join('');
+    return `
+<section class="card ad-table-card" aria-labelledby="h-prefetch">
+  <h1 id="h-prefetch" class="h2">Bazaga yig'ish</h1>
+  <p class="hint">Agentlar operatorlardan asosiy qidiruvlarni (${esc(p.countries.join(', ').toUpperCase())}; bugundan +${esc(p.centers.join(', +'))} kun, ±3 kun; 7 tun; 2 katta)
+    limit ichida, bir tekis tortib bazaga yozadi. Sayt, bot va agentlar avval bazadan oladi — ${p.targetMin} daqiqadan yangi bo'lsa operatorga so'rov ketmaydi.
+    "Bazada yangi" — ro'yxatdagi ${p.plan} ta qidiruvdan nechtasi oxirgi ${p.targetMin} daqiqada olingan.</p>
+  <div class="ad-scroll"><table class="ad-table"><thead><tr><th>Operator</th><th class="num">Bazada yangi</th><th class="num">Soatiga (qidiruv)</th><th>Oxirgi yig'ish</th><th>Holat</th></tr></thead><tbody>${rows}</tbody></table></div>
+</section>`;
+  }
+
   function viewBudget(list) {
     const b = state.budget;
     if (!b || !b.settings) return '';
