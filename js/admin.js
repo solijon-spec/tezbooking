@@ -84,6 +84,7 @@
     ag: { data: null, error: '', draft: '', clarify: null, oq: '' },  // Agentlar bo'limi
     sec: null,                                                      // Xavfsizlik bo'limi
     ops: null, opsError: '',                                        // Operatorlar katalogi
+    budget: null,                                                   // So'rovlar va limitlar (server/live/budget.js)
     problems: []                                                    // Umumiy → Muammolar (server/admin.js → agencyProblems)
   };
   let es = null, agEs = null;
@@ -387,7 +388,7 @@
     if (state.opsError) return `<section class="card ad-table-card"><p class="ad-error">${esc(state.opsError)}</p></section>`;
     const list = state.ops;
     if (!list) return '<section class="card ad-table-card"><p class="muted">Yuklanmoqda…</p></section>';
-    return `
+    return viewBudget(list) + `
 <section class="card ad-table-card" aria-labelledby="h-opnew">
   <h1 id="h-opnew" class="h2">Yangi operator qo'shish</h1>
   <p class="hint">Operatorning agentlik kabineti manzilini kiriting. <b>SAMO-Tour</b> saytlari (manzilida odatda <code>search_tour</code> yoki <code>cl_refer</code> bo'ladi)
@@ -422,6 +423,38 @@
       </tr>`;
     }).join('')}</tbody>
   </table></div>
+</section>`;
+  }
+
+  // So'rovlar va limitlar: operator CAPTCHA'ga tushmasligi uchun soatlik limit (CAPTCHA bo'lsa o'zi yarmiga tushadi)
+  function viewBudget(list) {
+    const b = state.budget;
+    if (!b || !b.settings) return '';
+    const name = (id) => (list.find(o => o.id === id) || { name: id }).name;
+    const rows = b.operators.map(o => {
+      const paused = o.pausedUntil && o.pausedUntil > Date.now();
+      const full = !paused && o.hour >= o.limit;
+      const st = paused ? ['off', 'CAPTCHA — ' + stamp(o.pausedUntil).slice(11) + ' gacha pauza']
+        : full ? ['wait', 'Limit tugadi — keshdan'] : o.captchasDay ? ['wait', 'Ishlayapti (bugun CAPTCHA bo\'lgan)'] : ['ok', 'Ishlayapti'];
+      return `<tr>
+        <td data-th="Operator"><b>${esc(name(o.id))}</b></td>
+        <td data-th="1 soat" class="num">${o.hour} / ${o.limit}</td>
+        <td data-th="24 soat" class="num">${o.day}</td>
+        <td data-th="CAPTCHA (24 soat)" class="num">${o.captchasDay}${o.lastCaptcha ? `<span class="hint ad-sub">oxirgisi ${esc(stamp(o.lastCaptcha))}</span>` : ''}</td>
+        <td data-th="Holat"><span class="ad-status ad-s-${st[0]}">${esc(st[1])}</span></td>
+        <td class="ad-actions"><form class="ad-inline" data-form="opLimit" data-id="${esc(o.id)}">
+          <input class="input input-sm" name="limit" type="number" min="${b.settings.min}" max="${b.settings.max}" value="${o.limit}" aria-label="Soatlik limit" style="width:90px">
+          <button class="btn btn-sm" type="submit">Saqlash</button></form></td>
+      </tr>`;
+    }).join('');
+    return `
+<section class="card ad-table-card" aria-labelledby="h-budget">
+  <h1 id="h-budget" class="h2">So'rovlar va limitlar</h1>
+  <p class="hint">Har bir operatorga soatiga ko'pi bilan shuncha so'rov yuboriladi (sukut ${b.settings.base}). Operator CAPTCHA so'rasa — limit o'zi yarmiga
+    tushadi (eng kami ${b.settings.min}); 6 soat CAPTCHA'siz o'tsa — 20% oshadi (eng ko'pi ${b.settings.max}). Bir necha kunda har operatorning
+    xavfsiz chegarasi shu jadvaldan ko'rinadi. Limit tugasa operator so'ralmaydi — oldingi natijasi ko'rsatiladi.</p>
+  ${rows ? `<div class="ad-scroll"><table class="ad-table"><thead><tr><th>Operator</th><th class="num">1 soat / limit</th><th class="num">24 soat</th><th class="num">CAPTCHA (24 soat)</th><th>Holat</th><th>Soatlik limit</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : '<p class="ad-empty muted">Hali so\'rov yuborilmagan (server qayta ishga tushgandan beri).</p>'}
 </section>`;
   }
 
@@ -1059,6 +1092,12 @@ ${(s.watch || []).length ? `
       r = await act(() => api('/tariffs', { id: form.dataset.id, price: Number(data.price), active: !!data.active }));
       if (r) toast(tariffName(r.months) + ' tarif saqlandi.');
     }
+    if (kind === 'opLimit') {
+      const res = await act(() => api('/live-budget', { id: form.dataset.id, limit: Number(data.limit) }));
+      if (submit) submit.disabled = false;
+      if (res) { if (document.activeElement) document.activeElement.blur(); toast('Limit saqlandi: soatiga ' + res.limit + ' ta so\'rov.'); loadOps(); }
+      return;
+    }
     if (kind === 'addOperator') {
       const res = await act(() => api('/operators', { name: data.name, url: data.url, platform: data.platform, open: !!data.open }));
       if (submit) submit.disabled = false;
@@ -1196,8 +1235,8 @@ ${(s.watch || []).length ? `
   // Operatorlar katalogi (Operatorlar bo'limi va firma oynasidagi ro'yxat uchun)
   async function loadOps() {
     try {
-      const r = await api('/operators');
-      state.ops = r.operators; state.opsError = '';
+      const [r, bud] = await Promise.all([api('/operators'), api('/live-budget').catch(() => null)]);
+      state.ops = r.operators; state.opsError = ''; state.budget = bud;
     } catch (err) {
       if (err.status === 401) { showLogin('Sessiya tugadi, qayta kiring.'); return; }
       state.opsError = ERR[err.code] || (err.status === 404 || !err.status

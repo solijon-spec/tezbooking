@@ -108,8 +108,14 @@ function seatsOf(html) {
 const sessions = new Map();          // opId|page -> { base, cookie, at }
 const metaCache = new Map();         // opId|shahar -> { states, at }  (davlatlar ro'yxati, 6 soat)
 
+// Operatorga soatlik so'rov limiti (server/live/budget.js): limit tugasa — so'rov yuborilmaydi (LIVE_BUDGET → "throttled")
+let budget = null;
+function setBudget(b) { budget = b || null; }
+const budgetError = () => Object.assign(new Error('operator request budget exhausted'), { code: 'LIVE_BUDGET' });
+
 async function http(op, url, opts, signal, fetchImpl = safeFetch) {
   const allowedOrigin = new URL(op.search).origin;
+  if (budget && !budget.take(op.id)) throw budgetError();
   const r = await fetchImpl(url, Object.assign({ signal, allowedOrigin }, opts));
   if (!r.ok) {
     const error = new Error('supplier request failed');
@@ -183,6 +189,7 @@ async function session(op, signal, page) {
   const cookie = mergeCookies(loggedIn, setCookiesOf(r));
   const html = await r.text();
   if (isVerificationChallenge(html)) {
+    if (budget) budget.onCaptcha(op.id);
     throw Object.assign(new Error('Supplier requires human verification'), { code: 'LIVE_VERIFICATION_REQUIRED' });
   }
   // Jo'nash shaharlari va davlatlar sahifaning o'zida: <select name="TOWNFROMINC"> <option value="1853">Ташкент</option>
@@ -195,6 +202,7 @@ async function samo(op, qs, signal, page) {
   const r = await http(op, s.base + '?' + qs, { headers: { 'User-Agent': UA, 'X-Requested-With': 'XMLHttpRequest', Referer: s.base, Cookie: s.cookie } }, signal);
   const body = await r.text();
   if (isVerificationChallenge(body)) {
+    if (budget) budget.onCaptcha(op.id);
     throw Object.assign(new Error('Supplier requires human verification'), { code: 'LIVE_VERIFICATION_REQUIRED' });
   }
   return body;
@@ -608,5 +616,5 @@ async function searchFlights(op, q) {
 
 module.exports = {
   search, searchHotels, searchFlights, parseRows, parseTowns, townKeys, mealCode, seatsCode, seatsOf, COUNTRY_RU, FROM_RU, GDS_RE,
-  logon, authCookie, authStatus, resetAuth, mergeCookies, isVerificationChallenge
+  logon, authCookie, authStatus, resetAuth, mergeCookies, isVerificationChallenge, setBudget
 };

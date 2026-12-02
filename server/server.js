@@ -324,13 +324,15 @@ const bookingsApi = require('./bookings').createBookingsApi({ db, sendJson, read
 accounts.setNotify(bookingsApi.notify);
 // Operatorlardan haqiqiy narxlar. Admin qo'shgan operatorlar (server/operators.js) ham qidiruvga kiradi
 let operatorLinks = null;
-const live = require('./live').createLive({ sendJson, clientIp, extraOperators: () => (operatorLinks ? operatorLinks.extraOperators() : []) });
+// SAMO operatorlariga soatlik so'rov limiti (CAPTCHA'ga qarab o'zi moslashadi; holat — data/operator-budget.json)
+const liveBudget = require('./live/budget').createBudget({ file: path.join(path.dirname(DB_FILE), 'operator-budget.json') });
+const live = require('./live').createLive({ sendJson, clientIp, budget: liveBudget, extraOperators: () => (operatorLinks ? operatorLinks.extraOperators() : []) });
 // Tur firmalarning o'z operator kabinetlari (login + shifrlangan parol). Kalit: OPERATOR_SECRET_KEY yoki data/operator-secret.key
 try {
   const box = require('./secret-box').createSecretBox({ keyFile: path.join(path.dirname(DB_FILE), 'operator-secret.key') });
   operatorLinks = require('./operators').createOperatorLinks({ db, box, live, accounts });
 } catch (e) { console.error('[operators] shifrlash kaliti bilan muammo — operator kabinetlari o\'chiq:', e.message); }
-const adminApi = require('./admin').createAdminApi({ db, sendJson, readBody, notify: bookingsApi.notify, password: process.env.ADMIN_PASSWORD || '', accounts, shield, operators: operatorLinks });
+const adminApi = require('./admin').createAdminApi({ db, sendJson, readBody, notify: bookingsApi.notify, password: process.env.ADMIN_PASSWORD || '', accounts, shield, operators: operatorLinks, live });
 // Telegram bot (TELEGRAM_BOT_TOKEN bo'lsa): tur agentliklar uchun kanalga post tayyorlaydi (server/telegram/bot.js)
 let telegramBot = null;
 if ((process.env.TELEGRAM_BOT_TOKEN || '').trim()) {

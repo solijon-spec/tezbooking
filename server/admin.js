@@ -80,7 +80,7 @@ function agencyProblems(agencies, now = Date.now()) {
   return out.sort((x, y) => rank[x.severity] - rank[y.severity]);
 }
 
-function createAdminApi({ db, sendJson, readBody, notify, password, accounts, shield, operators }) {
+function createAdminApi({ db, sendJson, readBody, notify, password, accounts, shield, operators, live }) {
   const sessions = new Map();           // token -> muddati (ms)
   const tries = new Map();              // ip -> [vaqtlar]
 
@@ -168,6 +168,8 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
         if (!operators) return sendJson(res, 503, { error: 'operators_disabled' });
         return sendJson(res, 200, { operators: operators.catalog(), platforms: operators.PLATFORMS });
       }
+      // Operatorlarga so'rovlar soni va soatlik limit (server/live/budget.js)
+      if (route === '/live-budget') return sendJson(res, 200, live && live.budgetStats ? live.budgetStats() : { settings: null, operators: [] });
       if (route === '/agencies/operators') {
         const aid = url.searchParams.get('id') || '';
         if (!operators || !accounts.agency(aid)) return sendJson(res, 404, { error: 'not_found' });
@@ -214,6 +216,11 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
       if (route === '/agencies') {
         const r = accounts.createAgency(body, 'admin');
         return r.error ? sendJson(res, 400, r) : sendJson(res, 201, r);
+      }
+      if (route === '/live-budget') {
+        const limit = Math.round(Number(body.limit));
+        if (!live || !live.setOperatorLimit || !/^[a-z0-9-]{1,40}$/.test(id) || !(limit > 0)) return sendJson(res, 400, { error: 'bad_request' });
+        return sendJson(res, 200, { id, limit: live.setOperatorLimit(id, limit) });
       }
       // ---- Operatorlar katalogi va firma kabinetlari (parol javobga hech qachon qaytmaydi) ----
       if (route.startsWith('/operators') || route.startsWith('/agencies/operators/')) {

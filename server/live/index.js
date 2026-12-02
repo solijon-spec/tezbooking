@@ -109,6 +109,8 @@ function filterEnabledOperators(operators, env) {
 
 function safeFailure(error) {
   if (error && (error.code === 'LIVE_QUEUE_FULL')) return { status: 'busy', error: 'busy' };
+  // Operatorning soatlik so'rov limiti tugadi (server/live/budget.js) — operator so'ralmadi, eski natija saqlanadi
+  if (error && error.code === 'LIVE_BUDGET') return { status: 'busy', error: 'throttled' };
   if (error && (error.name === 'AbortError' || error.code === 'ETIMEDOUT')) return { status: 'error', error: 'timeout' };
   if (error && error.code === 'LIVE_VERIFICATION_REQUIRED') return { status: 'error', error: 'verification_required' };
   if (error && /^LIVE_UNSAFE_/.test(error.code || '')) return { status: 'error', error: 'source_blocked' };
@@ -130,6 +132,8 @@ function createLive({
   refreshMs = REFRESH_MS,
   activeMs = ACTIVE_MS,
   captchaCooldownMs = Math.max(60000, Number(env.LIVE_CAPTCHA_COOLDOWN_MS) || 20 * 60000),
+  // SAMO operatorlariga soatlik so'rov limiti (server/live/budget.js); null — limitsiz (testlar)
+  budget = null,
   // Admin paneldan qo'shilgan operatorlar: () => [{ id, name, search, adapter, loginOnly, site }] (har chaqiruvda joriy ro'yxat)
   extraOperators = () => []
 }) {
@@ -143,6 +147,7 @@ function createLive({
   const publicOperators = () => allOperators().filter(op => !op.loginOnly || hasCredentials(op.id, env));
   const PUBLIC = { key: 'pub', ops: publicOperators };
   const captchaUntil = new Map();     // operator -> shu vaqtgacha so'rov yuborilmaydi (CAPTCHA so'ragan)
+  if (budget) samo.setBudget(budget);
   // Natija shuncha vaqt yangi hisoblanadi: fon yangilash yoqiq bo'lsa — uning davri (5 daqiqa), aks holda 10 daqiqa
   const CACHE_MS = refreshMs ? Math.max(refreshMs, 60000) : CACHE_MS_NO_REFRESH;
   const settings = Object.assign(configFromEnv(), config || {});
@@ -458,7 +463,14 @@ function createLive({
         entry.retryAt = now();
       } else {
         entry.ops = (entry.scope || PUBLIC).ops();
-        entry.data = await searchAll(entry.kind, entry.query, entry.ops);
+        const prev = entry.data;
+        const fresh = await searchAll(entry.kind, entry.query, entry.ops);
+        // Limit tugagani uchun so'ralmagan operator — eski paketlari va holati qoladi (fon yangilanishi ularni o'chirmasin)
+        const kept = new Set(fresh.operators.filter(s => s.error === 'throttled').map(s => s.id));
+        entry.data = kept.size && prev ? Object.assign({}, fresh, {
+          offers: fresh.offers.filter(o => !kept.has(o.opId)).concat(prev.offers.filter(o => kept.has(o.opId))),
+          operators: fresh.operators.map(s => (kept.has(s.id) ? prev.operators.find(p => p.id === s.id) || s : s))
+        }) : fresh;
         entry.promise = Promise.resolve(entry.data);
         entry.at = now();
         entry.retryAt = 0;
@@ -521,6 +533,12 @@ function createLive({
   return {
     handle, search, searchOne, authStatus, OPERATORS: enabledOperators, allOperators, stats: () => limiter.stats(),
     refreshTick, refreshMs, forgetAgency,
+    // Owner panel → Operatorlar: so'rovlar soni (1 soat / 24 soat), limit, CAPTCHA'lar, pauza
+    budgetStats: () => ({
+      settings: budget ? budget.settings : null,
+      operators: (budget ? budget.stats() : []).map(s => Object.assign(s, { pausedUntil: (captchaUntil.get(s.id) || 0) > now() ? captchaUntil.get(s.id) : null }))
+    }),
+    setOperatorLimit: (id, limit) => (budget ? budget.setLimit(id, limit) : null),
     stop: () => { if (refreshTimer) clearInterval(refreshTimer); refreshTimer = null; }
   };
 }
