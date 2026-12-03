@@ -168,7 +168,14 @@ const MIGRATIONS = [
   // 6: tariflar dollarda (owner talabi, 2026-12-02). Eski so'mdagi narxlar 1 $ ≈ 12 000 so'm bilan butun dollarga o'giriladi —
   //    owner keyin panelda o'zi to'g'rilaydi. To'lovlarga valyuta: eskilari 'UZS' bo'lib qoladi (tarix buzilmaydi), yangilari 'USD'.
   `UPDATE tariffs SET price = MAX(1, CAST(ROUND(price / 12000.0) AS INTEGER)) WHERE price >= 10000;
-   ALTER TABLE payments ADD COLUMN currency TEXT NOT NULL DEFAULT 'UZS';`
+   ALTER TABLE payments ADD COLUMN currency TEXT NOT NULL DEFAULT 'UZS';`,
+  // 7: to'lov cheki: firma chek rasmini yuboradi, owner ko'rib tasdiqlaydi yoki sababi bilan rad etadi.
+  //    amount_uzs — so'rov yaratilgan paytdagi kurs bo'yicha so'm (kurs o'zgarsa ham firma ko'rgan summa saqlanadi).
+  `ALTER TABLE payments ADD COLUMN receipt TEXT;
+   ALTER TABLE payments ADD COLUMN receipt_at INTEGER;
+   ALTER TABLE payments ADD COLUMN amount_uzs INTEGER;
+   ALTER TABLE payments ADD COLUMN reject_reason TEXT;
+   ALTER TABLE payments ADD COLUMN decided_by TEXT;`
 ];
 
 const PRODUCTS = ['tour', 'hotel', 'flight'];

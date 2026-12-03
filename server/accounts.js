@@ -26,6 +26,7 @@
 
 const crypto = require('crypto');
 const { clientIp, secureAttr } = require('./net');
+const { MAX_BODY: RECEIPT_BODY } = require('./receipts');
 
 const COOKIE = 'tb_agency';
 // Firma "Chiqish" bosmaguncha kirgan holda qoladi: sessiya bazada (server qayta ishga tushsa ham), har kirganda muddati yangilanadi
@@ -77,11 +78,15 @@ function addMonths(ms, months) {
   return d.getTime();
 }
 
-function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegister = true }) {
+// paywall: narxlar faqat tarifi faol firmaga; receipts: to'lov cheklari ombori (server/receipts.js)
+function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegister = true, paywall = false, receipts = null }) {
   const raw = db.raw;
   const mode = MODES.includes(paymentMode) ? paymentMode : 'manual';
   let notify = () => {};                 // jonli xabar (server/bookings.js dan ulanadi)
   let fx = null;                         // dollar kursi (server/fx.js) — server.js setFx() bilan ulaydi
+  let onPayment = () => {};              // to'lov hodisasi: ('receipt' | 'paid' | 'rejected', to'lov) — Telegram xabari
+  const ownerCodes = new Map();          // owner Telegramini ulash kodi -> muddati
+  const receiptTries = new Map();        // firma -> chek yuborgan vaqtlari
   const rateOf = () => { try { return fx ? fx.info().rate || 0 : 0; } catch (e) { return 0; } };
   const sessions = new Map();            // token -> { agencyId, exp }
   const tries = new Map();
@@ -110,11 +115,15 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
     tariffs: raw.prepare('SELECT * FROM tariffs ORDER BY months'),
     tariff: raw.prepare('SELECT * FROM tariffs WHERE id = ?'),
     setTariff: raw.prepare('UPDATE tariffs SET price = ?, active = ? WHERE id = ?'),
-    insertPay: raw.prepare(`INSERT INTO payments (id, agency_id, tariff_id, months, amount, status, provider, created_at, note, currency)
-                            VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, 'USD')`),
+    insertPay: raw.prepare(`INSERT INTO payments (id, agency_id, tariff_id, months, amount, status, provider, created_at, note, currency, amount_uzs)
+                            VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, 'USD', ?)`),
     payment: raw.prepare('SELECT * FROM payments WHERE id = ?'),
-    payDone: raw.prepare("UPDATE payments SET status = 'paid', paid_at = ?, period_from = ?, period_to = ? WHERE id = ?"),
-    payCancel: raw.prepare("UPDATE payments SET status = 'cancelled' WHERE id = ?"),
+    paymentFull: raw.prepare('SELECT p.*, a.name AS agency_name, a.login AS agency_login FROM payments p JOIN agencies a ON a.id = p.agency_id WHERE p.id = ?'),
+    payDone: raw.prepare("UPDATE payments SET status = 'paid', paid_at = ?, period_from = ?, period_to = ?, decided_by = ? WHERE id = ?"),
+    payCancel: raw.prepare("UPDATE payments SET status = 'cancelled', reject_reason = ?, decided_by = ? WHERE id = ?"),
+    setReceipt: raw.prepare('UPDATE payments SET receipt = ?, receipt_at = ? WHERE id = ?'),
+    metaGet: raw.prepare('SELECT v FROM meta WHERE k = ?'),
+    metaSet: raw.prepare('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v'),
     pendingOf: raw.prepare("SELECT * FROM payments WHERE agency_id = ? AND status = 'pending' ORDER BY created_at DESC"),
     paymentsOf: raw.prepare('SELECT * FROM payments WHERE agency_id = ? ORDER BY created_at DESC LIMIT 20'),
     allPayments: raw.prepare(`SELECT p.*, a.name AS agency_name, a.login AS agency_login FROM payments p
@@ -134,6 +143,7 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
   const payView = (p) => ({
     id: p.id, tariff: p.tariff_id, months: p.months, amount: p.amount, currency: p.currency || 'UZS', status: p.status, provider: p.provider,
     at: p.created_at, paidAt: p.paid_at, from: p.period_from, to: p.period_to, note: p.note || '',
+    amountUzs: p.amount_uzs || null, receipt: !!p.receipt, receiptAt: p.receipt_at || null, reason: p.reject_reason || '', by: p.decided_by || '',
     agencyId: p.agency_id, agency: p.agency_name, login: p.agency_login
   });
   const markupOf = (a) => (a && typeof a.markup === 'number' && isFinite(a.markup) ? a.markup : MARKUP_DEFAULT);
@@ -240,28 +250,74 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
     const t = q.tariff.get(tariffId);
     if (!t || !t.active) return null;
     const id = crypto.randomUUID();
-    q.insertPay.run(id, agencyId, t.id, t.months, t.price, provider, Date.now(), note || null);
+    q.insertPay.run(id, agencyId, t.id, t.months, t.price, provider, Date.now(), note || null, rateOf() ? Math.ceil(t.price * rateOf() / 1000) * 1000 : null);
     return id;
   }
   // To'lov tasdiqlanadi va tarif muddati uzaytiriladi
-  function confirmPayment(id) {
-    return db.tx(() => {
+  function confirmPayment(id, by) {
+    const done = db.tx(() => {
       const p = q.payment.get(id);
       if (!p || p.status !== 'pending') return null;
       const a = q.agency.get(p.agency_id);
       const now = Date.now();
       const from = Math.max(now, a.paid_until || 0);
       const to = addMonths(from, p.months);
-      q.payDone.run(now, from, to, id);
+      q.payDone.run(now, from, to, by || 'panel', id);
       q.setPaid.run(to, a.id);
-      return payView(q.payment.get(id));
+      return payView(q.paymentFull.get(id));
     });
+    if (done) { notify('account'); emit('paid', done); }
+    return done;
   }
-  function cancelPayment(id) {
+  function emit(type, p) { try { Promise.resolve(onPayment(type, p)).catch(() => {}); } catch (e) { /* xabar yuborilmasa ham to'lov holati saqlangan */ } }
+  const REJECT = ['not_received', 'wrong_amount', 'bad_receipt'];
+  function cancelPayment(id, reason, by) {
     const p = q.payment.get(id);
     if (!p || p.status !== 'pending') return null;
-    q.payCancel.run(id);
+    q.payCancel.run(REJECT.includes(reason) ? reason : null, by || 'panel', id);
+    notify('account');
+    emit('rejected', payView(q.paymentFull.get(id)));
     return true;
+  }
+  const paymentById = (id) => { const p = typeof id === 'string' ? q.paymentFull.get(id) : null; return p ? payView(p) : null; };
+  const receiptOf = (id) => { const p = typeof id === 'string' ? q.payment.get(id) : null; return p && p.receipt && receipts ? receipts.find(p.receipt) : null; };
+
+  // ---------- To'lov rekvizitlari va owner Telegrami (meta jadvalida) ----------
+  const metaJson = (k, d) => { try { const r = q.metaGet.get(k); return r ? JSON.parse(r.v) : d; } catch (e) { return d; } };
+  const payDetails = () => Object.assign({ card: '', holder: '', note: '' }, metaJson('pay_details', {}));
+  function setPayDetails(input) {
+    const v = { card: cleanText(input.card, 60), holder: cleanText(input.holder, 80), note: cleanText(input.note, 300) };
+    q.metaSet.run('pay_details', JSON.stringify(v));
+    return v;
+  }
+  const ownerChats = () => { const l = metaJson('owner_chats', []); return Array.isArray(l) ? l : []; };
+  function ownerCode() {
+    ownerCodes.clear();                  // faqat oxirgi kod ishlaydi
+    const code = String(crypto.randomInt(10000000, 100000000));
+    ownerCodes.set(code, Date.now() + 10 * 60000);
+    return code;
+  }
+  function useOwnerCode(code, chatId, name) {
+    const exp = ownerCodes.get(String(code));
+    if (!exp) return false;
+    ownerCodes.delete(String(code));
+    if (exp < Date.now()) return false;
+    const list = ownerChats().filter(x => x.id !== String(chatId)).slice(-2);
+    list.push({ id: String(chatId), name: cleanText(name, 80), at: Date.now() });
+    q.metaSet.run('owner_chats', JSON.stringify(list));
+    return true;
+  }
+  function removeOwnerChat(id) {
+    const list = ownerChats();
+    q.metaSet.run('owner_chats', JSON.stringify(list.filter(x => x.id !== String(id))));
+    return list.some(x => x.id === String(id));
+  }
+  // Narxlarni ko'rishga ruxsat: null — mumkin, aks holda javob (401 — kirmagan, 402 — tarif faol emas)
+  function priceGate(req) {
+    if (!paywall) return null;
+    const a = agencyOf(req);
+    if (!a) return { status: 401, error: 'login_required' };
+    return isActive(a) ? null : { status: 402, error: 'subscription_required' };
   }
   const listPayments = () => q.allPayments.all().map(payView);
 
@@ -309,9 +365,9 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
     tries.set(ip, list);
     return list.length >= LOGIN_TRIES_PER_MIN;
   }
-  async function jsonBody(req) {
+  async function jsonBody(req, max) {
     if (!/^application\/json/i.test(req.headers['content-type'] || '')) return null;
-    try { return JSON.parse(await readBody(req)); } catch (e) { return null; }
+    try { return JSON.parse(await readBody(req, max)); } catch (e) { return null; }
   }
 
   function lockedAccount(login) {
@@ -331,14 +387,15 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
     return {
       agency: { name: a.name, login: a.login, paidUntil: a.paid_until || null, active: isActive(a), markup: markupOf(a), phone: a.phone || '' },
       pending: q.pendingOf.all(a.id).map(payView),
-      payments: q.paymentsOf.all(a.id).map(payView)
+      payments: q.paymentsOf.all(a.id).map(payView),
+      payDetails: payDetails()
     };
   }
 
   // ---------- Sayt uchun marshrutlar ----------
   async function handle(req, res, pathname) {
     // Tarif narxlari dollarda; rate — Markaziy bank kursi (sayt "≈ so'm" ni ko'rsatishi uchun), bo'lmasa 0
-    if (pathname === '/api/tariffs') return sendJson(res, 200, { tariffs: tariffs(true), currency: 'USD', rate: rateOf(), mode, register: selfRegister, markupDefault: MARKUP_DEFAULT });
+    if (pathname === '/api/tariffs') return sendJson(res, 200, { tariffs: tariffs(true), currency: 'USD', rate: rateOf(), paywall, mode, register: selfRegister, markupDefault: MARKUP_DEFAULT });
     const route = pathname.slice('/api/agency'.length);
 
     const startSession = (a) => {
@@ -407,11 +464,34 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
     if (route === '/pay') {
       if (req.method !== 'POST') return sendJson(res, 405, { error: 'method' });
       const body = await jsonBody(req);
+      // Bitta firma — bitta ochiq so'rov: cheki tekshirilayotgan bo'lsa yangisi ochilmaydi, cheksiz eskisi almashtiriladi
+      const open = q.pendingOf.all(a.id);
+      if (open.some(p => p.receipt)) return sendJson(res, 409, { error: 'pending_review' });
+      const known = body && typeof body.tariff === 'string' && q.tariff.get(body.tariff);
+      if (known && known.active) open.forEach(p => q.payCancel.run('replaced', 'agency', p.id));
       const id = body && typeof body.tariff === 'string' && createPayment(a.id, body.tariff, mode);
       if (!id) return sendJson(res, 400, { error: 'bad_tariff' });
       if (mode === 'demo') confirmPayment(id);
       notify('payment');                     // admin panel darhol ko'rsin
       return sendJson(res, 200, Object.assign(me(q.agency.get(a.id)), { payment: payView(q.payment.get(id)), mode }));
+    }
+    if (route === '/receipt') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: 'method' });
+      const now = Date.now();
+      const list = (receiptTries.get(a.id) || []).filter(ts => now - ts < 3600000);
+      receiptTries.set(a.id, list);
+      if (list.length >= 10) return sendJson(res, 429, { error: 'rate_limited' });
+      list.push(now);
+      const body = await jsonBody(req, RECEIPT_BODY);
+      const p = body && typeof body.id === 'string' ? q.payment.get(body.id) : null;
+      if (!body || !receipts) return sendJson(res, 400, { error: 'bad_image' });
+      if (!p || p.agency_id !== a.id || p.status !== 'pending') return sendJson(res, 409, { error: 'no_change' });
+      const name = receipts.save(p.id, body.image);
+      if (!name) return sendJson(res, 400, { error: 'bad_image' });
+      q.setReceipt.run(name, now, p.id);
+      notify('payment');
+      emit('receipt', payView(q.paymentFull.get(p.id)));
+      return sendJson(res, 200, me(q.agency.get(a.id)));
     }
     if (route === '/password') {
       if (req.method !== 'POST') return sendJson(res, 405, { error: 'method' });
@@ -454,7 +534,8 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
     mode, handle, agencyOf, isActive, markupOf, setMarkup, useTelegramCode,
     agency: (id) => q.agency.get(id) || null,
     setNotify: (fn) => { notify = fn; },
-    setFx: (f) => { fx = f; }, rate: rateOf,
+    setFx: (f) => { fx = f; }, rate: rateOf, setOnPayment: (fn) => { onPayment = fn; },
+    priceGate, paymentById, receiptOf, payDetails, setPayDetails, ownerCode, useOwnerCode, ownerChats, removeOwnerChat,
     tariffs, setTariff,
     listAgencies, createAgency, updateAgency, resetPassword, setAgencyStatus,
     createPayment, confirmPayment, cancelPayment, listPayments,

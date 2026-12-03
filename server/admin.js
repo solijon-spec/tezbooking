@@ -183,7 +183,13 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
         if (!operators || !accounts.agency(aid)) return sendJson(res, 404, { error: 'not_found' });
         return sendJson(res, 200, { connections: operators.connections(aid) });
       }
-      if (route === '/payments') return sendJson(res, 200, { payments: accounts.listPayments() });
+      if (route === '/payments') return sendJson(res, 200, { payments: accounts.listPayments(), details: accounts.payDetails(), ownerChats: accounts.ownerChats() });
+      if (route === '/payments/receipt') {
+        const r = accounts.receiptOf(url.searchParams.get('id') || '');
+        if (!r) return sendJson(res, 404, { error: 'not_found' });
+        res.writeHead(200, { 'Content-Type': r.type, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+        return res.end(require('fs').readFileSync(r.file));
+      }
       if (route === '/tariffs') return sendJson(res, 200, { tariffs: accounts.tariffs(false) });
       if (route === '/bookings') return sendJson(res, 200, { bookings: db.listAll(), today: today() });
       if (route === '/security') return sendJson(res, 200, shield ? Object.assign(shield.view(), { you: clientIp(req) }) : { enabled: false, bans: [], events: [], watch: [] });
@@ -265,8 +271,12 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
         const pid = accounts.createPayment(id, String(body.tariff || ''), 'manual', 'admin');
         return done(pid && accounts.confirmPayment(pid), 'bad_tariff');
       }
-      if (route === '/payments/confirm') return done(accounts.confirmPayment(id), 'no_change');
-      if (route === '/payments/cancel') return done(accounts.cancelPayment(id), 'no_change');
+      if (route === '/payments/confirm') return done(accounts.confirmPayment(id, 'panel'), 'no_change');
+      if (route === '/payments/cancel') return done(accounts.cancelPayment(id, body.reason, 'panel'), 'no_change');
+      // To'lov rekvizitlari (firmaga ko'rinadi) va owner Telegramini ulash (chek keladi, botda tasdiqlash)
+      if (route === '/payments/details') return sendJson(res, 200, { details: accounts.setPayDetails(body) });
+      if (route === '/payments/telegram-code') return sendJson(res, 200, { code: accounts.ownerCode(), bot: botStatus ? botStatus().username : '' });
+      if (route === '/payments/telegram-unlink') return accounts.removeOwnerChat(id) ? sendJson(res, 200, { ok: true }) : sendJson(res, 404, { error: 'not_found' });
       if (route === '/tariffs') {
         const price = Math.round(Number(body.price));
         // Narx dollarda (butun son); so'mdagi katta son adashib yozilmasin — $100 000 dan oshmaydi

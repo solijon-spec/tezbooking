@@ -631,6 +631,28 @@ ${(s.watch || []).length ? `
   }
 
   // ---------- To'lovlar ----------
+  const PAY_REASON = { not_received: 'Pul tushmagan', wrong_amount: 'Summa to\'g\'ri kelmadi', bad_receipt: 'Chek o\'qilmadi', replaced: 'Firma boshqa tarif tanladi' };
+  // To'lov rekvizitlari va owner Telegrami
+  function viewPaySetup() {
+    const d = state.payDetails || {}, chats = state.ownerChats || [];
+    return `
+<section class="card tbx-table-card" aria-labelledby="h-paycard">
+  <h2 id="h-paycard" class="h2">To'lov rekvizitlari</h2>
+  <p class="hint tbx-hint">Firma pulni shu yerga o'tkazadi. Bo'sh bo'lsa, firma rekvizitni ko'rmaydi.</p>
+  <form class="tbx-grid-form" data-form="payDetails">
+    <label><span class="label">Karta yoki hisob raqami</span><input class="input input-sm" name="card" maxlength="60" value="${esc(d.card)}"></label>
+    <label><span class="label">Oluvchi</span><input class="input input-sm" name="holder" maxlength="80" value="${esc(d.holder)}"></label>
+    <label><span class="label">Izoh</span><input class="input input-sm" name="note" maxlength="300" value="${esc(d.note)}"></label>
+    <button class="btn btn-dark" type="submit">Saqlash</button>
+  </form>
+</section>
+<section class="card tbx-table-card" aria-labelledby="h-paytg">
+  <h2 id="h-paytg" class="h2">Telegramda tasdiqlash</h2>
+  <p class="hint tbx-hint">Ulasangiz, chek Telegramingizga keladi va o'sha yerda tasdiqlaysiz. Ulangan odam to'lovni tasdiqlay oladi, shuning uchun kodni hech kimga bermang.</p>
+  ${chats.map(c => `<p>Ulangan: <b>${esc(c.name || c.id)}</b> <button type="button" class="btn btn-sm tbx-danger" data-do="payTgOff" data-id="${esc(c.id)}">Uzish</button></p>`).join('')}
+  <button type="button" class="btn btn-dark" data-do="payTg">Telegramni ulash</button>
+</section>`;
+  }
   function viewPayments() {
     const list = state.payments.filter(p => state.pfilter === 'all' || p.status === state.pfilter);
     const seg = [['pending', 'Kutilmoqda'], ['paid', 'To\'langan'], ['cancelled', 'Bekor qilingan'], ['all', 'Hammasi']];
@@ -640,10 +662,10 @@ ${(s.watch || []).length ? `
     <h1 id="h-pay" class="h2">To'lovlar <span class="count">${list.length}</span></h1>
     <div class="seg" role="group" aria-label="Holat">${seg.map(([v, l]) => `<button type="button" data-do="pfilter" data-id="${v}" aria-pressed="${state.pfilter === v}">${l}</button>`).join('')}</div>
   </div>
-  ${state.stats && state.stats.paymentMode !== 'demo' ? '<p class="hint tbx-hint">Firma saytda tarifni tanlaganda shu yerda "Kutilmoqda" bo\'lib chiqadi. Pul hisobingizga tushganini tekshirib, "Tasdiqlash"ni bosing — tarif darhol faollashadi.</p>' : ''}
+  ${state.stats && state.stats.paymentMode !== 'demo' ? '<p class="hint tbx-hint">Firma tarif tanlab, pul o\'tkazadi va chek rasmini yuboradi. Chekni oching, pul hisobingizga tushganini bankdan tekshiring, keyin "Tasdiqlash"ni bosing. Chekning o\'zi pul tushganini isbotlamaydi.</p>' : ''}
   ${!list.length ? '<p class="tbx-empty muted">Bu ro\'yxatda to\'lov yo\'q.</p>' : `
   <div class="tbx-scroll"><table class="tbx-table">
-    <thead><tr><th>Sana</th><th>Firma</th><th>Tarif</th><th class="num">Summa</th><th>Usul</th><th>Holat</th><th>Davr</th><th><span class="sr-only">Amallar</span></th></tr></thead>
+    <thead><tr><th>Sana</th><th>Firma</th><th>Tarif</th><th class="num">Summa</th><th>Chek</th><th>Holat</th><th>Davr</th><th><span class="sr-only">Amallar</span></th></tr></thead>
     <tbody>${list.map(p => {
       const st = PAY_STATUS[p.status] || ['past', p.status];
       return `
@@ -652,17 +674,17 @@ ${(s.watch || []).length ? `
         <td data-th="Firma"><b>${esc(p.agency)}</b><span class="hint tbx-sub">${esc(p.login)}</span></td>
         <td data-th="Tarif">${esc(tariffName(p.months))}</td>
         <td data-th="Summa" class="num nowrap">${esc(payAmt(p))}</td>
-        <td data-th="Usul">${esc(PROVIDER[p.provider] || p.provider)}${p.note === 'admin' ? '<span class="hint tbx-sub">admin bergan</span>' : ''}</td>
-        <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span></td>
+        <td data-th="Chek">${p.receipt ? `<button type="button" class="btn btn-sm" data-do="showReceipt" data-id="${p.id}">Chekni ko'rish</button><span class="hint tbx-sub">${esc(stamp(p.receiptAt))}</span>` : p.note === 'admin' ? '<span class="hint">owner bergan</span>' : p.status === 'pending' ? '<span class="hint">hali yuborilmagan</span>' : '—'}</td>
+        <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span>${PAY_REASON[p.reason] ? `<span class="hint tbx-sub">${esc(PAY_REASON[p.reason])}</span>` : ''}${p.by === 'telegram' ? '<span class="hint tbx-sub">Telegramda</span>' : ''}</td>
         <td data-th="Davr" class="nowrap">${p.from ? esc(dateOf(p.from) + ' – ' + dateOf(p.to)) : '—'}</td>
         <td class="tbx-actions">${p.status === 'pending' ? `
           <button type="button" class="btn btn-sm btn-dark" data-do="confirmPay" data-id="${p.id}">Tasdiqlash</button>
-          <button type="button" class="btn btn-sm tbx-danger" data-do="cancelPay" data-id="${p.id}">Bekor qilish</button>` : ''}
+          <button type="button" class="btn btn-sm tbx-danger" data-do="cancelPay" data-id="${p.id}">Rad etish</button>` : ''}
         </td>
       </tr>`;
     }).join('')}</tbody>
   </table></div>`}
-</section>`;
+</section>` + viewPaySetup();
   }
 
   // ---------- Tariflar ----------
@@ -1111,10 +1133,46 @@ ${(s.watch || []).length ? `
       r = await act(() => api('/payments/confirm', { id }));
       if (r) toast('To\'lov tasdiqlandi. Tarif ' + dateOf(r.to) + ' gacha faol.');
     }
+    if (what === 'showReceipt') {
+      btn.disabled = false;
+      const p = state.payments.find(x => x.id === id);
+      dialog(`
+        <div class="row-between"><h2 id="dlg-title" class="h2">To'lov cheki</h2><button type="button" class="btn btn-sm" data-close>Yopish</button></div>
+        <p class="muted">${p ? esc(p.agency + ' · ' + tariffName(p.months) + ' · ' + payAmt(p)) : ''}</p>
+        <img src="/api/admin/payments/receipt?id=${encodeURIComponent(id)}&t=${p ? p.receiptAt : ''}" alt="To'lov cheki" style="max-width:100%;max-height:70vh;display:block;margin:0 auto;border-radius:12px">`, true);
+      return;
+    }
     if (what === 'cancelPay') {
-      if (!confirm('To\'lov so\'rovi bekor qilinsinmi?')) { btn.disabled = false; return; }
-      r = await act(() => api('/payments/cancel', { id }));
-      if (r) toast('To\'lov so\'rovi bekor qilindi.');
+      btn.disabled = false;
+      const p = state.payments.find(x => x.id === id);
+      dialog(`
+        <h2 id="dlg-title" class="h2">To'lovni rad etish</h2>
+        <p class="muted">${p ? esc(p.agency + ' · ' + payAmt(p)) : ''}. Sababi firmaga ko'rinadi.</p>
+        <form id="reject-form" class="tbx-form">
+          <label><span class="label">Sabab</span><select class="input" name="reason"><option value="not_received">Pul tushmagan</option><option value="wrong_amount">Summa to'g'ri kelmadi</option><option value="bad_receipt">Chek o'qilmadi</option></select></label>
+          <div class="btn-row"><button type="submit" class="btn btn-dark">Rad etish</button><button type="button" class="btn" data-close>Orqaga</button></div>
+        </form>`);
+      document.getElementById('reject-form').addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const x = await act(() => api('/payments/cancel', { id, reason: ev.target.reason.value }));
+        if (x) { document.getElementById('dlg').close(); toast('To\'lov rad etildi.'); load(); }
+      });
+      return;
+    }
+    if (what === 'payTg') {
+      btn.disabled = false;
+      const x = await act(() => api('/payments/telegram-code', { id: '' }));
+      if (x) dialog(`
+        <h2 id="dlg-title" class="h2">Telegramni ulash</h2>
+        <p>${x.bot ? '<b>@' + esc(x.bot) + '</b> botiga' : 'Botga'} shu matnni yuboring (10 daqiqa, bir marta ishlaydi):</p>
+        <p><code>/owner ${esc(x.code)}</code></p>
+        <div class="btn-row"><button type="button" class="btn btn-dark" data-close>Yopish</button></div>`);
+      return;
+    }
+    if (what === 'payTgOff') {
+      if (!confirm('Bu Telegram uzilsinmi?\nUnga cheklar kelmaydi va u to\'lovni tasdiqlay olmaydi.')) { btn.disabled = false; return; }
+      r = await act(() => api('/payments/telegram-unlink', { id }));
+      if (r) toast('Telegram uzildi.');
     }
     if (what === 'cancelBooking' && booking) {
       if (!confirm('"' + booking.title + '" bronini bekor qilasizmi?\nSaytda bu taklif yana bron qilish uchun ochiladi.')) { btn.disabled = false; return; }
@@ -1168,6 +1226,10 @@ ${(s.watch || []).length ? `
     if (kind === 'editAgency') {
       r = await act(() => api('/agencies/update', Object.assign({ id: form.dataset.id }, data)));
       if (r) { document.getElementById('dlg').close(); toast('Saqlandi.'); }
+    }
+    if (kind === 'payDetails') {
+      r = await act(() => api('/payments/details', { id: '', card: data.card, holder: data.holder, note: data.note }));
+      if (r) toast('Rekvizitlar saqlandi.');
     }
     if (kind === 'tariff') {
       r = await act(() => api('/tariffs', { id: form.dataset.id, price: Number(data.price), active: !!data.active }));
@@ -1261,7 +1323,7 @@ ${(s.watch || []).length ? `
         api('/problems').catch(() => ({ problems: [] }))]);
       state.problems = prob.problems || [];
       state.stats = stats; state.bookings = list.bookings; state.today = list.today;
-      state.agencies = ag.agencies; state.payments = pay.payments; state.tariffs = tar.tariffs;
+      state.agencies = ag.agencies; state.payments = pay.payments; state.payDetails = pay.details || {}; state.ownerChats = pay.ownerChats || []; state.tariffs = tar.tariffs;
       if (state.tab === 'agents') return loadAgents();
       if (state.tab === 'security') return loadSecurity();
       if (state.tab === 'operators') return loadOps();

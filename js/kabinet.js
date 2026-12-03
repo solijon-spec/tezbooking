@@ -27,10 +27,11 @@
     bad_login: 'Login yoki parol noto\'g\'ri.', blocked: 'Firma bloklangan. TezBooking bilan bog\'laning.',
     rate_limited: 'Juda ko\'p urinish. Birozdan keyin qayta urinib ko\'ring.', bad_operator: 'Operatorni tanlang.',
     bad_password: 'Parolni kiriting.', too_many_checks: 'Tekshirishlar soni ko\'p bo\'ldi — 10 daqiqadan keyin qayta tekshiring.',
-    bad_tariff: 'Tarif topilmadi.', bad_markup: 'Ustama 0 dan 50 gacha bo\'lsin.', bad_old: 'Joriy parol noto\'g\'ri.',
+    bad_tariff: 'Tarif topilmadi.', pending_review: 'Oldingi to\'lovingiz hali tekshirilmoqda.', bad_image: 'Rasm mos kelmadi. JPG yoki PNG rasm tanlang.', no_change: 'Bu to\'lov allaqachon ko\'rib chiqilgan.', bad_markup: 'Ustama 0 dan 50 gacha bo\'lsin.', bad_old: 'Joriy parol noto\'g\'ri.',
     weak: 'Yangi parol kamida 8 belgi, harf va raqamdan iborat bo\'lsin.', operators_disabled: 'Operator ulash hozircha o\'chiq.'
   };
   const PAY_ST = { pending: ['wait', 'Kutilmoqda'], paid: ['ok', 'To\'langan'], cancelled: ['off', 'Bekor qilingan'] };
+  const REASON = { not_received: 'Pul hisobga tushmagan', wrong_amount: 'Summa to\'g\'ri kelmadi', bad_receipt: 'Chek o\'qilmadi' };
 
   const state = { tab: 'home', me: null, tariffs: [], mode: 'manual', panel: { bot: '' }, ops: null, tgCode: null, note: '' };
 
@@ -80,7 +81,7 @@
   <div class="card tbx-login">
     ${brand}
     <h1 class="h2">Tur firma paneliga kirish</h1>
-    <p class="muted">TezBooking bergan firma logini va paroli bilan kiring. Akkaunt yo'qmi? Saytda <a href="/">«Kirish» → «Ro'yxatdan o'ting»</a>.</p>
+    <p class="muted">TezBooking bergan firma logini va paroli bilan kiring. Akkaunt yo'qmi? Saytda TezBooking bilan bog'laning.</p>
     <form class="tbx-form" id="login" novalidate>
       <label class="label" for="lg">Login</label>
       <input id="lg" class="input" autocomplete="username" required>
@@ -141,7 +142,23 @@
         <span class="hint">Tarif ${esc(dateOf(a.paidUntil))} gacha faol${warn ? ' — tez orada uzaytiring' : ''}</span></div>`;
     }
     const text = pending ? 'To\'lov tasdiqlanishini kutyapti' : a.paidUntil ? 'Tarif muddati tugagan (' + dateOf(a.paidUntil) + ')' : 'Tarif olinmagan';
-    return `<div class="card tbx-tile"><span class="label">Tarif</span><strong class="tbx-s-off">Faol emas</strong><span class="hint">${esc(text)}. Bron qilish va o'z operator kabinetlaringiz bilan qidiruv faqat faol tarif bilan ishlaydi.</span></div>`;
+    return `<div class="card tbx-tile"><span class="label">Tarif</span><strong class="tbx-s-off">Faol emas</strong><span class="hint">${esc(text)}. Narxlar, bron va Telegram postlar faqat faol tarif bilan ochiladi.</span></div>`;
+  }
+  // Ochiq to'lov so'rovi: rekvizitlar va chek yuborish
+  function payBox(p) {
+    if (!p) return '';
+    const d = state.me.payDetails || {};
+    return `
+<section class="card tbx-table-card" aria-labelledby="h-open">
+  <h2 id="h-open" class="h2">To'lov: ${esc(tariffName(p.months))} — ${esc(som(p.amount, p.currency))}</h2>
+  ${d.card ? `<p>O'tkazish uchun: <b>${esc(d.card)}</b>${d.holder ? ' · ' + esc(d.holder) : ''}</p>${d.note ? `<p class="hint">${esc(d.note)}</p>` : ''}` : '<p>To\'lov rekvizitlarini TezBooking\'dan so\'rang.</p>'}
+  <p class="hint">To'lov raqami: <b>${esc(p.id.slice(0, 8).toUpperCase())}</b></p>
+  ${p.receipt ? '<p class="card tbx-notice">Chek yuborildi. Pul tushgani tekshirilmoqda, tasdiqlangach tarif ochiladi.</p>' : ''}
+  <form class="tbx-grid-form" data-form="receipt" data-id="${esc(p.id)}">
+    <label><span class="label">Chek rasmi</span><input class="input input-sm" name="file" type="file" accept="image/*" required></label>
+    <button class="btn ${p.receipt ? '' : 'btn-dark'}" type="submit">${p.receipt ? 'Boshqa rasm yuborish' : 'Chekni yuborish'}</button>
+  </form>
+</section>`;
   }
   function viewHome() {
     const me = state.me, a = me.agency;
@@ -153,7 +170,7 @@
     const pays = (me.payments || []).map(p => {
       const st = PAY_ST[p.status] || ['past', p.status];
       return `<tr><td data-th="Sana">${esc(stamp(p.at))}</td><td data-th="Tarif">${esc(tariffName(p.months))}</td><td data-th="Summa" class="num">${esc(som(p.amount, p.currency))}</td>
-        <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span></td><td data-th="Davr">${p.from ? esc(dateOf(p.from) + ' – ' + dateOf(p.to)) : '—'}</td></tr>`;
+        <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(p.status === 'pending' ? (p.receipt ? 'Tekshirilmoqda' : 'Chek kutilmoqda') : st[1])}</span>${REASON[p.reason] ? `<span class="hint tbx-sub">${esc(REASON[p.reason])}</span>` : ''}</td><td data-th="Davr">${p.from ? esc(dateOf(p.from) + ' – ' + dateOf(p.to)) : '—'}</td></tr>`;
     }).join('');
     return `
 <section aria-labelledby="h-home">
@@ -165,10 +182,11 @@
     <a class="card tbx-tile tbx-tile-link" href="#settings"><span class="label">Ustama</span><strong>${esc(a.markup)}%</strong><span class="hint">mijoz narxi = netto + foiz</span></a>
   </div>
 </section>
+${payBox((me.pending || [])[0])}
 <section class="card tbx-table-card" aria-labelledby="h-pay">
   <h2 id="h-pay" class="h2">${a.active ? 'Tarifni uzaytirish' : 'Tarif sotib olish'}</h2>
   <p class="hint">${state.mode === 'demo' ? 'Demo rejim: to\'lov pulsiz darhol tasdiqlanadi.'
-    : 'Tarifni tanlang — to\'lov so\'rovi yaratiladi. To\'lovni bank yoki naqd orqali qiling: TezBooking tasdiqlagach tarif darhol ochiladi. Yangi muddat joriy muddat oxiridan qo\'shiladi.'}</p>
+    : 'Tarifni tanlang, pulni o\'tkazing va chek rasmini yuboring. TezBooking pul tushganini tasdiqlagach tarif darhol ochiladi. Yangi muddat joriy muddat oxiridan qo\'shiladi.'}</p>
   <div class="tbx-stats">${tariffs || '<p class="muted">Tariflar hozircha yo\'q.</p>'}</div>
 </section>
 <section class="card tbx-table-card" aria-labelledby="h-hist">
@@ -273,7 +291,7 @@
       btn.disabled = false;
       if (r) {
         state.me = r;
-        toast(r.payment && r.payment.status === 'paid' ? 'Tarif ' + dateOf(r.agency.paidUntil) + ' gacha faol.' : 'To\'lov so\'rovi yuborildi. To\'lovni amalga oshiring — tasdiqlangach tarif ochiladi.');
+        toast(r.payment && r.payment.status === 'paid' ? 'Tarif ' + dateOf(r.agency.paidUntil) + ' gacha faol.' : 'So\'rov yaratildi. Pulni o\'tkazing va chek rasmini yuboring.');
         draw();
       }
     }
@@ -318,6 +336,15 @@
         await loadOps(); draw(); return;
       }
       submit.textContent = 'Saqlash va tekshirish';
+    }
+    if (kind === 'receipt') {
+      const label = submit.textContent;
+      submit.textContent = 'Yuborilmoqda…';
+      let image = null;
+      try { image = await window.TezReceipt.toJpeg(form.file.files[0]); } catch (err) { toast(ERR.bad_image, true); }
+      const r = image && await act(() => api('/api/agency/receipt', { id: form.dataset.id, image }));
+      if (r) { state.me = r; toast('Chek yuborildi. Tasdiqlangach tarif ochiladi.'); draw(); return; }
+      submit.textContent = label;
     }
     if (kind === 'markup') {
       const r = await act(() => api('/api/agency/markup', { markup: Number(data.markup) }));

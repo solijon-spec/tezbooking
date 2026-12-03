@@ -39,6 +39,8 @@
     acc.loggedIn = !!(me && me.agency);
     acc.agency = acc.loggedIn ? me.agency : null;
     acc.pending = (me && me.pending) || [];
+    acc.payments = (me && me.payments) || [];
+    acc.payDetails = (me && me.payDetails) || {};
     return !wasActive && acc.agency && acc.agency.active;      // hozirgina faollashdimi
   }
 
@@ -62,6 +64,7 @@
       const r = await s.request('/api/tariffs');
       acc.tariffs = r.tariffs || []; acc.mode = r.mode; acc.register = !!r.register;
       if (r.rate > 0) acc.rate = r.rate;
+      acc.paywall = !!r.paywall;
       if (typeof r.markupDefault === 'number') acc.markupDefault = r.markupDefault;
     } catch (e) { /* keyin */ }
     try { apply(await s.request('/api/agency/me')); } catch (e) { apply(null); }
@@ -185,7 +188,8 @@
       <h2 id="acc-title" class="acc-h">${esc(t('plans_title'))}</h2>
       <p class="muted">${esc(t('plans_text'))}</p>
       ${a.active ? `<p class="acc-info">${esc(t('plan_extend_note', { d: dateOf(a.paidUntil) }))}</p>` : ''}
-      ${pend ? `<p class="acc-info acc-wait">${esc(t('pay_waiting', { t: planName(pend.months), p: som(pend.amount, pend.currency) }))}<br><span class="xs">${esc(t('pay_ref'))}: ${esc(pend.id.slice(0, 8).toUpperCase())}</span></p>` : ''}
+      ${pend ? `<p class="acc-info acc-wait">${esc(t('pay_waiting', { t: planName(pend.months), p: som(pend.amount, pend.currency) }))}<br><span class="xs">${esc(t('pay_ref'))}: ${esc(pend.id.slice(0, 8).toUpperCase())}</span></p>
+      ${payBox(pend)}` : rejectedNote()}
       <div class="acc-plans">${list.map(x => {
         const save = base ? Math.round((1 - x.price / x.months / base) * 100) : 0;
         const isBest = best && x.id === best.id && list.length > 1;
@@ -204,6 +208,39 @@
     if (first && !modal.root.contains(document.activeElement)) first.focus();
   }
 
+  // To'lov rekvizitlari va chek yuborish
+  function payBox(p) {
+    const d = acc.payDetails || {};
+    return `
+      <div class="acc-info">${d.card ? `<div>${esc(t('pay_to'))}: <b>${esc(d.card)}</b></div>${d.holder ? `<div>${esc(t('pay_holder'))}: <b>${esc(d.holder)}</b></div>` : ''}${d.note ? `<div class="xs">${esc(d.note)}</div>` : ''}` : esc(t('pay_no_details'))}</div>
+      ${p.receipt ? `<p class="acc-info acc-wait">${esc(t('pay_sent'))}</p>` : ''}
+      <form class="acc-form" data-acc-form="receipt" data-id="${esc(p.id)}" novalidate>
+        <label><span class="label">${esc(t('pay_receipt'))}</span><input class="input" name="file" type="file" accept="image/*" required></label>
+        <p class="acc-error acc-err" role="alert" hidden></p>
+        <button class="btn ${p.receipt ? '' : 'btn-accent'} acc-wide" type="submit">${esc(t(p.receipt ? 'pay_resend' : 'pay_send'))}</button>
+      </form>`;
+  }
+  function rejectedNote() {
+    const p = (acc.payments || [])[0];
+    if (!p || p.status !== 'cancelled' || !/^(not_received|wrong_amount|bad_receipt)$/.test(p.reason)) return '';
+    return `<p class="acc-info acc-wait">${esc(t('pay_rejected', { r: t('pay_r_' + p.reason) }))}</p>`;
+  }
+  async function submitReceipt(f) {
+    const btn = f.querySelector('[type=submit]'), err = f.querySelector('.acc-err'), label = btn.textContent;
+    const fail = (k) => { err.textContent = t(k); err.hidden = false; btn.disabled = false; btn.textContent = label; };
+    err.hidden = true; btn.disabled = true; btn.textContent = t('pay_sending');
+    let image;
+    try { image = await global.TezReceipt.toJpeg(f.file.files[0]); } catch (e) { return fail('pay_bad_image'); }
+    try {
+      apply(await sync().request('/api/agency/receipt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: f.dataset.id, image }) }, 60000));
+      drawPlans(); changed(t('pay_sent'));
+    } catch (e) {
+      if (e.status === 401) { apply(null); changed(); drawLogin(); return; }
+      if (e.status === 409) { await refresh(); drawPlans(); return; }
+      fail(e.status === 400 ? 'pay_bad_image' : e.status === 429 ? 'acc_many' : 'acc_offline');
+    }
+  }
+
   function drawPending(p) {
     openModal('pending');
     modal.body.innerHTML = `
@@ -212,8 +249,9 @@
       <h2 id="acc-title" class="acc-h">${esc(t('pay_pending_title'))}</h2>
       <p>${esc(t('pay_pending_text', { t: planName(p.months), p: som(p.amount, p.currency) }))}</p>
       <p class="acc-info">${esc(t('pay_ref'))}: <b>${esc(p.id.slice(0, 8).toUpperCase())}</b></p>
-      <button type="button" class="btn btn-dark acc-wide" data-acc="close">${esc(t('acc_close'))}</button>`;
-    modal.body.querySelector('[data-acc=close].btn').focus();
+      ${payBox(p)}
+      <button type="button" class="btn acc-wide" data-acc="close">${esc(t('acc_close'))}</button>`;
+    modal.body.querySelector('[name=file]').focus();
   }
 
   async function onClick(e) {
@@ -248,7 +286,7 @@
       } catch (err) {
         if (err.status === 401) { apply(null); changed(); drawLogin(); return; }
         b.disabled = false;
-        changed(t('acc_offline'));
+        changed(t(err.status === 409 ? 'pay_review' : 'acc_offline'));
       }
     }
   }
@@ -256,6 +294,7 @@
   async function onSubmit(e) {
     const f = e.target;
     if (f.dataset.accForm === 'register') { e.preventDefault(); return submitRegister(f); }
+    if (f.dataset.accForm === 'receipt') { e.preventDefault(); return submitReceipt(f); }
     if (f.dataset.accForm === 'markup') { e.preventDefault(); return submitMarkup(f); }
     if (f.dataset.accForm !== 'login') return;
     e.preventDefault();

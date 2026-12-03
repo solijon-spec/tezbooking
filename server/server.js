@@ -152,13 +152,14 @@ function rateLimited(ip) {
 // Eski yozuvlarni tozalash — ko'p IP'dan kelgan so'rovlar xotirani to'ldirmasin
 setInterval(() => { const now = Date.now(); hits.forEach((list, ip) => { if (!list.some(ts => now - ts < 60000)) hits.delete(ip); }); }, 120000).unref();
 
-function readBody(req) {
+function readBody(req, max) {
+  const limit = max || MAX_BODY;
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on('data', chunk => {
       size += chunk.length;
-      if (size > MAX_BODY) { const err = new Error('too large'); err.status = 413; reject(err); req.destroy(); }
+      if (size > limit) { const err = new Error('too large'); err.status = 413; reject(err); req.destroy(); }
       else chunks.push(chunk);
     });
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
@@ -318,7 +319,10 @@ const shield = require('./security').createShield({
 });
 const accounts = require('./accounts').createAccounts({
   db, sendJson, readBody, shield, paymentMode: (process.env.PAYMENT_MODE || 'manual').trim(),
-  selfRegister: (process.env.AGENCY_SELF_REGISTER || '1').trim() !== '0'
+  selfRegister: (process.env.AGENCY_SELF_REGISTER || '1').trim() !== '0',
+  // Narxlar faqat to'lovi tasdiqlangan (tarifi faol) firmaga; PAYWALL=0 — hammaga ochiq
+  paywall: (process.env.PAYWALL || '1').trim() !== '0',
+  receipts: require('./receipts').createReceipts({ dir: path.join(path.dirname(DB_FILE), 'receipts') })
 });
 const bookingsApi = require('./bookings').createBookingsApi({ db, sendJson, readBody, accounts, clientIp });
 accounts.setNotify(bookingsApi.notify);
@@ -357,8 +361,10 @@ if ((process.env.TELEGRAM_BOT_TOKEN || '').trim()) {
       token: process.env.TELEGRAM_BOT_TOKEN.trim(), db, accounts, live, root: ROOT,
       // Demo narxlar faqat npm run demo yoki TELEGRAM_DEMO=1 da (postda "DEMO" deb yoziladi)
       demo: process.env.TELEGRAM_DEMO === '1' || process.env.TEZ_DEMO_AGENTS === '1',
-      open: process.env.TELEGRAM_OPEN === '1', shield
+      open: process.env.TELEGRAM_OPEN === '1', shield,
+      requirePaid: (process.env.PAYWALL || '1').trim() !== '0'
     });
+    accounts.setOnPayment(telegramBot.onPayment);
   } catch (e) { console.error('[telegram] botni ishga tushirib bo\'lmadi:', e.message); }
 }
 const ownerAuth = require('./owner/auth').createOwnerAuth({
@@ -521,6 +527,8 @@ const server = http.createServer((req, res) => {
   }
   if (pathname.startsWith('/api/live/')) {
     // Kirgan va tarifi faol firma: ulagan operatorlari uning o'z kabineti orqali qidiriladi (natija faqat unga)
+    const gate = pathname === '/api/live/status' ? null : accounts.priceGate(req);
+    if (gate) return sendJson(res, gate.status, { error: gate.error });
     const agency = accounts.agencyOf(req);
     const ctx = { agency: agency && operatorLinks && accounts.isActive(agency) ? operatorLinks.agencyContext(agency.id) : null };
     live.handle(req, res, pathname, url, ctx).catch(e => {

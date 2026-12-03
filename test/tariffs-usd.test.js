@@ -21,7 +21,7 @@ test('tariffs are in dollars; old so\'m payments keep their currency, new ones a
   // Bazani migratsiya 6 dan oldingi holatga qaytarish: valyuta ustuni yo'q, tariflar so'mda
   const raw = new DatabaseSync(file);
   raw.exec("UPDATE meta SET v = '5' WHERE k = 'schema'");
-  raw.exec('ALTER TABLE payments DROP COLUMN currency');
+  ['currency', 'receipt', 'receipt_at', 'amount_uzs', 'reject_reason', 'decided_by'].forEach(col => raw.exec('ALTER TABLE payments DROP COLUMN ' + col));
   raw.exec("UPDATE tariffs SET price = CASE id WHEN 'm3' THEN 450000 WHEN 'm6' THEN 800000 ELSE 1400000 END");
   raw.prepare("INSERT INTO payments (id, agency_id, tariff_id, months, amount, status, provider, created_at, paid_at) VALUES ('old1', ?, 'm3', 3, 450000, 'paid', 'manual', 1, 1)").run(a.id);
   raw.close();

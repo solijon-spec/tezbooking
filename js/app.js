@@ -547,8 +547,10 @@
   const opLoading = {};            // taxta: operator id -> keyingi sahifalar yuklanmoqda
   const opLoadFailed = {};         // operator id -> oxirgi xato vaqti
   const liveFailed = {};           // sig -> xato matni
-  const isLive = () => liveReady && (state.tab === 'tours' || state.tab === 'hotels');
-  const isLiveF = () => liveReady && state.tab === 'flights';
+  // Narxlar faqat tarifi faol firmaga (server ham tekshiradi: 401/402). Yopiq bo'lsa so'rov yuborilmaydi, kirish/to'lov oynasi chiqadi
+  const locked = () => { const A = window.TezAccount, i = A ? A.info() : null; return liveReady && !!(i && i.available && i.paywall) && !A.canBook(); };
+  const isLive = () => liveReady && !locked() && (state.tab === 'tours' || state.tab === 'hotels');
+  const isLiveF = () => liveReady && !locked() && state.tab === 'flights';
   const liveFPending = {}, liveFFailed = {};
   function trackLiveRequest(request) {
     liveRequests.add(request);
@@ -1350,7 +1352,7 @@
   function viewGate() {
     const a = account();
     if (a.canBook || !syncChecked) return '';      // server hali tekshirilmoqda — xabar miltillamasin
-    const text = !a.available ? t('acc_need_server') : !a.loggedIn ? t('gate_login') : a.pending ? t('gate_pending') : t('gate_text');
+    const text = !a.available ? t('acc_need_server') : !a.loggedIn ? t('gate_login') : a.pending ? t(window.TezAccount.info().pending[0].receipt ? 'pay_sent' : 'gate_pending') : t('gate_text');
     return `
   <div class="gate" data-key="gate" role="note">
     <span class="gate-ico" aria-hidden="true">${I.lock}</span>
@@ -1366,6 +1368,7 @@
   }
 
   function viewFlightResults(vm) {
+    if (locked()) return viewLocked();
     const seg = (action, items, current) => items.map(o => `<button type="button" data-action="${action}" data-arg="${o.id}" aria-pressed="${current === o.id}">${esc(o.label)}</button>`).join('');
     return `
 <section id="natijalar" class="results" aria-labelledby="h-results" data-key="fresults">
@@ -1421,6 +1424,7 @@
   }
 
   function viewDays(vm) {
+    if (locked()) return '';
     return `
 <section class="section" aria-labelledby="h-days">
   <h2 id="h-days" class="h2">${esc(t('days_title'))} <span class="muted" style="font-family:var(--font);font-weight:500;font-size:13px">${esc(t('days_sub'))}</span></h2>
@@ -1779,7 +1783,11 @@
 </div>`;
   }
 
+  // Narxlar yopiq: natija o'rniga faqat kirish/to'lov oynasi
+  const viewLocked = () => `
+<section id="natijalar" class="results" aria-label="${esc(t('gate_title'))}">${viewGate()}</section>`;
   function viewResults(vm) {
+    if (locked()) return viewLocked();
     const seg = (action, items, current) => items.map(o => `<button type="button" data-action="${action}" data-arg="${o.id}" aria-pressed="${current === o.id}">${esc(o.label)}</button>`).join('');
     return `
 <section id="natijalar" class="results" aria-labelledby="h-results">
@@ -2470,9 +2478,9 @@
     });
     // Server operatorlardan haqiqiy narxlarni ola oladimi (demo rejimda — yo'q)
     try { await loadCatalog(); liveReady = true; } catch (e) { liveReady = false; }
+    await window.TezAccount.init();
     liveDecided = true;
     render();
-    await window.TezAccount.init();
     await pullBookings();
     sync.subscribe(pullBookings);
   }

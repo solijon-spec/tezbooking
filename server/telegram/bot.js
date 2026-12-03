@@ -24,6 +24,7 @@ const path = require('path');
 const fs = require('fs');
 const { createTelegramApi } = require('./api');
 const P = require('./post');
+const { createPaymentDesk } = require('./payments');
 
 const COUNTRIES = ['tr', 'ae', 'eg', 'ge', 'az', 'th', 'vn', 'my', 'lk', 'mv', 'id'];
 const FROM_IDS = ['tas', 'skd', 'bhk', 'ugc', 'nma', 'feg', 'azn', 'tmj', 'nvi', 'ksq', 'ncu', 'dyu'];
@@ -40,6 +41,7 @@ const TXT = {
     need_link: '🔗 Avval akkauntingizni ulang: saytda <b>Kirish</b> → tariflar oynasi → <b>«Botni ulash kodi»</b>, so\'ng shu yerga yuboring:\n<code>/link 123456</code>',
     linked: '✅ Ulandi: <b>{a}</b>. Ustamangiz: {m}%.\nEndi «📝 Post yaratish» ni bosing.', link_bad: '❌ Kod noto\'g\'ri yoki muddati o\'tgan. Saytdan yangi kod oling.',
     unlinked: 'Akkaunt botdan uzildi.',
+    need_plan: '🔒 Tarifingiz faol emas. tezbooking.uz/admin sahifasida tarif tanlang, to\'lov qiling va chekni yuboring. Tasdiqlangach post yaratish ochiladi.',
     choose_lang: 'Bot tilini tanlang:',
     choose_country: '🌍 Qaysi davlatga?', choose_nights: '🌙 Necha kecha?', choose_when: '📅 Qachon uchiladi?',
     when_soon: 'Yaqin 2 hafta', when_month: 'Keyingi oy', when_date: '📆 Sanani yozaman',
@@ -76,7 +78,7 @@ const TXT = {
     hello: 'Здравствуйте! Я бот <b>TezBooking</b>.\n\nНахожу лучшие туры по реальным ценам туроператоров и пишу готовый пост для вашего канала: отель, откуда и когда вылет, сколько ночей, цена (с вашей наценкой) и фото. На русском и узбекском.',
     need_link: '🔗 Сначала подключите аккаунт: на сайте <b>Войти</b> → окно тарифов → <b>«Код для подключения бота»</b>, затем отправьте сюда:\n<code>/link 123456</code>',
     linked: '✅ Подключено: <b>{a}</b>. Ваша наценка: {m}%.\nТеперь нажмите «📝 Создать пост».', link_bad: '❌ Код неверный или истёк. Получите новый код на сайте.',
-    unlinked: 'Аккаунт отключён от бота.',
+    unlinked: 'Аккаунт отключён от бота.', need_plan: '🔒 Тариф не активен. На странице tezbooking.uz/admin выберите тариф, оплатите и отправьте чек. После подтверждения создание постов откроется.',
     choose_lang: 'Выберите язык бота:',
     choose_country: '🌍 В какую страну?', choose_nights: '🌙 Сколько ночей?', choose_when: '📅 Когда вылет?',
     when_soon: 'Ближайшие 2 недели', when_month: 'Следующий месяц', when_date: '📆 Ввести дату',
@@ -111,7 +113,7 @@ const TXT = {
 };
 const PLANG = { uz: 'UZ', ru: 'RU', both: 'UZ + RU' };
 
-function createTelegramBot({ token, db, accounts, live, root, demo = false, open = false, log = console, apiImpl, now = Date.now, rejectedRetryMs = 5 * 60000 }) {
+function createTelegramBot({ token, db, accounts, live, root, demo = false, open = false, log = console, apiImpl, now = Date.now, rejectedRetryMs = 5 * 60000, requirePaid = false }) {
   const api = apiImpl || createTelegramApi(token);
   const raw = db.raw;
   const site = P.loadSite(root);
@@ -164,6 +166,9 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
   };
   const markupOf = (c) => { const a = agencyOf(c); return a ? accounts.markupOf(a) : 10; };
   const allowed = (c) => allowAll || !!agencyOf(c);
+  // requirePaid: narx va post faqat tarifi faol firmaga
+  const planOk = (c) => !requirePaid || allowAll || accounts.isActive(agencyOf(c));
+  const desk = createPaymentDesk({ api, accounts, raw, log });       // owner: to'lovni Telegramda tasdiqlash
   const nm = (c) => P.names(I18N, c.lang);
 
   // ---------- Telegram yordamchilari ----------
@@ -437,8 +442,12 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
       save(c);
       return send(c, tx(c, 'linked', { a: escH(a.name), m: accounts.markupOf(a) }), menu(c));
     }
+    if (cmd === '/owner') return desk.link(msg, text.split(/\s+/)[1]);
     if (cmd === '/unlink') { c.agency_id = null; save(c); return send(c, tx(c, 'unlinked'), menu(c)); }
     if (!allowed(c)) return send(c, tx(c, 'need_link'));
+
+    const wantsPost = cmd === '/post' || text === TXT.uz.menu_post || text === TXT.ru.menu_post;
+    if (!planOk(c) && (wantsPost || c.st.step === 'await_date')) { c.st = {}; save(c); return send(c, tx(c, 'need_plan'), menu(c)); }
 
     // Kutilayotgan javoblar
     const step = c.st.step;
@@ -483,7 +492,7 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
       return runSearch(c);
     }
 
-    if (cmd === '/post' || text === TXT.uz.menu_post || text === TXT.ru.menu_post) return askCountry(c);
+    if (wantsPost) return askCountry(c);
     if (cmd === '/settings' || text === TXT.uz.menu_settings || text === TXT.ru.menu_settings) return showSettings(c);
     return send(c, tx(c, 'unknown'), menu(c));
   }
@@ -495,6 +504,7 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
     if (limited(actions, c.chat_id, ACTIONS_PER_MIN, 60000)) return answer(cb, tx(c, 'slow'));
     const data = String(cb.data || '');
     const [k, v, w] = data.split(':');
+    if (k === 'pay') return desk.callback(cb);
     await answer(cb);
 
     if (k === 'lang' && (v === 'uz' || v === 'ru')) {
@@ -504,6 +514,7 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
       return allowed(c) ? null : send(c, tx(c, 'need_link'));
     }
     if (!allowed(c)) return send(c, tx(c, 'need_link'));
+    if (!planOk(c) && ['c', 'n', 'w', 'again', 'o', 'top', 'list', 'photo', 'pub'].includes(k)) return send(c, tx(c, 'need_plan'), menu(c));
 
     if (k === 'c' && COUNTRIES.includes(v)) { c.st = { step: 'nights', country: v }; save(c); return askNights(c); }
     if (k === 'n' && NIGHTS.includes(+v) && c.st.country) { c.st.nights = +v; c.st.step = 'when'; save(c); return askWhen(c); }
@@ -630,7 +641,7 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
   return { start, stop, handle, findTours, parseDate, username: () => (me && me.username) || '',
     // ok — oxirgi 3 daqiqada Telegram bilan aloqa bo'lgan (so'rov 25 soniyada bir yangilanadi)
     status: () => ({ ok: running && !lastError && now() - lastOk < 3 * 60000, error: lastError, username: (me && me.username) || '' }),
-    _verifyChannel: verifyChannel };
+    onPayment: desk.onPayment, _verifyChannel: verifyChannel };
 }
 
 module.exports = { createTelegramBot, TXT };
