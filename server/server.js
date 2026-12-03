@@ -347,7 +347,8 @@ const fx = require('./fx').createFx({
 });
 if (process.env.FX_FETCH !== '0') fx.start();
 accounts.setFx(fx);
-const adminApi = require('./admin').createAdminApi({ db, sendJson, readBody, notify: bookingsApi.notify, password: process.env.ADMIN_PASSWORD || '', accounts, shield, operators: operatorLinks, live, fx });
+const adminApi = require('./admin').createAdminApi({ db, sendJson, readBody, notify: bookingsApi.notify, password: process.env.ADMIN_PASSWORD || '', accounts, shield, operators: operatorLinks, live, fx,
+  botStatus: () => (telegramBot ? telegramBot.status() : { ok: false, error: 'off', username: '' }) });
 // Telegram bot (TELEGRAM_BOT_TOKEN bo'lsa): tur agentliklar uchun kanalga post tayyorlaydi (server/telegram/bot.js)
 let telegramBot = null;
 if ((process.env.TELEGRAM_BOT_TOKEN || '').trim()) {

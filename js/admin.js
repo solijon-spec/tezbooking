@@ -273,6 +273,18 @@
     return `<div class="tbx-stats">${list.map(([label, value, sub, link]) => `
       <${link ? `a href="#${link}"` : 'div'} class="card tbx-tile${link ? ' tbx-tile-link' : ''}"><span class="label">${esc(label)}</span><strong>${esc(value)}</strong>${sub ? `<span class="hint">${esc(sub)}</span>` : ''}</${link ? 'a' : 'div'}>`).join('')}</div>`;
   }
+  // Telegram bot holati (Umumiy bo'lim): o'chib qolsa owner darhol ko'radi
+  const BOT_ERR = {
+    off: 'Serverda token yo\'q yoki noto\'g\'ri.',
+    token: 'Telegram tokenni qabul qilmadi: token almashtirilgan bo\'lishi mumkin.',
+    conflict: 'Shu bot boshqa joyda ham ishlayapti: o\'sha nusxani to\'xtating.',
+    network: 'Telegram bilan aloqa yo\'q, bot o\'zi qayta urinmoqda.'
+  };
+  function viewBot(b) {
+    if (!b) return '';
+    if (b.ok) return `<p class="hint">Telegram bot: <b>@${esc(b.username)}</b> ishlayapti.</p>`;
+    return `<div class="card tbx-notice"><b>Telegram bot ishlamayapti.</b> ${esc(BOT_ERR[b.error] || 'Bot ishga tushmoqda.')}</div>`;
+  }
   function viewOverview() {
     const s = state.stats; if (!s) return '<p class="muted">Yuklanmoqda…</p>';
     const products = Object.keys(PRODUCT).map(p => {
@@ -299,6 +311,7 @@
         <td class="tbx-actions">${actionFor(p)}</td></tr>`).join('')}</tbody>
   </table></div>`}
 </section>
+${viewBot(s.bot)}
 <section aria-labelledby="h-ov1">
   <h1 id="h-ov1" class="h2">Tur firmalar va tushum</h1>
   ${tiles([

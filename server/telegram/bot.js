@@ -111,7 +111,7 @@ const TXT = {
 };
 const PLANG = { uz: 'UZ', ru: 'RU', both: 'UZ + RU' };
 
-function createTelegramBot({ token, db, accounts, live, root, demo = false, open = false, log = console, apiImpl, now = Date.now }) {
+function createTelegramBot({ token, db, accounts, live, root, demo = false, open = false, log = console, apiImpl, now = Date.now, rejectedRetryMs = 5 * 60000 }) {
   const api = apiImpl || createTelegramApi(token);
   const raw = db.raw;
   const site = P.loadSite(root);
@@ -125,6 +125,7 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
   Object.keys(I18N.NAMES.cities).forEach(id => Object.values(I18N.NAMES.cities[id]).forEach(v => { CITY_BY_NAME[slugCity(v)] = id; }));
   const cityIdOf = (raw) => CITY_BY_NAME[slugCity(raw)] || CITY_BY_NAME[slugCity(String(raw || '').split(/[(,]/)[0])] || null;
   let running = false, offset = 0, me = null;
+  let lastOk = 0, lastError = '';         // oxirgi muvaffaqiyatli aloqa va xato (owner panel: bot ishlayaptimi)
   const chains = new Map();               // chat -> navbatdagi ish (bitta suhbat xabarlari ketma-ket)
   const actions = new Map(), searches = new Map();
   const photoIds = new Map();             // rasm fayli -> Telegram file_id (qayta yuklamaslik uchun)
@@ -562,13 +563,17 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
     let backoff = 1000;
     while (running) {
       try {
+        if (!me) me = await api.call('getMe', {});          // ishga tushishda aloqa bo'lmagan bo'lsa — keyin olinadi
         const updates = await api.call('getUpdates', { offset, timeout: 25, allowed_updates: ['message', 'callback_query'] }, 35000);
         for (const u of updates) { offset = Math.max(offset, u.update_id + 1); handle(u); }
         backoff = 1000;
+        lastOk = now(); lastError = '';
       } catch (e) {
         if (!running) break;
         if (e.name === 'AbortError') continue;
-        if (e.code === 401 || e.code === 404) { log.error('[telegram] token noto\'g\'ri — bot to\'xtatildi.'); running = false; break; }
+        lastError = e.code === 401 || e.code === 404 ? 'token' : e.code === 409 ? 'conflict' : 'network';
+        // Telegram tokenni rad etdi: bot butunlay to'xtamaydi — vaqti-vaqti bilan qayta urinadi
+        if (lastError === 'token') { log.error('[telegram] token rad etildi — keyinroq qayta urinadi.'); await sleep(rejectedRetryMs); continue; }
         if (e.code === 409) log.warn('[telegram] boshqa nusxa yoki webhook ishlayapti (409). Kutilmoqda…');
         else log.warn('[telegram] ulanish xatosi:', e.message);
         await sleep(e.retryAfter ? e.retryAfter * 1000 : backoff);
@@ -582,6 +587,7 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
     running = true;
     try {
       me = await api.call('getMe', {});
+      lastOk = now();
       await api.call('deleteWebhook', { drop_pending_updates: false }).catch(() => {});
       const cmds = (lang) => [
         { command: 'post', description: lang === 'ru' ? 'Создать пост для канала' : 'Kanal uchun post yaratish' },
@@ -614,14 +620,17 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
       log.log('  Telegram bot:             @' + me.username + (demo ? '  (DEMO narxlar)' : '') + (allowAll ? '  (ochiq rejim)' : ''));
     } catch (e) {
       log.error('[telegram] botni ishga tushirib bo\'lmadi:', e.description || e.message);
-      if (e.code === 401 || e.code === 404) { running = false; return; }
+      lastError = e.code === 401 || e.code === 404 ? 'token' : 'network';
     }
     loop();
   }
   function stop() { running = false; api.abortPoll && api.abortPoll(); }
 
   // username — firma panelida "@bot ga /link KOD yuboring" deb ko'rsatish uchun (bot ishga tushgach ma'lum bo'ladi)
-  return { start, stop, handle, findTours, parseDate, username: () => (me && me.username) || '', _verifyChannel: verifyChannel };
+  return { start, stop, handle, findTours, parseDate, username: () => (me && me.username) || '',
+    // ok — oxirgi 3 daqiqada Telegram bilan aloqa bo'lgan (so'rov 25 soniyada bir yangilanadi)
+    status: () => ({ ok: running && !lastError && now() - lastOk < 3 * 60000, error: lastError, username: (me && me.username) || '' }),
+    _verifyChannel: verifyChannel };
 }
 
 module.exports = { createTelegramBot, TXT };

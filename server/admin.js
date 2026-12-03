@@ -80,7 +80,7 @@ function agencyProblems(agencies, now = Date.now()) {
   return out.sort((x, y) => rank[x.severity] - rank[y.severity]);
 }
 
-function createAdminApi({ db, sendJson, readBody, notify, password, accounts, shield, operators, live, fx }) {
+function createAdminApi({ db, sendJson, readBody, notify, password, accounts, shield, operators, live, fx, botStatus }) {
   const sessions = new Map();           // token -> muddati (ms)
   const tries = new Map();              // ip -> [vaqtlar]
 
@@ -163,7 +163,8 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
           revenueTotal: pays.filter(p => p.status === 'paid' && p.currency === 'USD').reduce((s, p) => s + p.amount, 0),
           revenueMonthUzs: pays.filter(p => p.status === 'paid' && p.currency !== 'USD' && p.paidAt >= monthStart).reduce((s, p) => s + p.amount, 0),
           revenueTotalUzs: pays.filter(p => p.status === 'paid' && p.currency !== 'USD').reduce((s, p) => s + p.amount, 0),
-          paymentMode: accounts.mode
+          paymentMode: accounts.mode,
+          bot: botStatus ? botStatus() : null          // Telegram bot ishlayaptimi (owner panel → Umumiy)
         }));
       }
       if (route === '/agencies' || route === '/problems') {
