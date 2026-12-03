@@ -401,8 +401,8 @@ function createLive({
     } catch (error) {
       const failure = safeFailure(error);
       if (failure.error === 'verification_required') captchaUntil.set(operator.id, now() + pauseFor(operator.id));
-      // Javob bermadi: siteWaitMs dan oldin tugagan bo'lsa shu yerda hisoblanadi (keyin bo'lsa — searchAll'dagi "late" hisoblagan)
-      if ((failure.error === 'timeout' || failure.error === 'upstream_unavailable') && now() - started < siteWaitMs) noAnswer(dk);
+      // Faqat operatorning o'zi javob bermasa hisoblanadi (har ulagichning o'z vaqt chegarasi bor); navbatda kutish hisoblanmaydi
+      if (failure.error === 'timeout' || failure.error === 'upstream_unavailable') noAnswer(dk);
       result = { id: operator.id, ...failure, count: 0, ms: now() - started, offers: [] };
     }
     if (!operator.authKey) health[result.id] = { status: result.status, count: result.count, at: now() };
@@ -415,7 +415,8 @@ function createLive({
     const capped = (operator) => {
       let timer;
       const late = new Promise(resolve => { timer = setTimeout(() => {
-        noAnswer(operator.authKey || operator.id);
+        // Bu yerda "sayt o'chiq" deb hisoblanmaydi: operator navbatda turgan bo'lishi mumkin (bir vaqtda ko'p davlat qidirilsa).
+        // (2026-12-03: shu sabab sog'lom Asialuxe 10 daqiqaga o'chib, sahifada 0 ta paket chiqardi.)
         resolve(withStale(kind, operator, query, { id: operator.id, status: 'error', error: 'timeout', count: 0, ms: siteWaitMs, offers: [] }));
       }, siteWaitMs); });
       return Promise.race([runOperator(kind, operator, query), late]).finally(() => clearTimeout(timer));

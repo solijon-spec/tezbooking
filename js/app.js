@@ -602,13 +602,13 @@
   }
   function liveStatus(dests, q) {
     let loading = 0, done = 0, failed = 0, at = 0;
-    const ops = {};
+    const ops = {}, waiting = {};         // waiting — hali javob bermagan operatorlar (sayt ularni o'zi qayta so'raydi)
     dests.forEach(c => {
       const sig = D.live.sig(c, q, state.date);
       const e = D.live.entry(c, q, state.date);
       if (e && e.partial && livePending[sig]) loading++;
       else if (e) {
-        done++; e.ops.forEach(o => { if (o.status === 'ok') ops[o.id] = (ops[o.id] || 0) + o.count; });
+        done++; e.ops.forEach(o => { if ((o.error === 'timeout' || o.error === 'busy') && !o.stale && o.ms > 0) waiting[o.id] = true; if (o.status === 'ok') ops[o.id] = (ops[o.id] || 0) + o.count; });
         // Bazadan berilgan natija — operatordan olingan haqiqiy vaqti (dbAt) ko'rsatiladi
         const dbAt = Math.min.apply(null, e.ops.filter(o => o.status === 'ok' && o.dbAt && !o.stale).map(o => o.dbAt).concat([e.srvAt || e.at]));
         at = at ? Math.min(at, dbAt) : dbAt;
@@ -618,7 +618,7 @@
     });
     // Operatorlardan olingan vaqt (soat:daqiqa) — har 5 daqiqada yangilanadi
     const time = at ? new Date(at).toLocaleTimeString(state.lang === 'en' ? 'en-GB' : 'ru-RU', { hour: '2-digit', minute: '2-digit' }) : '';
-    return { loading, done, failed, ops: Object.keys(ops).length, time };
+    return { loading, done, failed, ops: Object.keys(ops).length, waiting: Object.keys(waiting).length, time };
   }
   function fetchLive(forceFresh) {
     if (refreshing && forceFresh !== true) return Promise.resolve();
@@ -1828,8 +1828,8 @@
     <p class="bold" style="font-size:17px">${esc(t('gds_hidden_title', { n: vm.hiddenGds }))}</p>
     <p class="muted" style="margin:6px 0 14px;font-size:14px">${esc(t('gds_hidden_text'))}</p>
     <button type="button" class="btn btn-dark" data-action="showGds">${esc(t('gds_hidden_btn'))}</button>` : `
-    <p class="bold" style="font-size:17px">${esc(t(isHotels() ? 'live_empty_title_h' : 'live_empty_title'))}</p>
-    <p class="muted" style="margin:6px 0 14px;font-size:14px">${esc(t('live_empty_text'))}</p>`}
+    <p class="bold" style="font-size:17px">${esc(t(vm.live.waiting ? 'live_wait_title' : isHotels() ? 'live_empty_title_h' : 'live_empty_title'))}</p>
+    <p class="muted" style="margin:6px 0 14px;font-size:14px">${esc(vm.live.waiting ? t('live_wait_text', { n: vm.live.waiting }) : t('live_empty_text'))}</p>`}
   </div>` : `
   <div class="empty" data-key="empty">
     <p class="bold" style="font-size:17px">${esc(t('empty_title'))}</p>
