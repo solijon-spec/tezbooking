@@ -39,6 +39,14 @@ test('budget: a CAPTCHA halves the limit once per wave (min 10); 6 quiet hours r
   assert.strictEqual(b.setLimit('kompas', 500), 120, 'manual limit is clamped to max');
 });
 
+test('budget: an operator whose limit was cut spends fewer requests per search', () => {
+  const b = createBudget({ env: {} });
+  assert.strictEqual(b.pagesFor('kompas', 6), 6, 'normal limit — full search');
+  b.onCaptcha('kompas');
+  assert.strictEqual(b.pagesFor('kompas', 6), 2, 'limit was halved — only the cheapest pages');
+  assert.strictEqual(b.pagesFor('prestige', 6), 6, 'others are not affected');
+});
+
 test('budget: limits and CAPTCHA history survive a restart (file)', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-budget-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

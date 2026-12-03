@@ -652,15 +652,17 @@ function createLive({
     return Math.max(captchaUntil.get(id) || 0, lastCap ? lastCap + pauseFor(id) : 0);
   };
   const usesBudget = (op) => !!budget && !op.adapter;                 // limit faqat SAMO so'rovlariga (samo.js http)
+  // Bitta qidiruv narxi (so'rovlarda): kichik limitli operatorda 2 sahifa + qo'shni kunlar + sessiya
+  const pfCost = (op) => (budget && budget.pagesFor && budget.pagesFor(op.id, 6) < 6 ? 4 : PF.searchCost);
   function pfPerHour(op) {
     if (!usesBudget(op)) return PF.perHour;
-    return Math.max(1, Math.floor(budget.limitOf(op.id) * PF.share / PF.searchCost));
+    return Math.max(1, Math.floor(budget.limitOf(op.id) * PF.share / pfCost(op)));
   }
   function pfNext(op) {
     const s = pfOf(op.id), t = now();
     if (s.busy || t - s.lastAt < 3600000 / pfPerHour(op)) return null;
     if (pausedUntil(op.id) > t) return null;
-    if (usesBudget(op) && budget.headroom(op.id) < PF.searchCost) return null;
+    if (usesBudget(op) && budget.headroom(op.id) < pfCost(op)) return null;
     let best = null;
     for (const item of pfPlan()) {
       if ((s.skip.get(item.country) || 0) > t) continue;

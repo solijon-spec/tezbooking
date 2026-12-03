@@ -111,6 +111,10 @@ const metaCache = new Map();         // opId|shahar -> { states, at }  (davlatla
 // Operatorga soatlik so'rov limiti (server/live/budget.js): limit tugasa — so'rov yuborilmaydi (LIVE_BUDGET → "throttled")
 let budget = null;
 function setBudget(b) { budget = b || null; }
+const pageCount = (id, max) => (budget && budget.pagesFor ? budget.pagesFor(id, max) : max);
+// Chala sahifa (ro'yxat bo'sh): "sotmaydi" / "uchmaydi" degani emas — xato deb olinadi va keshga yozilmaydi.
+// (2026-12-03: Centrum sahifasi chala kelib, 1 soat "Toshkentdan uchmaydi" bo'lib turardi.)
+const incomplete = () => Object.assign(new Error('supplier page incomplete'), { code: 'LIVE_UPSTREAM_STATUS' });
 const budgetError = () => Object.assign(new Error('operator request budget exhausted'), { code: 'LIVE_BUDGET' });
 
 async function http(op, url, opts, signal, fetchImpl = safeFetch) {
@@ -216,6 +220,7 @@ async function states(op, townInc, signal) {
   const k = op.id + '|' + townInc, c = metaCache.get(k);
   if (c && Date.now() - c.at < 6 * 3600000) return c.states;
   const st = options(await samo(op, 'samo_action=TOWNFROMINC&TOWNFROMINC=' + townInc, signal), 'STATEINC');
+  if (!st.length) throw incomplete();
   metaCache.set(k, { states: st, at: Date.now() });
   return st;
 }
@@ -281,6 +286,7 @@ function townKeys(towns, match) {
 }
 async function departure(op, from, signal) {
   const s = await session(op, signal);
+  if (!s.towns.length) { sessions.delete((op.authKey || op.id) + '|search_tour'); throw incomplete(); }
   const want = (FROM_RU[from] || FROM_RU.tas).map(norm);
   return s.towns.find(t => want.includes(norm(t.title)));
 }
@@ -460,7 +466,7 @@ async function search(op, q) {
     // Qo'shni kunlar so'rovi tanlangan kunning birinchi sahifasidan keyin boshlanadi (u bilan raqobatlashmasin)
     let firstDone;
     const firstPage = new Promise(resolve => { firstDone = resolve; });
-    const dayP = dayOk ? pages(op, qsFor(q.date, q.date), page, page > 1 ? MORE_PAGES : MAX_PAGES, ctl.signal, deadline, firstDone) : null;
+    const dayP = dayOk ? pages(op, qsFor(q.date, q.date), page, pageCount(op.id, page > 1 ? MORE_PAGES : MAX_PAGES), ctl.signal, deadline, firstDone) : null;
     if (!dayOk) firstDone();
     // Qo'shni kunlar (sayt kunlar tasmasi): ±window bo'yicha faqat birinchi sahifa — har kunning eng arzonlari
     const windowP = page === 1 && (q.window || !dayOk)

@@ -148,8 +148,11 @@ function createBudget({ env = process.env, file = null, now = Date.now } = {}) {
     return s.limit - lastHour(s, t);
   }
   const limitOf = (id) => state(id).limit;
+  // Limiti kichraygan operatorda (CAPTCHA'dan keyin) bitta qidiruv kam so'rov sarflasin: eng arzon 2 sahifa, qolgani "yana yuklash" bilan.
+  // (2026-12-03: Kompas limiti 18, bitta qidiruv 8 so'rov edi — soatiga 2 ta qidiruv, qolganlari "limit tugadi" bo'lib 0 paket chiqardi.)
+  const pagesFor = (id, max) => (limitOf(id) < BASE ? Math.min(2, max) : max);
 
-  return { take, pace, onCaptcha, onSuccess, pauseMs, headroom, limitOf, setDown, downOf, setLimit, stats, lastCaptchaOf, settings: { base: BASE, min: MIN, max: MAX, gapMs: GAP } };
+  return { take, pace, onCaptcha, onSuccess, pauseMs, headroom, limitOf, pagesFor, setDown, downOf, setLimit, stats, lastCaptchaOf, settings: { base: BASE, min: MIN, max: MAX, gapMs: GAP } };
 }
 
 module.exports = { createBudget };

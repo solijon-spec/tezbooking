@@ -185,7 +185,7 @@ test('prefetch skips an operator in a CAPTCHA pause or without enough hourly lim
   s.live.stop();
 
   const b2 = createBudget({ env: { LIVE_OP_MIN_GAP_MS: '0', LIVE_OP_REQ_PER_HOUR: '10' } });
-  for (let i = 0; i < 5; i++) b2.take('kompas');                // soatlik limitdan 5 tasi qoldi — bitta qidiruvga (8) yetmaydi
+  for (let i = 0; i < 8; i++) b2.take('kompas');                // soatlik limitdan 2 tasi qoldi — bitta qidiruvga yetmaydi
   const s2 = setup({ budget: b2, prefetch: { countries: ['tr'], centers: [7], tickMs: 0 } });
   await s2.live.prefetchTick();
   assert.ok(!s2.calls.some(c => c.startsWith('kompas')), 'not enough limit left — users keep it');
