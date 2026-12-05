@@ -22,7 +22,7 @@
     { id: 'kompas', name: 'Kompas Tour', site: 'https://online.uz.kompastour.com/search_tour', sys: 'samo', color: '#0057B8', f: 1.01 },
     { id: 'fstravel', name: 'FUN&SUN', site: 'https://b2b.fstravel.asia/', sys: 'samo', color: '#F28C00', f: 1.02 },
     { id: 'pegas', name: 'Pegas Touristik', site: 'https://uz.pegast.asia/PackageSearch', sys: 'pegas', color: '#D2232A', f: 0.995 },
-    { id: 'crystalbay', name: 'Crystal Bay', site: 'https://booking.crystalbay.com/search_tour', sys: 'samo', color: '#00A3C4', f: 1.03 },
+    { id: 'crystalbay', name: 'Crystal Bay', site: 'https://booking-uz.crystalbay.com/search_tour', sys: 'samo', color: '#00A3C4', f: 1.03 },
     { id: 'kazunion', name: 'Kazunion', site: 'https://online.kazunion.com/', sys: 'samo', color: '#1B4F9C', f: 0.99 },
     { id: 'kazunionae', name: 'Kazunion UAE', site: 'https://uae.kazunion.com', sys: 'own', countries: ['ae'], color: '#2A6FCB', f: 0.98 },
     { id: 'centrum', name: 'Centrum Holidays', site: 'https://online.centrum-holidays.com/search_tour', sys: 'samo', color: '#6D28D9', f: 1.015 },

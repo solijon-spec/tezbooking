@@ -44,7 +44,8 @@ const OPERATORS = [
   { id: 'fstravel', name: 'FUN&SUN', search: 'https://b2b.fstravel.asia/search_tour' },
   { id: 'flykhiva', name: 'FlyKhiva', search: 'https://b2b.flykhiva.travel/search_tour' },
   { id: 'malva', name: 'Malva Tour', search: 'https://malvatouroperator.uz/search_tour' },
-  { id: 'crystalbay', name: 'Crystal Bay', search: 'https://booking.crystalbay.com/search_tour' },
+  // Crystal Bay: booking-uz — O'zbekiston kabineti (Toshkentdan uchish; 2026-12-02 da tekshirilgan). booking.crystalbay.com Toshkentdan sotmaydi.
+  { id: 'crystalbay', name: 'Crystal Bay', search: 'https://booking-uz.crystalbay.com/search_tour' },
   { id: 'easybooking', name: 'Easybooking', search: 'https://tours.easybooking.uz/search_tour' },
   { id: 'kompas', name: 'Kompas Tour', search: 'https://online.uz.kompastour.com/search_tour' },
   { id: 'centrum', name: 'Centrum Holidays', search: 'https://online.centrum-holidays.com/search_tour' },

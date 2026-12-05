@@ -346,7 +346,7 @@
   const AG_SITES = [   // [id, nomi, sayt, js/data.js dagi operator id, demo ishchi bormi, kabinet logini]
     ['aqua', 'Aqua Travel', 'https://agency.aqua-travelgroup.com/tour-package', 'aqua', 0],
     ['asialuxe', 'Asialuxe', 'https://b2b.asialuxe.uz/login', 'asialuxe', 1, 1],
-    ['crystalbay', 'Crystal Bay', 'https://booking.crystalbay.com/search_tour', 'crystalbay', 1, 1],
+    ['crystalbay', 'Crystal Bay', 'https://booking-uz.crystalbay.com/search_tour', 'crystalbay', 1, 1],
     ['kompas', 'Kompas Tour', 'https://online.uz.kompastour.com/search_tour', 'kompas', 1, 1],
     ['prestige', 'Prestige', 'http://online.uz-prestige.com/', 'prestige', 1, 1],
     ['pegas', 'Pegas', 'https://uz.pegast.asia/PackageSearch', 'pegas', 1, 1],
