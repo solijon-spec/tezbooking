@@ -90,7 +90,9 @@ test('live: an operator skipped because of its limit keeps its previous packages
   live.stop();
 });
 
-test('budget: pace() spaces requests to one operator by the minimum gap; other operators are not delayed', async () => {
+test('budget: pace() spaces requests to one operator by the minimum gap; other operators are not delayed', async (t) => {
+  // pace() taymeri unref qilingan (server jarayonini ushlab turmasin) — testda hodisalar sikli ochiq tursin
+  const keep = setInterval(() => {}, 1000); t.after(() => clearInterval(keep));
   const b = createBudget({ env: { LIVE_OP_MIN_GAP_MS: '120' } });
   const t0 = Date.now();
   await b.pace('kompas'); await b.pace('kompas'); await b.pace('kompas');
