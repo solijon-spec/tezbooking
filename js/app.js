@@ -712,7 +712,7 @@
       ? window.TB_CITIES.cityMatcher(selectedCity.id, selectedCity.country) : null;
     const hotelChoicesByName = new Map();
     rows.forEach(r => {
-      if (!r.offers.length || !r.h.name || (cityMatcher && !cityMatcher(r.h.city))) return;
+      if (!r.offers.some(bookable) || !r.h.name || (cityMatcher && !cityMatcher(r.h.city))) return;
       const key = r.h.name.trim().toLowerCase();
       let choice = hotelChoicesByName.get(key);
       if (!choice) {
@@ -720,7 +720,7 @@
         hotelChoicesByName.set(key, choice);
       }
       choice.places.add(cityName(r.h.city) + ', ' + countryName(r.h.country));
-      r.offers.forEach(o => choice.operators.add(o.op.id));
+      r.offers.filter(bookable).forEach(o => choice.operators.add(o.op.id));
     });
     const hotelChoices = Array.from(hotelChoicesByName.values())
       .map(h => ({ name: h.name, place: Array.from(h.places).join(' / '), stars: h.stars, operators: h.operators.size }))
@@ -1006,7 +1006,7 @@
       let cnt = 0, mn = Infinity;
       rows.forEach(r => {
         if (!hotelVisible(r.h)) return;
-        r.offers.forEach(x => { if (x.op.id === o.id) { cnt++; mn = Math.min(mn, x.price); } });
+        r.offers.forEach(x => { if (x.op.id === o.id && bookable(x)) { cnt++; mn = Math.min(mn, x.price); } });
       });
       return { id: o.id, name: o.name, color: o.color, site: o.site, sys: o.sys, live: o.live || !!liveOps[o.id], cnt, on: state.ops[o.id] !== false,
         sub: staleOps[o.id] ? t('op_stale', { time: staleTime(staleOps[o.id]) }) + ' · ' + t('offers_n', { n: cnt })
@@ -2215,7 +2215,7 @@
         if (q.city && (cityById(q.city) || {}).country === c) params.set('city', q.city);
         const day = state.date;
         return sync.request('/api/live/tours?' + params, {}, 90000).then(data => {
-          D.live.set(c, q, day, { operators: data.operators, offers: (data.offers || []).filter(o => o.checkIn === day) }, true);
+          D.live.set(c, q, day, { operators: data.operators, offers: (data.offers || []).filter(o => o.checkIn === day) }, 'more');
         });
       }).filter(Boolean);
       if (!jobs.length) return;

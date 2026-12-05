@@ -460,7 +460,8 @@
       localStorage.setItem(LIVE_KEY, JSON.stringify(list));
     } catch (e) { /* to'lgan */ }
   }
-  // merge: "Operatordan yana yuklash" — mavjud natijaga keyingi sahifalar qo'shiladi, operator holati (more/next) yangilanadi.
+  // merge: mavjud natijaga qo'shiladi, operator holati (more/next) yangilanadi. merge === 'more' — "Operatordan yana yuklash"
+  // (keyingi, qimmatroq sahifalar): bor paketning arzon narxi ustiga yozilmaydi.
   // data.partial: qo'shni kun (±3 kun so'rovidan, faqat eng arzonlari) — shu kun tanlanganda to'liq qayta so'raladi.
   function setLive(country, q, dateIso, data, merge) {
     const sig = liveSig(country, q, dateIso);
@@ -469,6 +470,7 @@
     const entry = old || { at: Date.now(), srvAt: data.at || Date.now(), country, hotelIds: [], offers: {}, ops: data.operators || [], partial: !!data.partial };
     // Qo'shilayotgan operator holati yangilanadi (yana yuklash: more/next; xato bergan operator qayta so'ralganda: status ham)
     if (old) (data.operators || []).forEach(x => { const i = old.ops.findIndex(o => o.id === x.id); if (i >= 0) old.ops[i] = Object.assign({}, old.ops[i], x, { more: x.more, next: x.next }); });
+    const seen = new Set();      // shu javobda yozilgan kalitlar
     (data.offers || []).forEach(r => {
       if (!OP_BY_ID[r.opId] || !r.hotel || !(r.price > 0)) return;
       const hid = 'L' + hash36(country + '|' + slug(r.hotel) + '|' + slug(r.city));
@@ -483,7 +485,8 @@
       liveKeys.add(key);
       const prev = list.find(o => o.key === key);
       const offer = { key, op: OP_BY_ID[r.opId], meal: r.meal, mealRaw: r.mealRaw, room: r.room || 'std', price: r.price,
-        avail: r.avail === 'ok' || r.avail === 'few' ? r.avail : 'req', seats: r.seats === 'none' ? 'few' : r.seats, instant: r.avail === 'ok', tour: r.tour, live: true,
+        // 'stop' (sotuv to'xtagan) va seats 'none' (reysda joy yo'q) o'zgartirilmaydi — sayt bunday paketlarni yashiradi
+        avail: r.avail === 'ok' || r.avail === 'few' || r.avail === 'stop' ? r.avail : 'req', seats: r.seats, instant: r.avail === 'ok', tour: r.tour, live: true,
         // Paket tarkibi (server/live): reys va chipta narxi, mehmonxona ≈ paket − chipta; GDS paket; tur paket ichidan olingan mehmonxona
         gds: !!r.gds, fromTour: !!r.fromTour, withFlight: !!r.withFlight,
         // Uchish vaqti tur qatorining o'zidan (operator javobi); sana — reys sanasi (tunda uchsa kirish kunidan farq qilishi mumkin)
@@ -493,8 +496,13 @@
         packagePrice: r.packagePrice > 0 ? r.packagePrice : null,
         // Operator narxi boshqa valyutada (EUR): price — operatorning o'zi o'girgan USD narxi
         opPrice: r.opPrice > 0 ? r.opPrice : null, opCurrency: r.opCurrency || '' };
-      if (prev) list[list.indexOf(prev)] = offer;
-      else list.push(offer);
+      // Bir xil kalitli bir necha qator (2026-12-05: Kompasda "NEST By Hawks Hotels," va "NEST By Hawks Hotels" — operatorda
+      // ikki yozuv, $2394 va $2418): sotiladiganlari ichidan eng arzoni qoladi. Oldin oxirgisi, ya'ni qimmati ko'rinardi.
+      const unsellable = (o) => o.avail === 'stop' || o.seats === 'none';
+      const better = () => (unsellable(offer) !== unsellable(prev) ? !unsellable(offer) : offer.price < prev.price);
+      if (!prev) list.push(offer);
+      else if ((merge !== 'more' && !seen.has(key)) || better()) list[list.indexOf(prev)] = offer;
+      seen.add(key);
     });
     if (old) old.at = Date.now();
     live[sig] = entry;

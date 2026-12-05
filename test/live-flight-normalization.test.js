@@ -45,3 +45,46 @@ test('live package refresh replaces the previous price even when the new price i
   const entry = data.live.entry('ae', query, date);
   assert.equal(entry.offers[entry.hotelIds[0]][0].price, 1230);
 });
+
+test('stop-sale and no-seat rows stay unsellable and never displace a sellable row of the same package', () => {
+  const data = loadData();
+  const query = { from: 'tas', nights: 7, adults: 2, childAges: [] };
+  const date = '2026-12-12';
+  const row = {
+    opId: 'kompas', hotel: 'Sands Garden', stars: 3, city: 'Thoddoo', checkIn: date, nights: 7,
+    price: 2800, avail: 'stop', seats: 'ok', meal: 'BB', room: 'DBL', roomKey: '1', mealKey: '2', tour: 'MDV GDS'
+  };
+  const shown = (offers) => {
+    data.live.set('mv', query, date, { offers });
+    const entry = data.live.entry('mv', query, date);
+    return entry.offers[entry.hotelIds[0]][0];
+  };
+
+  assert.equal(shown([row]).avail, 'stop');
+  assert.equal(shown([Object.assign({}, row, { avail: 'ok', seats: 'none' })]).seats, 'none');
+  const sellable = Object.assign({}, row, { avail: 'few', price: 2900 });
+  assert.equal(shown([row, sellable]).price, 2900);
+  assert.equal(shown([sellable, row]).price, 2900);
+});
+
+test('rows that collapse into one package keep the cheapest price, also after loading more pages', () => {
+  const data = loadData();
+  const query = { from: 'tas', nights: 7, adults: 2, childAges: [] };
+  const date = '2026-12-12';
+  // Same hotel entered twice by the operator (trailing comma), rows arrive cheapest first
+  const row = {
+    opId: 'kompas', hotel: 'NEST By Hawks Hotels,', stars: 2, city: 'Kamadhoo', checkIn: date, nights: 7,
+    price: 2394, avail: 'req', meal: 'BB', room: 'Double Studio Room / DBL', roomKey: '1', mealKey: '2', tour: 'MDV GDS'
+  };
+  const price = () => {
+    const entry = data.live.entry('mv', query, date);
+    assert.equal(entry.offers[entry.hotelIds[0]].length, 1);
+    return entry.offers[entry.hotelIds[0]][0].price;
+  };
+
+  data.live.set('mv', query, date, { offers: [row, Object.assign({}, row, { hotel: 'NEST By Hawks Hotels', price: 2418 })] });
+  assert.equal(price(), 2394);
+
+  data.live.set('mv', query, date, { offers: [Object.assign({}, row, { price: 2700 })] }, 'more');
+  assert.equal(price(), 2394);
+});
