@@ -28,15 +28,20 @@
   const post = (path, body) => request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
   let adminUrl = '';
+  // Internetdagi sayt (tezbooking.uz): server vaqtincha javob bermasa ham u bor — qayta urinish kerak
+  const publicSite = () => /^https?:$/.test(location.protocol) && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
   async function find() {
     const candidates = [];
     if (global.TEZBOOKING_API) candidates.push(String(global.TEZBOOKING_API).replace(/\/$/, ''));
-    if (/^https?:$/.test(location.protocol)) candidates.push('');
-    candidates.push('http://localhost:3000');
+    const web = /^https?:$/.test(location.protocol);
+    if (web) candidates.push('');
+    // localhost — faqat ishlab chiqishda (fayldan yoki shu kompyuterdan ochilganda); haqiqiy saytda so'ralmaydi
+    if (!publicSite()) candidates.push('http://localhost:3000');
     for (const b of candidates) {
       try {
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 2500);
+        // Saytning o'z serveri sekin tarmoqda ham kutiladi (TLS ulanishning o'zi 3–4 soniya bo'lishi mumkin)
+        const timer = setTimeout(() => ctrl.abort(), b === '' ? 10000 : 2500);
         const resp = await fetch(b + '/api/health', { signal: ctrl.signal, cache: 'no-store' });
         clearTimeout(timer);
         const info = resp.ok ? await resp.json() : null;
@@ -74,6 +79,7 @@
 
   global.TezSync = {
     find,
+    publicSite,
     online: () => base != null,
     adminUrl: () => (adminUrl && adminUrl[0] === '/' ? (base || '') + adminUrl : adminUrl),
     sameOrigin: () => base === '',          // login (cookie) faqat sayt server orqali ochilganda ishlaydi

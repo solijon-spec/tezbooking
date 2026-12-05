@@ -1352,6 +1352,8 @@
   function viewGate() {
     const a = account();
     if (a.canBook || !syncChecked) return '';      // server hali tekshirilmoqda — xabar miltillamasin
+    // Internetdagi saytda server javob bermayapti — tarif haqida gapirilmaydi (xabarni natijalar ustidagi qator beradi)
+    if (!a.available && serverDown()) return '';
     const text = !a.available ? t('acc_need_server') : !a.loggedIn ? t('gate_login') : a.pending ? t(window.TezAccount.info().pending[0].receipt ? 'pay_sent' : 'gate_pending') : t('gate_text');
     return `
   <div class="gate" data-key="gate" role="note">
@@ -1360,6 +1362,9 @@
     ${a.available ? `<button type="button" class="btn btn-accent" data-action="account">${esc(t(a.loggedIn ? 'gate_btn' : 'acc_login'))}</button>` : ''}
   </div>`;
   }
+  const serverDown = () => !!sync && sync.publicSite() && !sync.online();
+  const liveFailedText = () => t(serverDown() ? 'acc_offline' : 'live_failed');
+  const noServerText = () => t(serverDown() || !syncChecked ? 'acc_offline' : 'acc_need_server');
   // Akkaunt holati (js/account.js); server bo'lmasa — available: false
   function account() {
     const A = window.TezAccount, i = A ? A.info() : null;
@@ -1385,11 +1390,11 @@
   ${vm.live ? `
   <p class="live-note${vm.live.loading ? ' loading' : ''}" data-key="live-note" role="status">
     <span class="live-dot" aria-hidden="true"></span>
-    ${esc(vm.live.loading ? t('live_loading') : vm.live.failed && !vm.live.done ? t('live_failed') : t('live_note_f', { n: vm.live.ops }))}
+    ${esc(vm.live.loading ? t('live_loading') : vm.live.failed && !vm.live.done ? liveFailedText() : t('live_note_f', { n: vm.live.ops }))}
   </p>` : `<p class="demo-note">${esc(t('demo_note_f'))}</p>`}
   ${viewGate()}
   ${vm.flights.map(viewFlight).join('')}
-  ${vm.flights.length || (vm.live && vm.live.loading) ? '' : vm.live ? `
+  ${vm.flights.length || (vm.live && (vm.live.loading || (vm.live.failed && !vm.live.done))) ? '' : vm.live ? `
   <div class="empty" data-key="empty-live">
     <p class="bold" style="font-size:17px">${esc(t('live_empty_title_f'))}</p>
     <p class="muted" style="margin:6px 0 14px;font-size:14px">${esc(t('live_empty_text_f'))}</p>
@@ -1805,7 +1810,7 @@
   ${vm.live ? `
   <p class="live-note${vm.live.loading ? ' loading' : ''}" data-key="live-note" role="status">
     <span class="live-dot" aria-hidden="true"></span>
-    ${esc(vm.live.loading ? t('live_loading') : vm.live.failed && !vm.live.done ? t('live_failed') : vm.live.time ? t('live_note_t', { n: vm.live.ops, time: vm.live.time }) : t('live_note', { n: vm.live.ops }))}
+    ${esc(vm.live.loading ? t('live_loading') : vm.live.failed && !vm.live.done ? liveFailedText() : vm.live.time ? t('live_note_t', { n: vm.live.ops, time: vm.live.time }) : t('live_note', { n: vm.live.ops }))}
   </p>` : `<p class="demo-note">${esc(t(isHotels() ? 'demo_note_h' : 'demo_note'))}</p>`}
   ${state.hotelFocus && !isHotels() ? `
   <div class="focus-note" data-key="focus-note">
@@ -1823,7 +1828,7 @@
     <span class="small muted">${esc(t('shown_of', { a: vm.tours.length, b: vm.tourTotal }))}</span>
     <button type="button" class="btn" data-action="moreTours">${esc(t('show_more', { n: Math.min(TOUR_PAGE, vm.tourTotal - vm.tours.length) }))}</button>
   </div>` : '') : vm.hotels.map(viewHotel).join('')}
-  ${vm.hotels.length || (vm.live && vm.live.loading) ? '' : vm.live ? `
+  ${vm.hotels.length || (vm.live && (vm.live.loading || (vm.live.failed && !vm.live.done))) ? '' : vm.live ? `
   <div class="empty" data-key="empty-live">${vm.hiddenGds ? `
     <p class="bold" style="font-size:17px">${esc(t('gds_hidden_title', { n: vm.hiddenGds }))}</p>
     <p class="muted" style="margin:6px 0 14px;font-size:14px">${esc(t('gds_hidden_text'))}</p>
@@ -2248,7 +2253,7 @@
     add: (key) => toggleOffer(key),
     // Kirish / tariflar oynasi (js/account.js)
     account: () => {
-      if (!window.TezAccount || !window.TezAccount.open()) setState({ note: t('acc_need_server') });
+      if (!window.TezAccount || !window.TezAccount.open()) setState({ note: noServerText() });
     },
     book: (key) => {
       const x = offerIndex[key];
@@ -2256,7 +2261,7 @@
       // Bron qilish faqat kirgan va tarifi faol tur firmaga
       const acc = account();
       if (!acc.canBook) {
-        if (!acc.available) setState({ note: t(syncChecked ? 'acc_need_server' : 'acc_offline') });
+        if (!acc.available) setState({ note: noServerText() });
         else window.TezAccount.open();
         return;
       }
@@ -2448,10 +2453,22 @@
     } catch (e) { /* keyingi safar qayta urinadi */ }
     migrating = false;
   }
+  // Server javob bermasa qayta so'raladi (oxirgi qiymat takrorlanadi) — sahifani yangilash shart emas
+  const RETRY_MS = [1000, 3000, 7000, 15000, 30000];
+  const wait = (attempt) => new Promise(done => setTimeout(done, RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]));
   async function initSync() {
-    const found = !!sync && await sync.find();
-    syncChecked = true;
-    if (!found) { liveDecided = true; render(); return; }
+    let found = !!sync && await sync.find();
+    // Internetdagi saytda bitta muvaffaqiyatsiz tekshiruv "server yo'q" degani emas
+    for (let n = 0; !found && sync && sync.publicSite(); n++) {
+      if (n === 2) { syncChecked = true; liveDecided = true; render(); }   // uch marta javobsiz — foydalanuvchiga aytiladi
+      await wait(n);
+      found = await sync.find();
+    }
+    if (!found) { syncChecked = true; liveDecided = true; render(); return; }
+    // Server topildi: akkaunt va katalog olinguncha yana "narxlar olinmoqda" (xato xabari miltillamasin)
+    syncChecked = false;
+    liveDecided = false;
+    render();
     // Operatorlar katalogi: admin qo'shgan operatorlar va kirgan firmaning o'z kabinetlari (server/live → catalog)
     const loadCatalog = async () => {
       const st = await sync.request('/api/live/status');
@@ -2479,10 +2496,16 @@
     // Server operatorlardan haqiqiy narxlarni ola oladimi (demo rejimda — yo'q)
     try { await loadCatalog(); liveReady = true; } catch (e) { liveReady = false; }
     await window.TezAccount.init();
+    syncChecked = true;
     liveDecided = true;
     render();
     await pullBookings();
     sync.subscribe(pullBookings);
+    // Katalog olinmagan bo'lsa — keyinroq qayta (aks holda sahifa yangilanguncha narx chiqmaydi)
+    for (let n = 0; !liveReady; n++) {
+      await wait(n);
+      try { await loadCatalog(); liveReady = true; render(); } catch (e) { /* yana urinadi */ }
+    }
   }
   initSync();
 
