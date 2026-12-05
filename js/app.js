@@ -92,6 +92,8 @@
     adults: 2, childAges: [], rooms: 1,
     ops: {}, stars: {}, meals: {}, cities: {},   // filtrlar: false = o'chirilgan
     onlyAvail: false, instant: false, maxPrice: null, hotelQuery: '',
+    // Mehmonxona maydoni (yozib qidirish): yozilgan matn, ro'yxat ochiqmi, klaviaturada belgilangan qator
+    hotelPick: '', hotelPickOpen: false, hotelPickIdx: 0,
     // paket filtrlari: chipta narxi ko'rsatilgan; gdsOnly — GDS'siz (charter) turlar yashirin; noGds — GDS paketlar yashirin.
     // Saytga kirganda hammasi ko'rinadi — charter va GDS (2026-12-02, owner qarori: eng arzon tur hech qachon yashirilmasin;
     // dekabrda Turkiyaga charter kam: GDS yashirin bo'lganda 8-dek eng arzoni $1 121 ko'rinib, $1 042 lik GDS tur yashirilardi).
@@ -1177,24 +1179,70 @@
     </div>`;
   }
 
+  // Mehmonxona maydoni: nomini yozib topish (combobox). Ro'yxatda — hozirgi natijalardagi paketli mehmonxonalar.
+  // Tanlansa (yoki Enter) — barcha operatorlarda shu mehmonxona bo'yicha qidiruv (hotelFocus). Ro'yxatda bo'lmasa —
+  // "Barcha operatorlarda qidirish: «...»" qatori yozilgan nom bo'yicha qidiradi.
+  const HP_LIMIT = 50;
+  const hpNorm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/[ʻʼ'`’‘]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const hpCanSearch = (q) => String(q || '').replace(/[^\p{L}\p{N}]/gu, '').length >= 3;
+  function hotelPickMatches(choices, query) {
+    const q = hpNorm(query);
+    if (!q) return choices.slice(0, HP_LIMIT);
+    const words = q.split(' ');
+    return choices.map(h => {
+      const name = hpNorm(h.name), all = name + ' ' + hpNorm(h.place);
+      if (!words.every(w => all.indexOf(w) >= 0)) return null;
+      // Avval nomi shu so'z bilan boshlanadiganlar, keyin so'z boshida, keyin istalgan joyida
+      const score = name.indexOf(q) === 0 ? 0 : (' ' + name).indexOf(' ' + words[0]) >= 0 ? 1 : name.indexOf(words[0]) >= 0 ? 2 : 3;
+      return { h, score };
+    }).filter(Boolean)
+      .sort((a, b) => a.score - b.score || b.h.operators - a.h.operators || a.h.name.localeCompare(b.h.name, state.lang))
+      .slice(0, HP_LIMIT).map(x => x.h);
+  }
+  function hotelPickOptions(vm) {
+    const list = hotelPickMatches(vm.hotelChoices, state.hotelPick);
+    const q = state.hotelPick.replace(/\s+/g, ' ').trim();
+    const opts = list.map(h => ({ kind: 'hotel', name: h.name, h }));
+    if (hpCanSearch(q) && !list.some(h => hpNorm(h.name) === hpNorm(q))) opts.push({ kind: 'all', name: q });
+    return opts;
+  }
   function viewHotelChoiceField(vm) {
-    const choices = vm.hotelChoices.slice();
-    if (state.hotelFocus && !choices.some(h => h.name.toLowerCase() === state.hotelFocus.toLowerCase())) {
-      choices.unshift({ name: state.hotelFocus, place: '', stars: 0, operators: 0 });
-    }
-    const emptyLabel = state.hotelFocus ? t('hotel_focus_clear')
-      : choices.length ? t('hotel_pick_choose')
-        : vm.live && vm.live.loading ? t('hotel_pick_loading') : t('hotel_pick_empty');
+    const typing = state.hotelPickOpen;
+    const value = typing ? state.hotelPick : state.hotelFocus;
+    const opts = typing ? hotelPickOptions(vm) : [];
+    const idx = Math.max(0, Math.min(state.hotelPickIdx, opts.length - 1));
+    const loading = vm.live && vm.live.loading && !vm.hotelChoices.length;
+    const q = state.hotelPick.trim();
+    // Yozilgan qism qalin ko'rsatiladi
+    const hl = (name) => {
+      const i = q ? name.toLowerCase().indexOf(q.toLowerCase()) : -1;
+      return i < 0 ? esc(name) : esc(name.slice(0, i)) + '<mark>' + esc(name.slice(i, i + q.length)) + '</mark>' + esc(name.slice(i + q.length));
+    };
+    const emptyText = vm.hotelChoices.length ? t('hotel_pick_none') : t(loading ? 'hotel_pick_loading' : 'hotel_pick_empty');
     return `
-    <div class="field f-hotel-choice">
-      <label for="f-hotel-choice" class="label">${esc(t('hotel_pick_label'))}</label>
-      <select id="f-hotel-choice" class="input" data-change="hotelChoice"${choices.length ? '' : ' disabled'}>
-        <option value="">${esc(emptyLabel)}</option>
-        ${choices.map(h => `<option value="${esc(h.name)}"${h.name === state.hotelFocus ? ' selected' : ''}>
-          ${esc(h.name)}${h.stars ? ' · ' + h.stars + '★' : ''}${h.place ? ' · ' + esc(h.place) : ''}
-          ${h.operators ? ' · ' + esc(t('room_ops', { n: h.operators })) : ''}
-        </option>`).join('')}
-      </select>
+    <div class="field f-hotel-choice hp${typing ? ' hp-open' : ''}" data-key="hotel-pick">
+      <label for="f-hotel-pick" class="label">${esc(t('hotel_pick_label'))}</label>
+      <div class="hp-box">
+        ${I.search}
+        <input id="f-hotel-pick" class="input hp-input" type="text" role="combobox" autocomplete="off" spellcheck="false"
+          aria-autocomplete="list" aria-expanded="${typing && opts.length > 0}" aria-controls="hp-list"${typing && opts.length ? ` aria-activedescendant="hp-opt-${idx}"` : ''}
+          data-input="hotelPick" value="${esc(value)}" placeholder="${esc(t(loading ? 'hotel_pick_loading' : 'hotel_pick_ph'))}">
+        ${value ? `<button type="button" class="hp-clear" data-action="hotelPickClear" aria-label="${esc(t('hotel_pick_clear'))}">${I.close}</button>` : ''}
+      </div>
+      ${typing ? `
+      <div class="hp-pop">
+        ${opts.length ? `
+        <ul id="hp-list" class="hp-list" role="listbox" aria-label="${esc(t('hotel_pick_label'))}">
+          ${opts.map((op, i) => `
+          <li id="hp-opt-${i}" role="option" class="hp-opt${op.kind === 'all' ? ' hp-all' : ''}${i === idx ? ' hp-active' : ''}" aria-selected="${i === idx}" data-action="hotelPickSelect" data-arg="${esc(op.name)}">
+            ${op.kind === 'all' ? `${I.search}<span class="hp-name">${esc(t('hotel_pick_all', { q: op.name }))}</span>` : `
+            <span class="hp-name">${hl(op.name)}${op.h.stars ? ` <span class="hp-stars" aria-label="${op.h.stars}★">${'★'.repeat(op.h.stars)}</span>` : ''}</span>
+            <span class="hp-meta">${esc([op.h.place, op.h.operators ? t('room_ops', { n: op.h.operators }) : ''].filter(Boolean).join(' · '))}</span>`}
+          </li>`).join('')}
+        </ul>` : `
+        <p class="hp-empty">${esc(emptyText)}${q && !hpCanSearch(q) ? ' ' + esc(t('hotel_focus_min')) : ''}</p>`}
+      </div>` : ''}
     </div>`;
   }
 
@@ -2116,49 +2164,60 @@
       if (state.tab === 'flights' && state.trip === 'rt') patch.fRet = dt.addDays(retDate(), daysBetween(state.date, iso));
       setState(patch);
     },
-    // Aylanma sana tanlagich (js/wheel.js). Bron qilingan kunlar qizil va tanlab bo'lmaydi.
+    // Sana tanlagich: oylik kalendar (js/calendar.js, operator saytlaridagidek). Bron qilingan kunlar qizil va tanlab bo'lmaydi.
+    // calendar.js yuklanmagan bo'lsa — eski aylanma tanlagich (js/wheel.js).
     pickDate: (field) => {
-      // Tur/mehmonxona qaytish (chiqish) sanasi: uchishdan 1–30 kecha keyin; tanlansa — tunlar soni shundan
-      if (field === 'tRet') {
-        window.WheelPicker.open({
-          value: dt.addDays(state.date, state.nights),
-          min: dt.addDays(state.date, 1), max: dt.addDays(state.date, 30),
+      const isTRet = field === 'tRet', isRet = field === 'fRet';
+      const btnId = isTRet ? 'f-tret' : isRet ? 'f-ret' : 'f-date';
+      const value = isTRet ? dt.addDays(state.date, state.nights) : isRet ? retDate() : state.date;
+      const min = isTRet || isRet ? dt.addDays(state.date, 1) : today;
+      const max = isTRet ? dt.addDays(state.date, 30) : dt.addDays(today, 730);
+      const title = t(isTRet ? (isHotels() ? 'f_checkout' : 'f_ret_tour') : isRet ? 'f_ret' : isHotels() ? 'f_checkin' : 'f_date');
+      const onPick = (iso) => {
+        if (isTRet) {
+          // Qaytish (chiqish) sanasi: uchishdan 1–30 kecha keyin; tanlansa — tunlar soni shundan
+          const n = daysBetween(state.date, iso);
+          if (n >= 1 && n <= 30 && n !== state.nights) setState({ nights: n, maxPrice: null, open: {} });
+        } else if (isRet) { if (iso > state.date && iso !== state.fRet) setState({ fRet: iso }); }
+        else if (iso >= today && iso !== state.date) setState({ date: iso, maxPrice: null, open: {} });
+      };
+      const anchor = document.getElementById(btnId);
+      if (window.CalendarPicker) {
+        // Uchish sanasi tanlanayotganda: "Sana bo'yicha eng arzon narx" tasmasidagi haqiqiy narxlar kalendarda ham ko'rinadi
+        const prices = {};
+        let cheapest = '';
+        if (!isTRet && !isRet && lastVm && Array.isArray(lastVm.days)) {
+          lastVm.days.forEach(d => { if (!d.past && d.price && d.price !== '—') { prices[d.iso] = d.price; if (d.cheapest) cheapest = d.iso; } });
+        }
+        const cal = L.CAL[state.lang];
+        window.CalendarPicker.open({
+          value, min, max, today,
           booked: bookedDays(),
-          months: L.CAL[state.lang].months, wd: L.CAL[state.lang].wd,
+          rangeStart: isTRet || isRet ? state.date : '',
+          prices, cheapest,
+          monthsFull: cal.monthsFull || cal.months, wd: cal.wd,
           fmt: fmtLong,
           labels: {
-            title: t(isHotels() ? 'f_checkout' : 'f_ret_tour'),
-            day: t('wp_day'), month: t('wp_month'), year: t('wp_year'),
-            done: t('wp_done'), cancel: t('wp_cancel'), today: t('wp_today'), booked: t('wp_booked'),
-            bookedN: (n) => t('wp_booked_n', { n }), skipped: (d) => t('wp_skipped', { d })
+            title, close: t('cal_close'), prev: t('cal_prev'), next: t('cal_next'), today: t('wp_today'),
+            booked: t('wp_booked'), bookedN: (n) => t('wp_booked_n', { n }),
+            dep: t(isHotels() ? 'f_checkin' : 'f_date'), nights: (n) => t('nights_n', { n })
           },
-          returnFocus: document.getElementById('f-tret'),
-          onPick: (iso) => {
-            const n = daysBetween(state.date, iso);
-            if (n >= 1 && n <= 30 && n !== state.nights) setState({ nights: n, maxPrice: null, open: {} });
-          }
+          anchor, returnFocus: anchor, onPick
         });
         return;
       }
-      const isRet = field === 'fRet';
-      const min = isRet ? dt.addDays(state.date, 1) : today;
       window.WheelPicker.open({
-        value: isRet ? retDate() : state.date,
-        min, max: dt.addDays(today, 730),
+        value, min, max,
         booked: bookedDays(),
         months: L.CAL[state.lang].months, wd: L.CAL[state.lang].wd,
         fmt: fmtLong,
         labels: {
-          title: t(isRet ? 'f_ret' : isHotels() ? 'f_checkin' : 'f_date'),
+          title,
           day: t('wp_day'), month: t('wp_month'), year: t('wp_year'),
           done: t('wp_done'), cancel: t('wp_cancel'), today: t('wp_today'), booked: t('wp_booked'),
           bookedN: (n) => t('wp_booked_n', { n }), skipped: (d) => t('wp_skipped', { d })
         },
-        returnFocus: document.getElementById(isRet ? 'f-ret' : 'f-date'),
-        onPick: (iso) => {
-          if (isRet) { if (iso > state.date && iso !== state.fRet) setState({ fRet: iso }); }
-          else if (iso >= today && iso !== state.date) setState({ date: iso, maxPrice: null, open: {} });
-        }
+        returnFocus: anchor, onPick
       });
     },
     filters: () => setState({ filtersOpen: !state.filtersOpen }),
@@ -2186,6 +2245,20 @@
       actions.hotelFocus(h);
     },
     hotelFocusClear: () => setState({ hotelFocus: '', hotelQuery: '', open: {}, maxPrice: null, tourLimit: TOUR_PAGE }),
+    // Mehmonxona maydoni (yozib qidirish)
+    hotelPickSelect: (name) => {
+      const n = String(name || '').replace(/\s+/g, ' ').trim();
+      if (!n) return;
+      if (!hpCanSearch(n)) { setState({ note: t('hotel_focus_min') }); return; }
+      Object.assign(state, { hotelPick: '', hotelPickOpen: false, hotelPickIdx: 0 });
+      actions.hotelFocus(n);
+    },
+    hotelPickClear: () => {
+      pendingFocus = '#f-hotel-pick';
+      const patch = { hotelPick: '', hotelPickIdx: 0, hotelPickOpen: true };
+      if (state.hotelFocus) Object.assign(patch, { hotelFocus: '', hotelQuery: '', open: {}, maxPrice: null, tourLimit: TOUR_PAGE });
+      setState(patch);
+    },
     star: (n) => setState({ stars: Object.assign({}, state.stars, { [n]: !starOn(n) }) }),
     sort: (id) => setState({ sort: id }),
     mode: (id) => setState({ mode: id }),
@@ -2370,14 +2443,56 @@
     const el = e.target;
     if (el.dataset.input === 'cq') setState({ cq: el.value });
     if (el.dataset.input === 'hotelQuery') setState({ hotelQuery: el.value });
+    if (el.dataset.input === 'hotelPick') setState({ hotelPick: el.value, hotelPickOpen: true, hotelPickIdx: 0 });
     // Slayder surilayotganda faqat yozuv yangilanadi; qo'yib yuborilganda natijalar yangilanadi
     if (el.dataset.change === 'price') {
       const label = document.getElementById('cap-label');
       if (label) label.textContent = t('upto', { p: money(shown(+el.value)) });
     }
   });
+  // Mehmonxona maydoni: fokusda ro'yxat ochiladi, fokus chiqsa yopiladi (ro'yxatni bosish fokusni olib ketmaydi)
+  app.addEventListener('focusin', (e) => {
+    if (e.target.id !== 'f-hotel-pick' || state.hotelPickOpen) return;
+    setState({ hotelPickOpen: true, hotelPick: state.hotelFocus || '', hotelPickIdx: 0 });
+    if (state.hotelPick) e.target.select();
+  });
+  app.addEventListener('focusout', (e) => {
+    if (e.target.id !== 'f-hotel-pick' || !state.hotelPickOpen) return;
+    const to = e.relatedTarget;
+    if (to && to.closest && to.closest('.hp')) return;
+    setState({ hotelPickOpen: false, hotelPick: '', hotelPickIdx: 0 });
+  });
+  app.addEventListener('mousedown', (e) => { if (e.target.closest && e.target.closest('.hp-pop')) e.preventDefault(); });
   // Esc: ochiq oyna yoki panelni yopadi
   document.addEventListener('keydown', (e) => {
+    // Mehmonxona maydoni: strelkalar ro'yxat bo'ylab, Enter — tanlash, Esc — ro'yxatni yopish
+    if (e.target && e.target.id === 'f-hotel-pick') {
+      const opts = state.hotelPickOpen && lastVm ? hotelPickOptions(lastVm) : [];
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!state.hotelPickOpen) { setState({ hotelPickOpen: true, hotelPick: state.hotelFocus || '', hotelPickIdx: 0 }); return; }
+        if (!opts.length) return;
+        const cur = Math.max(0, Math.min(state.hotelPickIdx, opts.length - 1));
+        const i = (cur + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
+        setState({ hotelPickIdx: i });
+        const li = document.getElementById('hp-opt-' + i);
+        if (li) li.scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const op = opts[Math.max(0, Math.min(state.hotelPickIdx, opts.length - 1))];
+        if (op) actions.hotelPickSelect(op.name);
+        else if (e.target.value.trim()) actions.hotelPickSelect(e.target.value);
+        return;
+      }
+      if (e.key === 'Escape' && state.hotelPickOpen) {
+        e.preventDefault();
+        e.target.value = state.hotelFocus || '';          // yozilgan matn bekor — tanlangan mehmonxona (yoki bo'sh) qaytadi
+        setState({ hotelPickOpen: false, hotelPick: '', hotelPickIdx: 0 });
+        return;
+      }
+    }
     // Mehmonxona nomi yozilib Enter bosilsa — barcha operatorlarda shu mehmonxona bo'yicha qidiruv
     if (e.key === 'Enter' && e.target && e.target.id === 'hotel-filter' && !isHotels()) { e.preventDefault(); actions.hotelFocusQuery(); return; }
     // Galereya: chap / o'ng strelkalar (yozish maydonida emas)
