@@ -3,7 +3,7 @@
 const INITIAL_SITES = [
   ['aqua', 'Aqua Travel', 'https://agency.aqua-travelgroup.com/tour-package'],
   ['asialuxe', 'Asialuxe', 'https://b2b.asialuxe.uz/login'],
-  ['crystalbay', 'Crystal Bay', 'https://booking-uz.crystalbay.com/search_tour'],
+  ['crystalbay', 'Crystal Bay', 'https://booking.crystalbay.com/search_tour'],
   ['kompas', 'Kompas Tour', 'https://online.uz.kompastour.com/search_tour'],
   ['prestige', 'Prestige', 'http://online.uz-prestige.com/'],
   ['pegas', 'Pegas', 'https://uz.pegast.asia/PackageSearch'],
