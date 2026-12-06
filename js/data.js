@@ -485,7 +485,7 @@
       liveKeys.add(key);
       const prev = list.find(o => o.key === key);
       const offer = { key, op: OP_BY_ID[r.opId], meal: r.meal, mealRaw: r.mealRaw, room: r.room || 'std', price: r.price,
-        // 'stop' (sotuv to'xtagan) va seats 'none' (reysda joy yo'q) o'zgartirilmaydi — sayt bunday paketlarni yashiradi
+        // 'stop' (sotuv to'xtagan) va seats 'none' (reysda joy yo'q) o'zgartirilmaydi — sayt "Joy qolmadi" stikeri qo'yadi
         avail: r.avail === 'ok' || r.avail === 'few' || r.avail === 'stop' ? r.avail : 'req', seats: r.seats, instant: r.avail === 'ok', tour: r.tour, live: true,
         // Paket tarkibi (server/live): reys va chipta narxi, mehmonxona ≈ paket − chipta; GDS paket; tur paket ichidan olingan mehmonxona
         gds: !!r.gds, fromTour: !!r.fromTour, withFlight: !!r.withFlight,

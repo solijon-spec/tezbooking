@@ -93,10 +93,9 @@
     ops: {}, stars: {}, meals: {}, cities: {},   // filtrlar: false = o'chirilgan
     onlyAvail: false, instant: false, maxPrice: null, hotelQuery: '',
     // paket filtrlari: chipta narxi ko'rsatilgan; gdsOnly — GDS'siz (charter) turlar yashirin; noGds — GDS paketlar yashirin.
-    // Saytga kirganda hammasi ko'rinadi — charter va GDS (2026-12-02, owner qarori: eng arzon tur hech qachon yashirilmasin;
-    // dekabrda Turkiyaga charter kam: GDS yashirin bo'lganda 8-dek eng arzoni $1 121 ko'rinib, $1 042 lik GDS tur yashirilardi).
-    // GDS paketlar "GDS" belgisi bilan ajralib turadi; filtrdan faqat charter yoki faqat GDS tanlash mumkin.
-    withTicket: false, gdsOnly: false, noGds: false,
+    // Saytga kirganda faqat GDS'siz (charter) paketlar (2026-12-05, owner qarori; 2026-12-02..05 hammasi ko'rinardi).
+    // GDS yashirilgani natijalar tepasida son bilan aytiladi; "GDS paketlar" belgilansa — ular ham chiqadi.
+    withTicket: false, gdsOnly: false, noGds: true,
     // Qayerdan uchish: oxirgi tanlangan shahar saqlanadi
     from: (D.FROM.some(f => f.id === store.get('from', 'tas')) ? store.get('from', 'tas') : 'tas'),
     booked: loadBooked(),         // shu firmaning bronlari: [{ key, title, at }] — qidiruvda ko'rinmaydi, sanalari qizil
@@ -314,13 +313,14 @@
   const airportLabel = (to) => cityName(D.AIRPORTS[to].city) + ' (' + D.AIRPORTS[to].code + ')';
   const fromAirport = (id) => fromName(id) + ' (' + (D.FROM.find(f => f.id === id) || D.FROM[0]).code + ')';
   const bookable = (o) => o.avail !== 'stop' && o.seats !== 'none';
+  // Kartadagi stiker: sotuv to'xtagan yoki reysda joy yo'q bo'lsa — ikkalasi ham "Joy qolmadi"
+  const availCodeOf = (o) => (bookable(o) ? o.avail : 'stop');
   const actionLabel = (o, small) => (o.avail === 'req' ? t(small ? 'request_sm' : 'request') : t(small ? 'book_sm' : 'book'));
 
   // ignoreNoGds — "GDS paketlar" belgisi o'chiq bo'lsa ham hisoblash (bo'sh natijada "N ta GDS paket bor" xabari uchun)
   function passOffer(o, cap, ignoreNoGds) {
     if (state.ops[o.op.id] === false) return false;
     if (state.meals[o.meal] === false) return false;
-    if (!bookable(o)) return false;                             // faqat joyi bor yoki kam qolgan paketlar (sotilganlar yashirin)
     if (state.onlyAvail && (!(o.avail === 'ok' || o.avail === 'few') || o.seats === 'none')) return false;
     if (state.instant && !o.instant) return false;
     // Paket filtrlari (faqat Turlar bo'limida): chipta narxi ko'rsatilgan / faqat GDS (muntazam reys) paketlar
@@ -712,7 +712,7 @@
       ? window.TB_CITIES.cityMatcher(selectedCity.id, selectedCity.country) : null;
     const hotelChoicesByName = new Map();
     rows.forEach(r => {
-      if (!r.offers.some(bookable) || !r.h.name || (cityMatcher && !cityMatcher(r.h.city))) return;
+      if (!r.offers.length || !r.h.name || (cityMatcher && !cityMatcher(r.h.city))) return;
       const key = r.h.name.trim().toLowerCase();
       let choice = hotelChoicesByName.get(key);
       if (!choice) {
@@ -720,7 +720,7 @@
         hotelChoicesByName.set(key, choice);
       }
       choice.places.add(cityName(r.h.city) + ', ' + countryName(r.h.country));
-      r.offers.filter(bookable).forEach(o => choice.operators.add(o.op.id));
+      r.offers.forEach(o => choice.operators.add(o.op.id));
     });
     const hotelChoices = Array.from(hotelChoicesByName.values())
       .map(h => ({ name: h.name, place: Array.from(h.places).join(' / '), stars: h.stars, operators: h.operators.size }))
@@ -777,7 +777,7 @@
         place: cityName(h.city) + ', ' + countryName(h.country), dates: datesLabel + ' · ' + t('nights_n', { n: state.nights }),
         rating: h.rating ? h.rating.toFixed(1) : '', ratingWord: h.rating ? ratingWord(h.rating) : '',
         live: !!h.live, tour: best.tour || '',
-        meal: mealLong(best.meal), room: roomName(best.room), availCode: best.avail, avail: t('avail_' + best.avail), instant: best.instant,
+        meal: mealLong(best.meal), room: roomName(best.room), availCode: availCodeOf(best), avail: t('avail_' + availCodeOf(best)), instant: best.instant,
         bestKey: best.key, bestOp: best.op.name, bestPrice: money(shown(best.price)), canBook: bookable(best),
         bookLabel: bookable(best) ? actionLabel(best) : t('stop_btn'),
         perPerson: children() ? guests + ' · ' + t('group_total') : guests + ' · ' + t('per_person', { p: money(Math.round(shown(best.price) / state.adults)) }),
@@ -790,7 +790,7 @@
         count: r.pass.length,
         offers: ordered.map((o, i) => ({
           key: o.key, op: o.op.name, color: o.op.color, site: o.op.site, meal: mealShort(o.meal) + ' (' + o.meal + ')', room: roomName(o.room),
-          availCode: o.avail, avail: t('avail_' + o.avail), seats: t('seats_' + o.seats),
+          availCode: availCodeOf(o), avail: t('avail_' + availCodeOf(o)), seats: t('seats_' + o.seats),
           confirm: o.instant ? t('conf_instant') : t('conf_hours'), price: money(shown(o.price)) + (o.withFlight && isHotels() ? ' ✈' : ''),
           best: i === 0 && bookable(o), canBook: bookable(o), bookLabel: actionLabel(o, true), added: inOffer(o.key)
         }))
@@ -800,16 +800,16 @@
     // "Turlar bo'yicha": har bir taklif (operator + mehmonxona + ovqat + xona + reys) — alohida tur, mehmonxonaga qaramay saralanadi
     const allTours = [];
     list.forEach(r => r.pass.forEach(o => allTours.push({ h: r.h, o })));
-    const tRank = (x) => (bookable(x.o) ? 0 : 1);
-    if (state.sort === 'rating') allTours.sort((a, b) => tRank(a) - tRank(b) || (b.h.rating - a.h.rating) || (a.o.price - b.o.price));
-    else if (state.sort === 'stars') allTours.sort((a, b) => tRank(a) - tRank(b) || (b.h.stars - a.h.stars) || (a.o.price - b.o.price));
-    else allTours.sort((a, b) => tRank(a) - tRank(b) || (a.o.price - b.o.price));
+    // Joyi qolmagan paketlar ham o'z narxi o'rnida turadi (operator saytidagidek), "Joy qolmadi" stikeri bilan
+    if (state.sort === 'rating') allTours.sort((a, b) => (b.h.rating - a.h.rating) || (a.o.price - b.o.price));
+    else if (state.sort === 'stars') allTours.sort((a, b) => (b.h.stars - a.h.stars) || (a.o.price - b.o.price));
+    else allTours.sort((a, b) => a.o.price - b.o.price);
     const tours = state.groupBy !== 'tour' ? [] : allTours.slice(0, state.tourLimit).map(({ h, o }) => ({
       key: o.key, name: h.name, stars: h.stars, tint: D.byId[h.country].tint, photo: hotelPhoto(h), country: countryName(h.country),
       place: cityName(h.city) + ', ' + countryName(h.country), dates: datesLabel + ' · ' + t('nights_n', { n: state.nights }),
       rating: h.rating ? h.rating.toFixed(1) : '', ratingWord: h.rating ? ratingWord(h.rating) : '', live: !!h.live, tour: o.tour || '',
       op: o.op.name, color: o.op.color, site: o.op.site,
-      meal: mealLong(o.meal), room: roomName(o.room), availCode: o.avail, avail: t('avail_' + o.avail),
+      meal: mealLong(o.meal), room: roomName(o.room), availCode: availCodeOf(o), avail: t('avail_' + availCodeOf(o)),
       seatsCode: o.seats, seats: t('th_seats') + ': ' + t('seats_' + o.seats), instant: o.instant,
       price: money(shown(o.price)),
       perPerson: children() ? guests + ' · ' + t('group_total') : guests + ' · ' + t('per_person', { p: money(Math.round(shown(o.price) / state.adults)) }),
@@ -818,7 +818,7 @@
     }));
 
     // "Operatorlar bo'yicha" (taxta): har operator — alohida ustun; ichida shu filtr bo'yicha uning barcha paketlari,
-    // operator saytidagidek eng arzonidan qimmatiga (sotuvdan chiqqanlari oxirida). Ustunlar — eng arzon paketi bo'yicha.
+    // operator saytidagidek eng arzonidan qimmatiga. Ustunlar — sotiladigan eng arzon paketi bo'yicha.
     const board = state.groupBy !== 'op' ? [] : (() => {
       const byOp = {};
       allTours.forEach(x => { (byOp[x.o.op.id] = byOp[x.o.op.id] || []).push(x); });
@@ -826,22 +826,22 @@
       const opMoreOn = {};
       if (liveMode) dests.forEach(c => { const e = D.live.entry(c, q, state.date); if (e) e.ops.forEach(x => { if (x.more) opMoreOn[x.id] = true; }); });
       return Object.keys(byOp).map(id => {
-        const rows = byOp[id].slice().sort((a, b) => tRank(a) - tRank(b) || a.o.price - b.o.price);
+        const rows = byOp[id].slice().sort((a, b) => a.o.price - b.o.price);
         const op = rows[0].o.op;
         const limit = state.opLimit[id] || BOARD_PAGE;
         const cheapest = rows.find(x => bookable(x.o)) || rows[0];
         return {
-          id, name: op.name, color: op.color, site: op.site, count: rows.length, cheapest: cheapest.o.price,
+          id, name: op.name, color: op.color, site: op.site, count: rows.length, cheapest: cheapest.o.price, soldOut: !bookable(cheapest.o),
           from: money(shown(cheapest.o.price)), more: Math.max(0, rows.length - limit),
           opMore: !!opMoreOn[id], opLoading: !!opLoading[id], opFailed: !!opLoadFailed[id] && !opLoading[id] && Date.now() - opLoadFailed[id] < 60000,
           rows: rows.slice(0, limit).map(({ h, o }) => ({
             key: o.key, name: h.name, stars: h.stars, place: cityName(h.city), meal: o.meal, mealLong: mealLong(o.meal), room: roomName(o.room),
-            gds: !!o.gds, dep: packageView(o).dep, seatsCode: o.seats, seats: t('th_seats') + ': ' + t('seats_' + o.seats), availCode: o.avail, avail: t('avail_' + o.avail),
+            gds: !!o.gds, dep: packageView(o).dep, seatsCode: o.seats, seats: t('th_seats') + ': ' + t('seats_' + o.seats), availCode: availCodeOf(o), avail: t('avail_' + availCodeOf(o)),
             price: money(shown(o.price)), perPerson: children() ? t('group_total') : t('per_person', { p: money(Math.round(shown(o.price) / state.adults)) }),
             canBook: bookable(o), added: inOffer(o.key), tour: o.tour || ''
           }))
         };
-      }).sort((a, b) => a.cheapest - b.cheapest);
+      }).sort((a, b) => a.soldOut - b.soldOut || a.cheapest - b.cheapest);
     })();
 
     // "Batafsil" oynasi: tanlangan mehmonxona, uning tafsilotlari va barcha operatorlarning takliflari
@@ -907,12 +907,12 @@
           return rows;
         })(),
         sel: sel ? { key: sel.key, op: sel.op.name, color: sel.op.color, site: sel.op.site, meal: mealLong(sel.meal), room: roomName(sel.room),
-          availCode: sel.avail, avail: t('avail_' + sel.avail), price: money(shown(sel.price)), canBook: bookable(sel), bookLabel: bookable(sel) ? actionLabel(sel) : t('stop_btn'),
+          availCode: availCodeOf(sel), avail: t('avail_' + availCodeOf(sel)), price: money(shown(sel.price)), canBook: bookable(sel), bookLabel: bookable(sel) ? actionLabel(sel) : t('stop_btn'),
           added: inOffer(sel.key), tour: sel.tour || '', pk: packageView(sel), client: clientLine(sel.price),
           perPerson: children() ? guests + ' · ' + t('group_total') : guests + ' · ' + t('per_person', { p: money(Math.round(shown(sel.price) / state.adults)) }) } : null,
         offers: dOffers.map((o, i) => ({
           key: o.key, op: o.op.name, color: o.op.color, site: o.op.site, meal: mealShort(o.meal) + ' (' + o.meal + ')', room: roomName(o.room),
-          availCode: o.avail, avail: t('avail_' + o.avail), seats: t('seats_' + o.seats),
+          availCode: availCodeOf(o), avail: t('avail_' + availCodeOf(o)), seats: t('seats_' + o.seats),
           confirm: o.instant ? t('conf_instant') : t('conf_hours'), price: money(shown(o.price)) + (o.withFlight && isHotels() ? ' ✈' : ''),
           best: i === 0 && bookable(o), canBook: bookable(o), bookLabel: actionLabel(o, true), added: inOffer(o.key), selected: sel && o.key === sel.key
         }))
@@ -1006,7 +1006,7 @@
       let cnt = 0, mn = Infinity;
       rows.forEach(r => {
         if (!hotelVisible(r.h)) return;
-        r.offers.forEach(x => { if (x.op.id === o.id && bookable(x)) { cnt++; mn = Math.min(mn, x.price); } });
+        r.offers.forEach(x => { if (x.op.id !== o.id || (!isHotels() && state.noGds && x.gds)) return; cnt++; if (bookable(x)) mn = Math.min(mn, x.price); });
       });
       return { id: o.id, name: o.name, color: o.color, site: o.site, sys: o.sys, live: o.live || !!liveOps[o.id], cnt, on: state.ops[o.id] !== false,
         sub: staleOps[o.id] ? t('op_stale', { time: staleTime(staleOps[o.id]) }) + ' · ' + t('offers_n', { n: cnt })
@@ -1027,7 +1027,7 @@
     if (state.onlyAvail) active++;
     if (!isHotels() && state.withTicket) active++;
     if (!isHotels() && state.gdsOnly) active++;
-    if (!isHotels() && state.noGds) active++;                  // sukut — hammasi; GDS paketlar olib tashlansa — faol filtr
+    if (!isHotels() && !state.noGds) active++;                 // sukut — GDS'siz; GDS paketlar qo'shilsa — faol filtr
     if (state.instant) active++;
     if (state.maxPrice != null && cap < capMax) active++;
     if (hotelQuery) active++;
@@ -1047,7 +1047,7 @@
       // Sukut bo'yicha GDS paketlar yashirin: natija bo'sh bo'lsa-yu GDS paketlar topilgan bo'lsa — buni ochiq aytamiz
       // (2026-12-01: BAA bo'yicha Pegas'ning hamma paketlari GDS edi, sayt "turlar yo'q" der edi)
       hiddenGds: !isHotels() && state.noGds && !state.gdsOnly
-        ? rows.reduce((n, r) => n + (hotelVisible(r.h) ? r.offers.filter(o => o.gds && passOffer(o, cap, true)).length : 0), 0) : 0,
+        ? rows.reduce((n, r) => n + (hotelVisible(r.h) ? r.offers.filter(o => o.gds && passOffer(o, state.maxPrice == null ? Infinity : cap, true)).length : 0), 0) : 0,
       resultsTitle: (multi ? t('countries_n', { n: dests.length }) : destNames[0])
         + (activeCity() ? ', ' + (activeCity()[state.lang] || activeCity().en) : '') + ': ' + (state.groupBy === 'tour'
         ? t(isHotels() ? 'variants_n' : 'tours_n', { n: allTours.length }) + ' · ' + t('hotels_n', { n: hotels.length })
@@ -1633,7 +1633,7 @@
         <span class="pill">${esc(x.meal)}</span>
         <span class="pill">${esc(x.room)}</span>
         <span class="pill av-${x.availCode}">${esc(x.avail)}</span>
-        ${hOnly ? '' : `<span class="pill${x.seatsCode === 'few' ? ' av-few' : ''}">${esc(x.seats)}</span>`}
+        ${hOnly ? '' : `<span class="pill${x.seatsCode === 'few' ? ' av-few' : x.seatsCode === 'none' ? ' av-stop' : ''}">${esc(x.seats)}</span>`}
         ${x.instant ? `<span class="pill instant">${I.bolt}${esc(t('instant'))}</span>` : ''}
       </div>
       ${viewFacts(x.facts)}
@@ -1668,7 +1668,7 @@
         <div class="bcard-foot">
           ${r.gds ? `<span class="pill pk-gds" title="${esc(t('gds_hint'))}">GDS</span>` : ''}
           <span class="pill av-${esc(r.availCode)}">${esc(r.avail)}</span>
-          ${isHotels() ? '' : `<span class="pill${r.seatsCode === 'few' ? ' av-few' : ''}">${esc(r.seats)}</span>`}
+          ${isHotels() ? '' : `<span class="pill${r.seatsCode === 'few' ? ' av-few' : r.seatsCode === 'none' ? ' av-stop' : ''}">${esc(r.seats)}</span>`}
           <button type="button" class="btn btn-sm btn-add btn-add-sm" data-action="add" data-arg="${esc(r.key)}" aria-pressed="${r.added}"${r.canBook ? '' : ' disabled'}>${esc(r.added ? t('in_offer') : t('add_sm'))}</button>
         </div>
       </li>`;
@@ -2174,7 +2174,7 @@
       setState({ ops, maxPrice: null });
     },
     opsMore: () => setState({ opsMore: !state.opsMore }),
-    reset: () => setState({ ops: {}, stars: {}, meals: {}, cities: {}, onlyAvail: false, instant: false, withTicket: false, gdsOnly: false, noGds: false, maxPrice: null, hotelQuery: '', hotelFocus: '' }),
+    reset: () => setState({ ops: {}, stars: {}, meals: {}, cities: {}, onlyAvail: false, instant: false, withTicket: false, gdsOnly: false, noGds: true, maxPrice: null, hotelQuery: '', hotelFocus: '' }),
     showGds: () => setState({ noGds: false, maxPrice: null }),
     // Mehmonxona bo'yicha qidiruv: barcha operatorlarga shu mehmonxona nomi bilan yangi so'rov
     hotelFocus: (name) => {
