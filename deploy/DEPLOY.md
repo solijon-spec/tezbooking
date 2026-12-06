@@ -153,3 +153,21 @@ DB_FILE=/var/lib/tezbooking/tezbooking.db OWNER_DB_FILE=/var/lib/tezbooking/owne
 The daily backup job uses SQLite `VACUUM INTO` snapshots for both databases
 and retains 14 daily copies. Store an additional off-server backup before
 significant changes.
+
+## GitHub Actions deploy
+
+`.github/workflows/deploy.yml` deploys a commit from GitHub without anyone
+needing a shell on the VPS: it runs `node --test`, then connects as root with
+the `DEPLOY_SSH_KEY` secret. On the server that key is pinned in
+`/root/.ssh/authorized_keys` to the forced command
+`/usr/local/sbin/tezbooking-gh-deploy` (`deploy/gh-deploy.sh`), so it can only
+run `status` or `deploy <sha>`. The script accepts only commits reachable from
+`phase3/owner-console-documents` or `main`, backs up the code and both
+databases to `/var/lib/tezbooking/backups/gh-deploy-*` (keeps the last 10),
+rsyncs the commit into `/opt/tezbooking` (excluding `.env`, `data`, `.git`),
+restarts the service, and restores the previous code if `/api/health` does not
+answer within 40 seconds. Log: `/var/log/tezbooking-gh-deploy.log`.
+
+Trigger: push a tag named `deploy-*` (for example `deploy-20261206-1`) or run
+the workflow manually. Required secrets: `DEPLOY_SSH_KEY`, `DEPLOY_HOST`,
+`DEPLOY_KNOWN_HOSTS`.

@@ -85,6 +85,9 @@
       hotel_focus_note: "«{h}»: barcha operatorlar faqat shu mehmonxonaning turlarini qidirdi.", hotel_focus_clear: "Barcha mehmonxonalar",
       hotel_pick_label: "Mehmonxona", hotel_pick_choose: "Mehmonxonani tanlang", hotel_pick_loading: "Operatorlardan mehmonxonalar olinmoqda…",
       hotel_pick_empty: "Hozircha paketli mehmonxona yo'q",
+      hotel_pick_ph: "Mehmonxona nomini yozing…", hotel_pick_all: "Barcha operatorlarda qidirish: «{q}»",
+      hotel_pick_none: "Bunday mehmonxona topilmadi.", hotel_pick_clear: "Mehmonxonani tozalash",
+      cal_prev: "Oldingi oy", cal_next: "Keyingi oy", cal_close: "Yopish",
       d_about: "Mehmonxona haqida", d_facilities: "Qulayliklar", d_rooms: "Xona turlari", d_includes: "Narxga kiradi", d_excludes: "Narxga kirmaydi",
       d_flight: "Aviareys", d_prices: "Shu mehmonxona: barcha operatorlarning narxlari", d_selected: "Siz tanlagan variant",
       d_demo: "Demo: mehmonxona tafsilotlari va rasmlar namuna sifatida yaratilgan (rasmlar umumiy, shu mehmonxonaniki emas). Haqiqiy versiyada operator va mehmonxona bazasidan olinadi.",
@@ -322,6 +325,9 @@
       hotel_focus_note: "«{h}»: все операторы искали туры только в этот отель.", hotel_focus_clear: "Все отели",
       hotel_pick_label: "Отель", hotel_pick_choose: "Выберите отель", hotel_pick_loading: "Загружаем отели у операторов…",
       hotel_pick_empty: "Пока нет отелей с пакетами",
+      hotel_pick_ph: "Введите название отеля…", hotel_pick_all: "Искать у всех операторов: «{q}»",
+      hotel_pick_none: "Такой отель не найден.", hotel_pick_clear: "Очистить отель",
+      cal_prev: "Предыдущий месяц", cal_next: "Следующий месяц", cal_close: "Закрыть",
       d_about: "Об отеле", d_facilities: "Удобства", d_rooms: "Типы номеров", d_includes: "Входит в стоимость", d_excludes: "Не входит в стоимость",
       d_flight: "Перелёт", d_prices: "Этот отель: цены всех операторов", d_selected: "Выбранный вариант",
       d_demo: "Демо: описание и фото отеля созданы как пример (фото общие, не этого отеля). В рабочей версии данные берутся из базы операторов и отелей.",
@@ -552,6 +558,9 @@
       hotel_focus_note: "“{h}”: every operator searched tours to this hotel only.", hotel_focus_clear: "All hotels",
       hotel_pick_label: "Hotel", hotel_pick_choose: "Select a hotel", hotel_pick_loading: "Loading hotels from operators…",
       hotel_pick_empty: "No hotels with packages yet",
+      hotel_pick_ph: "Type a hotel name…", hotel_pick_all: "Search all operators: “{q}”",
+      hotel_pick_none: "No such hotel found.", hotel_pick_clear: "Clear hotel",
+      cal_prev: "Previous month", cal_next: "Next month", cal_close: "Close",
       d_about: "About the hotel", d_facilities: "Facilities", d_rooms: "Room types", d_includes: "Included", d_excludes: "Not included",
       d_flight: "Flight", d_prices: "This hotel: prices from all operators", d_selected: "Your selected option",
       d_demo: "Demo: hotel details and photos are generated as examples (generic photos, not of this hotel). The full version takes them from operator and hotel content databases.",
@@ -807,9 +816,12 @@
   };
 
   const CAL = {
-    uz: { months: ["yan", "fev", "mar", "apr", "may", "iyn", "iyl", "avg", "sen", "okt", "noy", "dek"], wd: ["Ya", "Du", "Se", "Ch", "Pa", "Ju", "Sh"] },
-    ru: { months: ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"], wd: ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"] },
-    en: { months: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], wd: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] }
+    uz: { months: ["yan", "fev", "mar", "apr", "may", "iyn", "iyl", "avg", "sen", "okt", "noy", "dek"], wd: ["Ya", "Du", "Se", "Ch", "Pa", "Ju", "Sh"],
+          monthsFull: ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul", "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"] },
+    ru: { months: ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"], wd: ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"],
+          monthsFull: ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"] },
+    en: { months: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], wd: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+          monthsFull: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"] }
   };
 
   global.I18N = { LANGS, S, NAMES, CAL, pluralIndex };

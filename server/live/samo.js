@@ -367,12 +367,13 @@ const countRows = (html) => (html.match(/<tr\s+class="[^"]*\bprice_info\b/g) || 
 
 // start..(start+count-1) sahifalar; { rows, more, next }: more — operatorda yana sahifa bor, next — undan keyingi so'raladigan sahifa
 // onFirst — birinchi sahifa kelgach chaqiriladi (qo'shni kunlar so'rovi shundan keyin boshlanadi)
-async function pages(op, qs, start, count, signal, deadline, onFirst) {
+// samoPage — operator sahifasi: search_tour (sukut) yoki search_hotel (faqat mehmonxona)
+async function pages(op, qs, start, count, signal, deadline, onFirst, samoPage) {
   // onFirst har qanday chiqishda chaqiriladi (xato, "временно недоступен") — kutib turgan so'rov osilib qolmasin
-  try { return await pagesLoop(op, qs, start, count, signal, deadline, () => { if (onFirst) { const f = onFirst; onFirst = null; f(); } }); }
+  try { return await pagesLoop(op, qs, start, count, signal, deadline, () => { if (onFirst) { const f = onFirst; onFirst = null; f(); } }, samoPage); }
   finally { if (onFirst) onFirst(); }
 }
-async function pagesLoop(op, qs, start, count, signal, deadline, onFirst) {
+async function pagesLoop(op, qs, start, count, signal, deadline, onFirst, samoPage) {
   const rows = [], seen = new Set();
   // Birinchi sahifa doim yolg'iz so'raladi: sekin operatorda (Kompas BAA ~15 s/sahifa) 3 ta sahifa birdan so'ralsa,
   // birinchisi ham sekinlashib vaqt chegarasidan oshardi va butun qidiruv bekor bo'lardi. Keyingilari — PAGE_BATCH tadan
@@ -385,7 +386,7 @@ async function pagesLoop(op, qs, start, count, signal, deadline, onFirst) {
     for (let i = 0; i < batch && next + i < start + count; i++) list.push(next + i);
     const got = await Promise.all(list.map(p => {
       const s = new URLSearchParams(qs); s.set('PRICEPAGE', String(p));
-      return samo(op, s.toString(), signal).then(js => ({ p, html: unescapeJs(js), js }))
+      return samo(op, s.toString(), signal, samoPage).then(js => ({ p, html: unescapeJs(js), js }))
         .catch(error => { if (p === start) throw error; return null; });
     }));
     let halted = false;
@@ -410,6 +411,26 @@ async function pagesLoop(op, qs, start, count, signal, deadline, onFirst) {
     if (halted) break;
   }
   return { rows, more, next };
+}
+
+// Qo'shni kunlar oralig'i [from..till]: har so'rovda 1-sahifa. Sahifa to'la (operatorda davomi bor) va oraliq oxiriga
+// yetilmagan bo'lsa — kelgan oxirgi kundan keyingi kundan boshlab yana so'raladi. Natija: oraliqdagi har bir kunning eng
+// arzon paketlari (operator sana bo'yicha tartiblasa ham, narx bo'yicha tartiblasa ham).
+const WINDOW_STEPS = 2;
+const nextIso = (iso) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
+async function aroundRange(op, qsFor, from, till, steps, signal, deadline, samoPage) {
+  const rows = [];
+  for (let step = 0; step < steps && from <= till; step++) {
+    if (step > 0 && Date.now() > deadline) break;
+    const res = await pages(op, qsFor(from, till), 1, 1, signal, deadline, null, samoPage);
+    const inRange = res.rows.filter(r => r.checkIn >= from && r.checkIn <= till);
+    rows.push(...inRange);
+    if (!res.more || !inRange.length) break;                // hammasi bitta sahifaga sig'di (yoki operator boshqa kunlarni berdi)
+    const last = inRange.reduce((m, r) => (r.checkIn > m ? r.checkIn : m), '');
+    if (last >= till) break;
+    from = nextIso(last);
+  }
+  return { rows };
 }
 
 async function search(op, q) {
@@ -468,11 +489,24 @@ async function search(op, q) {
     const firstPage = new Promise(resolve => { firstDone = resolve; });
     const dayP = dayOk ? pages(op, qsFor(q.date, q.date), page, pageCount(op.id, page > 1 ? MORE_PAGES : MAX_PAGES), ctl.signal, deadline, firstDone) : null;
     if (!dayOk) firstDone();
-    // Qo'shni kunlar (sayt kunlar tasmasi): ±window bo'yicha faqat birinchi sahifa — har kunning eng arzonlari
-    const windowP = page === 1 && (q.window || !dayOk)
-      ? firstPage.then(() => pages(op, qsFor(beg, end), 1, dayOk ? 1 : MAX_PAGES, ctl.signal, deadline))
-        .catch(error => { if (!dayOk) throw error; return { rows: [] }; })
-      : null;
+    // Qo'shni kunlar (sayt kunlar tasmasi): har kunning eng arzonlari.
+    // Oldin ±window bitta so'rovda, faqat 1-sahifa olinardi. Operator qatorlarni sana bo'yicha tartiblasa, 1-sahifa oldingi
+    // kunlar bilan to'lib, keyingi kunlar umuman kelmasdi (2026-12-05, Kompas, Maldiv 9–15 dek: 1-sahifa = 100 qator —
+    // 9-dek 46, 10-dek 36, 11-dek 18; 14-dekdagi $2316 lik paket tasmada "—" edi). Endi tanlangan kundan oldingi va keyingi
+    // kunlar alohida oraliq (aroundRange): sahifa to'lib, oraliq oxiriga yetmagan bo'lsa — oxirgi kelgan kundan keyingi
+    // kundan boshlab yana bitta sahifa (oraliqqa ko'pi bilan WINDOW_STEPS=2 so'rov — operatorga so'rov ko'paymasin).
+    let windowP = null;
+    if (page === 1 && (q.window || !dayOk)) {
+      if (!dayOk) {
+        windowP = firstPage.then(() => pages(op, qsFor(beg, end), 1, MAX_PAGES, ctl.signal, deadline));
+      } else {
+        const ranges = [[beg, shift(q.date, -1)], [shift(q.date, 1), end]].filter(([a, b]) => a <= b);
+        const steps = pageCount(op.id, WINDOW_STEPS);
+        windowP = firstPage.then(() => Promise.all(ranges.map(([a, b]) =>
+          aroundRange(op, qsFor, a, b, steps, ctl.signal, deadline).catch(() => ({ rows: [] })))))
+          .then(parts => ({ rows: [].concat(...parts.map(x => x.rows)) }));
+      }
+    }
     const day = dayP ? await dayP : { rows: [], more: false, next: 1 };
     const around = windowP ? await windowP : { rows: [] };
     if (day.closed) return { offers: [], note: 'closed' };
@@ -494,6 +528,7 @@ async function search(op, q) {
 async function searchHotels(op, q) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), TIMEOUT);
+  const started = Date.now();
   try {
     let s;
     try { s = await session(op, ctl.signal, 'search_hotel'); }
@@ -506,17 +541,39 @@ async function searchHotels(op, q) {
     const beg = shiftIso(q.date, -(q.window || 0)) < tm ? tm : shiftIso(q.date, -(q.window || 0));
     const end = shiftIso(q.date, q.window || 0);
     const ages = (q.childAges || []).slice(0, 4);
-    const qs = new URLSearchParams({
-      samo_action: 'PRICES', STATEINC: st.inc, TOURINC: '0', CHECKIN_BEG: ymd(beg), CHECKIN_END: ymd(end),
-      NIGHTS_FROM: String(q.nights), NIGHTS_TILL: String(q.nights), ADULT: String(q.adults), CHILD: String(ages.length),
-      CURRENCY: '2', PRICEPAGE: '1', DOLOAD: '1'
-    });
-    ages.forEach((a, i) => qs.set('AGES' + (i + 1), String(a)));
-    const js = await samo(op, qs.toString(), ctl.signal, 'search_hotel');
-    if (/временно недоступен/.test(unescapeJs(js))) return { offers: [], note: 'closed' };
-    const offers = parseRows(op, js).filter(o => o.checkIn >= beg && o.checkIn <= end && o.nights === q.nights);
+    const qsFor = (from, till) => {
+      const qs = new URLSearchParams({
+        samo_action: 'PRICES', STATEINC: st.inc, TOURINC: '0', CHECKIN_BEG: ymd(from), CHECKIN_END: ymd(till),
+        NIGHTS_FROM: String(q.nights), NIGHTS_TILL: String(q.nights), ADULT: String(q.adults), CHILD: String(ages.length),
+        CURRENCY: '2', PRICEPAGE: '1', DOLOAD: '1'
+      });
+      ages.forEach((a, i) => qs.set('AGES' + (i + 1), String(a)));
+      return qs.toString();
+    };
+    const deadline = started + TIMEOUT - 12000;
+    // Oldin butun oyna (±window) bitta so'rovda, 1-sahifa edi: sahifa oldingi kunlar bilan to'lsa, tanlangan kun ham
+    // qisman yoki umuman kelmasdi. Endi tanlangan kun alohida (2 sahifagacha), qo'shni kunlar — turlar qidiruvidagidek.
+    const dayOk = q.date >= tm;
+    let rows = [];
+    if (dayOk) {
+      const day = await pages(op, qsFor(q.date, q.date), 1, pageCount(op.id, 2), ctl.signal, deadline, null, 'search_hotel');
+      if (day.closed) return { offers: [], note: 'closed' };
+      rows = day.rows;
+      if (q.window) {
+        const ranges = [[beg, shiftIso(q.date, -1)], [shiftIso(q.date, 1), end]].filter(([a, b]) => a <= b);
+        const parts = await Promise.all(ranges.map(([a, b]) =>
+          aroundRange(op, qsFor, a, b, pageCount(op.id, WINDOW_STEPS), ctl.signal, deadline, 'search_hotel').catch(() => ({ rows: [] }))));
+        const seen = new Set(rows.map(rowKey));
+        parts.forEach(x => x.rows.forEach(r => { if (!seen.has(rowKey(r))) { seen.add(rowKey(r)); rows.push(r); } }));
+      }
+    } else {
+      const all = await pages(op, qsFor(beg, end), 1, 1, ctl.signal, deadline, null, 'search_hotel');
+      if (all.closed) return { offers: [], note: 'closed' };
+      rows = all.rows;
+    }
+    const offers = rows.filter(o => o.checkIn >= beg && o.checkIn <= end && o.nights === q.nights);
     return { offers, note: offers.length ? '' : 'empty' };
-  } finally { clearTimeout(timer); }
+  } finally { clearTimeout(timer); ctl.abort(); }
 }
 
 // ---------- Aviachiptalar (tickets): charter va blok reyslar ----------

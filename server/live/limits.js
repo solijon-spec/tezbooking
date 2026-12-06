@@ -1,5 +1,7 @@
 'use strict';
 
+const { AsyncResource } = require('async_hooks');
+
 class QueueFullError extends Error {
   constructor() {
     super('live queue full');
@@ -36,7 +38,9 @@ function createConcurrencyLimiter({ globalLimit, perKeyLimit, maxQueue }) {
         return Promise.reject(new QueueFullError());
       }
       return new Promise((resolve, reject) => {
-        queue.push({ key, work, resolve, reject });
+        // Ish navbatga qo'ygan chaqiruvning kontekstida bajarilsin (masalan, fon ishi belgisi — server/live/bg.js),
+        // navbatni tasodifan bo'shatgan boshqa qidiruvnikida emas
+        queue.push({ key, work: AsyncResource.bind(work), resolve, reject });
         pump();
       });
     },

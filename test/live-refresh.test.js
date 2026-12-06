@@ -131,12 +131,14 @@ test('operator allowlist constrains public and agent searches and rejects unknow
     refreshMs: 0
   });
   t.after(() => live.stop());
+  // Sana doim kelajakda (qattiq yozilgan sana o'tib ketgach test "bad query" bilan yiqilardi)
+  const date = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
 
-  const result = await live.search('tours', { country: 'tr', date: '2026-12-06', nights: '7', adults: '2', window: '0' });
+  const result = await live.search('tours', { country: 'tr', date, nights: '7', adults: '2', window: '0' });
   assert.deepStrictEqual(live.OPERATORS.map(operator => operator.id), ['kompas']);
   assert.deepStrictEqual(result.operators.map(operator => operator.id), ['kompas']);
   assert.deepStrictEqual(calls, ['kompas']);
-  await assert.rejects(live.searchOne('tours', 'centrum', { country: 'tr', date: '2026-12-06', nights: '7', adults: '2', window: '0' }), /unknown operator/);
+  await assert.rejects(live.searchOne('tours', 'centrum', { country: 'tr', date, nights: '7', adults: '2', window: '0' }), /unknown operator/);
   assert.throws(() => createLive({
     sendJson: () => {},
     operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }],

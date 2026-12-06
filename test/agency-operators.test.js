@@ -252,7 +252,9 @@ test('search: an agency with its own cabinet gets its contract prices; others st
   assert.deepStrictEqual({ name: sun.name, own: sun.own, site: sun.site }, { name: 'Sun Way', own: true, site: 'https://s.example/' });
 });
 
-test('a hanging operator login is cut off and the search continues without it; it is not retried on every search', async () => {
+test('a hanging operator login is cut off and the search continues without it; it is not retried on every search', async (tc) => {
+  // Kirish vaqt chegarasi taymeri unref qilingan — testda hodisalar sikli ochiq tursin
+  const keep = setInterval(() => {}, 1000); tc.after(() => clearInterval(keep));
   const { createAuth } = require('../server/live/auth');
   let t = 1000, calls = 0;
   const auth = createAuth({

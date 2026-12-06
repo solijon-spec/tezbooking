@@ -1,0 +1,69 @@
+name: deploy
+
+# Serverga qo'yish GitHub orqali. Ishga tushirish:
+#   - "deploy-..." bilan boshlanadigan tag push qilish (masalan deploy-20261206-1), yoki
+#   - Actions -> deploy -> Run workflow.
+# Serverdagi kalit faqat deploy/gh-deploy.sh ni bajarishga ruxsat beradi.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Qo'yiladigan branch yoki kommit"
+        required: false
+        default: phase3/owner-console-documents
+  push:
+    tags: ["deploy-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Testlar
+        run: node --test
+
+      - name: Serverga qo'yish
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$DEPLOY_SSH_KEY" && test -n "$DEPLOY_HOST" && test -n "$DEPLOY_KNOWN_HOSTS" \
+            || { echo "DEPLOY_SSH_KEY / DEPLOY_HOST / DEPLOY_KNOWN_HOSTS secretlari qo'yilmagan"; exit 1; }
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          sha=$(git rev-parse HEAD)
+          echo "Kommit: $sha"
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=20 -o ServerAliveInterval=15 \
+            "root@$DEPLOY_HOST" "deploy $sha"
+
+      - name: Saytni tekshirish
+        run: |
+          for i in $(seq 1 10); do
+            curl -fsS --max-time 10 https://tezbooking.uz/api/health && exit 0
+            sleep 3
+          done
+          echo "https://tezbooking.uz/api/health javob bermadi"; exit 1
+
+      - name: Kalitni o'chirish
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
