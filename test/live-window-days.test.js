@@ -111,3 +111,37 @@ test('hotels only: the selected day is fetched on its own (was cut by the ±3 da
   assert.equal(count[D(2)], 10);
   assert.ok(count[D(-3)] >= 1 && count[D(-2)] >= 1, 'both earlier days present');
 });
+
+test('window days: neighbour days go before the pricier pages of the selected day', async () => {
+  const D = (n) => iso(10 + n);
+  const many = (n, from) => Array.from({ length: n }, (_, i) => from + i);
+  const byDay = { [D(-1)]: many(20, 1100), [D(0)]: many(350, 1200), [D(1)]: many(20, 1050) };
+  const op = fakeOperator(byDay, 100);
+  const samo = loadSamo(op.fetchImpl);
+  await samo.search({ id: 'order-test', search: op.SEARCH },
+    { country: 'mv', from: 'tas', date: D(0), nights: 7, adults: 2, childAges: [], window: 3 });
+  const seq = op.calls.map(c => (c.beg === D(0) && c.end === D(0) ? 'day' + c.p : 'nb'));
+  assert.equal(seq[0], 'day1');
+  assert.deepEqual(seq.slice(1, 3), ['nb', 'nb'], 'both neighbour ranges right after page 1');
+  assert.ok(seq.indexOf('day2') > 2, 'page 2 of the selected day only after them');
+});
+
+test('window days: when a later step fails (CAPTCHA / time), rows from earlier steps of the range are kept', async () => {
+  const D = (n) => iso(10 + n);
+  const many = (n, from) => Array.from({ length: n }, (_, i) => from + i);
+  const byDay = { [D(0)]: many(10, 900), [D(1)]: many(60, 800), [D(2)]: many(60, 700), [D(3)]: many(5, 650) };
+  const op = fakeOperator(byDay, 100);
+  const failing = async (url, opts) => {
+    const u = new URL(url, op.SEARCH);
+    if (u.searchParams.get('samo_action') === 'PRICES' && u.searchParams.get('CHECKIN_BEG') === D(3).replace(/-/g, '')) {
+      throw Object.assign(new Error('captcha'), { code: 'LIVE_VERIFICATION_REQUIRED' });
+    }
+    return op.fetchImpl(url, opts);
+  };
+  const samo = loadSamo(failing);
+  const res = await samo.search({ id: 'partial-test', search: op.SEARCH },
+    { country: 'mv', from: 'tas', date: D(0), nights: 7, adults: 2, childAges: [], window: 3 });
+  const days = new Set(res.offers.map(o => o.checkIn));
+  assert.ok(days.has(D(1)) && days.has(D(2)), 'the first page of the later range is kept (was thrown away)');
+  assert.ok(days.has(D(0)));
+});

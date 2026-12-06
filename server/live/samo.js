@@ -368,12 +368,24 @@ const countRows = (html) => (html.match(/<tr\s+class="[^"]*\bprice_info\b/g) || 
 // start..(start+count-1) sahifalar; { rows, more, next }: more — operatorda yana sahifa bor, next — undan keyingi so'raladigan sahifa
 // onFirst — birinchi sahifa kelgach chaqiriladi (qo'shni kunlar so'rovi shundan keyin boshlanadi)
 // samoPage — operator sahifasi: search_tour (sukut) yoki search_hotel (faqat mehmonxona)
-async function pages(op, qs, start, count, signal, deadline, onFirst, samoPage) {
+// gate — 2-sahifadan boshlab keyingi sahifalar shu va'da bajarilguncha kutadi (ko'pi bilan deadline gacha): avval qo'shni
+// kunlarning eng arzonlari olinadi, keyin tanlangan kunning qimmatroq sahifalari.
+async function pages(op, qs, start, count, signal, deadline, onFirst, samoPage, gate) {
   // onFirst har qanday chiqishda chaqiriladi (xato, "временно недоступен") — kutib turgan so'rov osilib qolmasin
-  try { return await pagesLoop(op, qs, start, count, signal, deadline, () => { if (onFirst) { const f = onFirst; onFirst = null; f(); } }, samoPage); }
+  try { return await pagesLoop(op, qs, start, count, signal, deadline, () => { if (onFirst) { const f = onFirst; onFirst = null; f(); } }, samoPage, gate); }
   finally { if (onFirst) onFirst(); }
 }
-async function pagesLoop(op, qs, start, count, signal, deadline, onFirst, samoPage) {
+// Va'dani kutish, lekin deadline dan oshmay (signal bekor qilinsa — darhol)
+function waitGate(gate, deadline, signal) {
+  return new Promise(resolve => {
+    const ms = Math.max(0, deadline - Date.now());
+    const tm = setTimeout(resolve, ms);
+    const done = () => { clearTimeout(tm); if (signal) signal.removeEventListener('abort', done); resolve(); };
+    if (signal) { if (signal.aborted) return done(); signal.addEventListener('abort', done, { once: true }); }
+    Promise.resolve(gate).then(done, done);
+  });
+}
+async function pagesLoop(op, qs, start, count, signal, deadline, onFirst, samoPage, gate) {
   const rows = [], seen = new Set();
   // Birinchi sahifa doim yolg'iz so'raladi: sekin operatorda (Kompas BAA ~15 s/sahifa) 3 ta sahifa birdan so'ralsa,
   // birinchisi ham sekinlashib vaqt chegarasidan oshardi va butun qidiruv bekor bo'lardi. Keyingilari — PAGE_BATCH tadan
@@ -381,6 +393,7 @@ async function pagesLoop(op, qs, start, count, signal, deadline, onFirst, samoPa
   let next = start, more = true, batch = 1;
   const after = () => { const n = PAGE_SIZE.get(op.id); return n != null && n > BIG_PAGE ? 1 : PAGE_BATCH; };
   while (more && next < start + count) {
+    if (next > start && gate) { await waitGate(gate, deadline, signal); gate = null; }
     if (next > start && Date.now() > deadline) break;       // vaqt tugadi — bor natija qoladi, "yana yuklash" mumkin
     const list = [];
     for (let i = 0; i < batch && next + i < start + count; i++) list.push(next + i);
@@ -418,18 +431,28 @@ async function pagesLoop(op, qs, start, count, signal, deadline, onFirst, samoPa
 // arzon paketlari (operator sana bo'yicha tartiblasa ham, narx bo'yicha tartiblasa ham).
 const WINDOW_STEPS = 2;
 const nextIso = (iso) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
-async function aroundRange(op, qsFor, from, till, steps, signal, deadline, samoPage) {
+// onFirstStep — birinchi so'rov tugagach (natija yoki xato) chaqiriladi. Keyingi qadamda xato bo'lsa (vaqt tugadi, CAPTCHA,
+// limit) oldingi qadamlarda olingan qatorlar saqlanadi (2026-12-06: bitta xato butun oraliqni bo'sh qilib, Kompas va
+// Easybooking'da qo'shni kunlar umuman chiqmay qolardi).
+async function aroundRange(op, qsFor, from, till, steps, signal, deadline, samoPage, onFirstStep) {
   const rows = [];
-  for (let step = 0; step < steps && from <= till; step++) {
-    if (step > 0 && Date.now() > deadline) break;
-    const res = await pages(op, qsFor(from, till), 1, 1, signal, deadline, null, samoPage);
-    const inRange = res.rows.filter(r => r.checkIn >= from && r.checkIn <= till);
-    rows.push(...inRange);
-    if (!res.more || !inRange.length) break;                // hammasi bitta sahifaga sig'di (yoki operator boshqa kunlarni berdi)
-    const last = inRange.reduce((m, r) => (r.checkIn > m ? r.checkIn : m), '');
-    if (last >= till) break;
-    from = nextIso(last);
-  }
+  let first = onFirstStep;
+  const firstDone = () => { if (first) { const f = first; first = null; f(); } };
+  try {
+    for (let step = 0; step < steps && from <= till; step++) {
+      if (step > 0 && Date.now() > deadline) break;
+      let res;
+      try { res = await pages(op, qsFor(from, till), 1, 1, signal, deadline, null, samoPage); }
+      catch (error) { if (!rows.length) throw error; break; }
+      finally { firstDone(); }
+      const inRange = res.rows.filter(r => r.checkIn >= from && r.checkIn <= till);
+      rows.push(...inRange);
+      if (!res.more || !inRange.length) break;                // hammasi bitta sahifaga sig'di (yoki operator boshqa kunlarni berdi)
+      const last = inRange.reduce((m, r) => (r.checkIn > m ? r.checkIn : m), '');
+      if (last >= till) break;
+      from = nextIso(last);
+    }
+  } finally { firstDone(); }
   return { rows };
 }
 
@@ -487,7 +510,13 @@ async function search(op, q) {
     // Qo'shni kunlar so'rovi tanlangan kunning birinchi sahifasidan keyin boshlanadi (u bilan raqobatlashmasin)
     let firstDone;
     const firstPage = new Promise(resolve => { firstDone = resolve; });
-    const dayP = dayOk ? pages(op, qsFor(q.date, q.date), page, pageCount(op.id, page > 1 ? MORE_PAGES : MAX_PAGES), ctl.signal, deadline, firstDone) : null;
+    // Ustuvorlik: tanlangan kunning 1-sahifasi → qo'shni kunlarning 1-so'rovlari → tanlangan kunning qolgan sahifalari.
+    // (2026-12-06: hammasi birdan ketganda sekin operatorda qo'shni kunlar vaqt chegarasida uzilib, ularning arzonroq
+    // paketlari umuman chiqmasdi; tanlangan kunning qimmatroq sahifalari esa "Operatordan yana yuklash" bilan ham olinadi.)
+    const wantNeighbors = page === 1 && !!q.window && dayOk;
+    let neighborsFirstDone = () => {};
+    const neighborsFirst = wantNeighbors ? new Promise(resolve => { neighborsFirstDone = resolve; }) : null;
+    const dayP = dayOk ? pages(op, qsFor(q.date, q.date), page, pageCount(op.id, page > 1 ? MORE_PAGES : MAX_PAGES), ctl.signal, deadline, firstDone, undefined, neighborsFirst) : null;
     if (!dayOk) firstDone();
     // Qo'shni kunlar (sayt kunlar tasmasi): har kunning eng arzonlari.
     // Oldin ±window bitta so'rovda, faqat 1-sahifa olinardi. Operator qatorlarni sana bo'yicha tartiblasa, 1-sahifa oldingi
@@ -502,8 +531,11 @@ async function search(op, q) {
       } else {
         const ranges = [[beg, shift(q.date, -1)], [shift(q.date, 1), end]].filter(([a, b]) => a <= b);
         const steps = pageCount(op.id, WINDOW_STEPS);
-        windowP = firstPage.then(() => Promise.all(ranges.map(([a, b]) =>
-          aroundRange(op, qsFor, a, b, steps, ctl.signal, deadline).catch(() => ({ rows: [] })))))
+        const firstSteps = ranges.map(() => { let r; const p = new Promise(resolve => { r = resolve; }); return { p, r }; });
+        Promise.all(firstSteps.map(x => x.p)).then(neighborsFirstDone);
+        if (!ranges.length) neighborsFirstDone();
+        windowP = firstPage.then(() => Promise.all(ranges.map(([a, b], i) =>
+          aroundRange(op, qsFor, a, b, steps, ctl.signal, deadline, undefined, firstSteps[i].r).catch(() => { firstSteps[i].r(); return { rows: [] }; }))))
           .then(parts => ({ rows: [].concat(...parts.map(x => x.rows)) }));
       }
     }
