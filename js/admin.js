@@ -488,13 +488,13 @@ ${viewBot(s.bot)}
     const name = (id) => (list.find(o => o.id === id) || { name: id }).name;
     const rows = b.operators.map(o => {
       const paused = o.pausedUntil && o.pausedUntil > Date.now();
-      const full = !paused && o.hour >= o.limit;
+      const full = !paused && (o.hour >= o.limit || (o.dayLimit && o.day >= o.dayLimit));
       const st = paused ? ['off', 'CAPTCHA — ' + stamp(o.pausedUntil).slice(11) + ' gacha pauza']
         : full ? ['wait', 'Limit tugadi — keshdan'] : o.captchasDay ? ['wait', 'Ishlayapti (bugun CAPTCHA bo\'lgan)'] : ['ok', 'Ishlayapti'];
       return `<tr>
         <td data-th="Operator"><b>${esc(name(o.id))}</b></td>
-        <td data-th="1 soat" class="num">${o.hour} / ${o.limit}</td>
-        <td data-th="24 soat" class="num">${o.day}</td>
+        <td data-th="1 soat" class="num">${o.hour} / ${o.limit}${o.ceiling && o.ceiling !== o.limit ? `<span class="hint tbx-sub">shift ${o.ceiling}</span>` : ''}</td>
+        <td data-th="24 soat" class="num">${o.day}${o.dayLimit ? ' / ' + o.dayLimit : ''}</td>
         <td data-th="CAPTCHA (24 soat)" class="num">${o.captchasDay}${o.lastCaptcha ? `<span class="hint tbx-sub">oxirgisi ${esc(stamp(o.lastCaptcha))}</span>` : ''}</td>
         <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span></td>
         <td class="tbx-actions"><form class="tbx-inline" data-form="opLimit" data-id="${esc(o.id)}">
@@ -505,10 +505,12 @@ ${viewBot(s.bot)}
     return `
 <section class="card tbx-table-card" aria-labelledby="h-budget">
   <h1 id="h-budget" class="h2">So'rovlar va limitlar</h1>
-  <p class="hint">Har bir operatorga soatiga ko'pi bilan shuncha so'rov yuboriladi (sukut ${b.settings.base}). Operator CAPTCHA so'rasa — limit o'zi yarmiga
-    tushadi (eng kami ${b.settings.min}); 6 soat CAPTCHA'siz o'tsa — 20% oshadi (eng ko'pi ${b.settings.max}). Bir necha kunda har operatorning
-    xavfsiz chegarasi shu jadvaldan ko'rinadi. Limit tugasa operator so'ralmaydi — oldingi natijasi ko'rsatiladi.</p>
-  ${rows ? `<div class="tbx-scroll"><table class="tbx-table"><thead><tr><th>Operator</th><th class="num">1 soat / limit</th><th class="num">24 soat</th><th class="num">CAPTCHA (24 soat)</th><th>Holat</th><th>Soatlik limit</th></tr></thead><tbody>${rows}</tbody></table></div>`
+  <p class="hint">Har bir operatorga soatiga ko'pi bilan shuncha so'rov yuboriladi (sukut ${b.settings.base})${b.settings.perDay ? `, sutkasiga — ${b.settings.perDay}` : ''}.
+    Operator CAPTCHA so'rasa — limit o'zi yarmiga tushadi (eng kami ${b.settings.min}) va "shift" eslab qolinadi (CAPTCHA kelgan paytdagi limitning 70% i):
+    6 soat CAPTCHA'siz o'tsa limit 20% oshadi, lekin shu shiftdan yuqoriga o'zi chiqmaydi; shift 2 kun tinch o'tsa +10% (eng ko'pi ${b.settings.max}).
+    Rejali yig'ish va fon yangilash limitning ${Math.round((b.settings.bgShare != null ? b.settings.bgShare : 0.5) * 100)}% idan oshmaydi${b.settings.quietHours && b.settings.quietHours !== 'off' ? ` va ${esc(b.settings.quietHours)} soatlarda (Toshkent) to'xtaydi` : ''}.
+    Limit tugasa operator so'ralmaydi — oldingi natijasi ko'rsatiladi.</p>
+  ${rows ? `<div class="tbx-scroll"><table class="tbx-table"><thead><tr><th>Operator</th><th class="num">1 soat / limit</th><th class="num">24 soat / limit</th><th class="num">CAPTCHA (24 soat)</th><th>Holat</th><th>Soatlik limit</th></tr></thead><tbody>${rows}</tbody></table></div>`
     : '<p class="tbx-empty muted">Hali so\'rov yuborilmagan (server qayta ishga tushgandan beri).</p>'}
 </section>`;
   }
