@@ -24,6 +24,7 @@ const asialuxe = require('./asialuxe');
 const { createConcurrencyLimiter, createRateLimiter } = require('./limits');
 const { parseLiveQuery } = require('./validation');
 const { createLastGood } = require('./last-good');
+const { runBackground } = require('./bg');
 
 // Ulagichlar: SAMO (sukut), Pegas va Asialuxe (faqat agentlik logini bilan)
 const ADAPTERS = { samo, pegas, asialuxe };
@@ -281,7 +282,7 @@ function createLive({
     const k = goodKey(kind, operator, query);
     if (bgRefresh.has(k) || bgRefresh.size > 50) return;
     bgRefresh.add(k);
-    runOperatorFresh(kind, operator, query)
+    runBackground(() => runOperatorFresh(kind, operator, query))
       .then(result => withStale(kind, operator, query, result))
       .catch(() => {})
       .finally(() => bgRefresh.delete(k));
@@ -623,18 +624,20 @@ function createLive({
   }
   let refreshTimer = null;
   if (refreshMs) {
-    refreshTimer = setInterval(() => { refreshTick().catch(() => {}); }, Math.min(60000, Math.max(10000, Math.round(refreshMs / 5))));
+    refreshTimer = setInterval(() => { runBackground(() => refreshTick()).catch(() => {}); }, Math.min(60000, Math.max(10000, Math.round(refreshMs / 5))));
     if (refreshTimer.unref) refreshTimer.unref();
   }
 
   // ---------- Rejali yig'ish: operatorlar limit ichida, bir tekis so'ralib, baza to'ldiriladi ----------
   // Ro'yxat: asosiy davlatlar × bugundan +7, +14, +3, +21, +28 kun (±3 kun oynasi, sayt so'rovi bilan bir xil kalit) × 7 tun × 2 katta.
-  // Har operatorga soatiga nechta qidiruv: SAMO — soatlik limitning `share` qismi / SEARCH_COST (bitta qidiruv ≈ 8 so'rov:
-  // tanlangan kunning 6 sahifasi + qo'shni kunlar + sessiya), qolgan qismi foydalanuvchilarga; boshqalar (Pegas, Asialuxe) — perHour.
+  // Har operatorga soatiga nechta qidiruv: SAMO — soatlik limitning `share` qismi / SEARCH_COST (fondagi bitta qidiruv ≈ 8 so'rov:
+  // tanlangan kunning 3 sahifasi + qo'shni kunlar 2×2 + sessiya), qolgan qismi foydalanuvchilarga; boshqalar (Pegas, Asialuxe) — perHour.
   // CAPTCHA pauzasidagi yoki limiti yetmayotgan operator so'ralmaydi. "Bu davlatga sotmaydi" — 24 soat shu davlat so'ralmaydi.
+  // Bu fon ishi (bg.js): limitning LIVE_BG_SHARE qismidan oshmaydi, tinch soatlarda (tunda) ishlamaydi.
+  // (2026-12-06: share 0.6 va targetMs 1 soat edi — har operator kun-u tun bir xil maromda so'ralib, CAPTCHA'ga tushardi.)
   const PF = prefetch ? Object.assign({
     countries: ['tr', 'ae', 'eg', 'th', 'vn', 'my'], nights: [7], adults: [2], centers: [7, 14, 3, 21, 28],
-    share: 0.6, perHour: 6, tickMs: 120000, targetMs: 3600000, parallel: 3, searchCost: 8, startDelayMs: 60000
+    share: 0.35, perHour: 4, tickMs: 120000, targetMs: 3 * 3600000, parallel: 2, searchCost: 8, startDelayMs: 60000
   }, prefetch) : null;
   const pf = new Map();          // operator -> { lastAt, jobs: [vaqtlar], skip: Map(davlat -> gacha), last: {...}, busy }
   const pfOf = (id) => { let s = pf.get(id); if (!s) { s = { lastAt: 0, jobs: [], skip: new Map(), last: null, busy: false }; pf.set(id, s); } return s; };
@@ -653,7 +656,7 @@ function createLive({
   };
   const usesBudget = (op) => !!budget && !op.adapter;                 // limit faqat SAMO so'rovlariga (samo.js http)
   // Bitta qidiruv narxi (so'rovlarda): kichik limitli operatorda 2 sahifa + qo'shni kunlar + sessiya
-  const pfCost = (op) => (budget && budget.pagesFor && budget.pagesFor(op.id, 6) < 6 ? 4 : PF.searchCost);
+  const pfCost = () => PF.searchCost;
   function pfPerHour(op) {
     if (!usesBudget(op)) return PF.perHour;
     return Math.max(1, Math.floor(budget.limitOf(op.id) * PF.share / pfCost(op)));
@@ -662,7 +665,7 @@ function createLive({
     const s = pfOf(op.id), t = now();
     if (s.busy || t - s.lastAt < 3600000 / pfPerHour(op)) return null;
     if (pausedUntil(op.id) > t) return null;
-    if (usesBudget(op) && budget.headroom(op.id) < pfCost(op)) return null;
+    if (usesBudget(op) && budget.headroom(op.id, { background: true }) < pfCost(op)) return null;
     let best = null;
     for (const item of pfPlan()) {
       if ((s.skip.get(item.country) || 0) > t) continue;
@@ -680,7 +683,7 @@ function createLive({
     s.busy = true; s.lastAt = now(); s.jobs.push(now());
     while (s.jobs.length && now() - s.jobs[0] > 24 * 3600000) s.jobs.shift();
     try {
-      const r = await runOperator('tours', op, job.query, { fresh: true });
+      const r = await runBackground(() => runOperator('tours', op, job.query, { fresh: true }));
       s.last = { at: now(), country: job.item.country, date: job.query.date, status: r.status, error: r.error || null, count: r.stale ? 0 : r.count };
       if (r.status === 'no_country' || r.status === 'no_departure') s.skip.set(job.item.country, now() + 24 * 3600000);
     } catch (e) { s.last = { at: now(), country: job.item.country, date: job.query.date, status: 'error', error: 'failed', count: 0 }; }
@@ -689,6 +692,7 @@ function createLive({
   let pfTicking = false;
   async function prefetchTick() {
     if (!PF || pfTicking) return 0;
+    if (budget && budget.quiet && budget.quiet()) return 0;           // tunda rejali yig'ish yo'q
     pfTicking = true;
     try {
       const jobs = [];

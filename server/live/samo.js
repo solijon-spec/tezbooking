@@ -416,7 +416,7 @@ async function pagesLoop(op, qs, start, count, signal, deadline, onFirst, samoPa
 // Qo'shni kunlar oralig'i [from..till]: har so'rovda 1-sahifa. Sahifa to'la (operatorda davomi bor) va oraliq oxiriga
 // yetilmagan bo'lsa — kelgan oxirgi kundan keyingi kundan boshlab yana so'raladi. Natija: oraliqdagi har bir kunning eng
 // arzon paketlari (operator sana bo'yicha tartiblasa ham, narx bo'yicha tartiblasa ham).
-const WINDOW_STEPS = 3;
+const WINDOW_STEPS = 2;
 const nextIso = (iso) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
 async function aroundRange(op, qsFor, from, till, steps, signal, deadline, samoPage) {
   const rows = [];
@@ -494,7 +494,7 @@ async function search(op, q) {
     // kunlar bilan to'lib, keyingi kunlar umuman kelmasdi (2026-12-05, Kompas, Maldiv 9–15 dek: 1-sahifa = 100 qator —
     // 9-dek 46, 10-dek 36, 11-dek 18; 14-dekdagi $2316 lik paket tasmada "—" edi). Endi tanlangan kundan oldingi va keyingi
     // kunlar alohida oraliq (aroundRange): sahifa to'lib, oraliq oxiriga yetmagan bo'lsa — oxirgi kelgan kundan keyingi
-    // kundan boshlab yana bitta sahifa (oraliqqa ko'pi bilan WINDOW_STEPS so'rov; limiti kichik operatorda — 2).
+    // kundan boshlab yana bitta sahifa (oraliqqa ko'pi bilan WINDOW_STEPS=2 so'rov — operatorga so'rov ko'paymasin).
     let windowP = null;
     if (page === 1 && (q.window || !dayOk)) {
       if (!dayOk) {

@@ -147,32 +147,35 @@ test('"does not sell this country" is remembered too — the operator is not ask
 });
 
 test('prefetch: each operator gets one planned search per its share of the limit; the site then gets it from the database', async () => {
-  const budget = createBudget({ env: { LIVE_OP_MIN_GAP_MS: '0' } });
+  const budget = createBudget({ env: { LIVE_OP_MIN_GAP_MS: '0', LIVE_QUIET_HOURS: 'off' } });
   const s = setup({ budget, prefetch: { countries: ['tr', 'ae'], centers: [7], tickMs: 0 } });
   const today = iso(s.now());
   const week = new Date(Date.parse(today + 'T00:00:00Z') + 7 * 86400000).toISOString().slice(0, 10);
   assert.strictEqual(await s.live.prefetchTick(), 2);
   assert.deepStrictEqual(s.calls.sort(), ['kompas tr ' + week, 'pegas tr ' + week]);
   assert.strictEqual(await s.live.prefetchTick(), 0, 'not again right away');
-  // Kompas (SAMO, limit 40): 40 × 0.6 / 8 = 3 qidiruv soatiga → 20 daqiqada bitta; Pegas — 6 soatiga → 10 daqiqada bitta
-  s.tick(11 * MIN);
+  // Kompas (SAMO, limit 40): 40 × 0.35 / 8 = 1 qidiruv soatiga; Pegas — 4 soatiga → 15 daqiqada bitta
+  s.tick(16 * MIN);
   assert.strictEqual(await s.live.prefetchTick(), 1);
   assert.ok(s.calls.includes('pegas ae ' + week));
-  s.tick(10 * MIN);
-  assert.strictEqual(await s.live.prefetchTick(), 1, 'kompas after 20 minutes (pegas has nothing stale left)');
+  s.tick(30 * MIN);
+  assert.strictEqual(await s.live.prefetchTick(), 0, 'kompas waits a full hour');
+  s.tick(15 * MIN);
+  assert.strictEqual(await s.live.prefetchTick(), 1, 'kompas after an hour (pegas has nothing stale left)');
   assert.ok(s.calls.includes('kompas ae ' + week));
 
   const before = s.calls.length;
-  const site = await s.live.search('tours', { country: 'tr', date: week, nights: '7', adults: '2', window: '3', children: '', from: 'tas' });
+  // 'ae' — ikkala operatorda ham oxirgi soat ichida olingan (dbFreshMs = 1 soat)
+  const site = await s.live.search('tours', { country: 'ae', date: week, nights: '7', adults: '2', window: '3', children: '', from: 'tas' });
   assert.strictEqual(s.calls.length, before, 'the site search is served from the database');
   assert.strictEqual(site.offers.length, 2);
   const st = s.live.prefetchStats().operators.find(o => o.id === 'kompas');
-  assert.deepStrictEqual({ fresh: st.fresh, perHour: st.perHour }, { fresh: 2, perHour: 3 });
+  assert.deepStrictEqual({ fresh: st.fresh, perHour: st.perHour }, { fresh: 2, perHour: 1 });
   s.live.stop();
 });
 
 test('prefetch skips an operator in a CAPTCHA pause or without enough hourly limit, and countries it does not sell', async () => {
-  const budget = createBudget({ env: { LIVE_OP_MIN_GAP_MS: '0' } });
+  const budget = createBudget({ env: { LIVE_OP_MIN_GAP_MS: '0', LIVE_QUIET_HOURS: 'off' } });
   const s = setup({ budget, prefetch: { countries: ['mv', 'tr'], centers: [7], tickMs: 0, perHour: 60 }, sells: (op, q) => q.country !== 'mv' });
   budget.onCaptcha('kompas');                                   // pauzada
   assert.strictEqual(await s.live.prefetchTick(), 1);
@@ -184,7 +187,7 @@ test('prefetch skips an operator in a CAPTCHA pause or without enough hourly lim
   assert.deepStrictEqual(s.live.prefetchStats().operators.find(o => o.id === 'pegas').skipped, ['mv']);
   s.live.stop();
 
-  const b2 = createBudget({ env: { LIVE_OP_MIN_GAP_MS: '0', LIVE_OP_REQ_PER_HOUR: '10' } });
+  const b2 = createBudget({ env: { LIVE_OP_MIN_GAP_MS: '0', LIVE_OP_REQ_PER_HOUR: '10', LIVE_QUIET_HOURS: 'off' } });
   for (let i = 0; i < 8; i++) b2.take('kompas');                // soatlik limitdan 2 tasi qoldi — bitta qidiruvga yetmaydi
   const s2 = setup({ budget: b2, prefetch: { countries: ['tr'], centers: [7], tickMs: 0 } });
   await s2.live.prefetchTick();

@@ -23,20 +23,88 @@ test('budget: requests over the hourly limit are refused; the window slides', ()
   assert.deepStrictEqual({ hour: s.hour, day: s.day, denied: s.denied }, { hour: 1, day: 4, denied: 1 });
 });
 
-test('budget: a CAPTCHA halves the limit once per wave (min 10); 6 quiet hours raise it by 20% (max 120)', () => {
+test('budget: a CAPTCHA halves the limit once per wave (min 10); each wave lowers the ceiling the limit may grow back to', () => {
   let t = 1e12;
   const b = createBudget({ env: { LIVE_OP_REQ_PER_HOUR: '40' }, now: () => t });
   b.take('kompas');
   b.onCaptcha('kompas'); b.onCaptcha('kompas');          // bitta qidiruvdagi bir nechta sahifa — bitta to'lqin
-  assert.strictEqual(b.stats()[0].limit, 20);
+  assert.deepStrictEqual([b.stats()[0].limit, b.stats()[0].ceiling], [20, 28]);
   t += 11 * 60000; b.onCaptcha('kompas');
-  assert.strictEqual(b.stats()[0].limit, 10);
+  assert.deepStrictEqual([b.stats()[0].limit, b.stats()[0].ceiling], [10, 14], '20/hour also got a CAPTCHA');
   t += 11 * 60000; b.onCaptcha('kompas');
   assert.strictEqual(b.stats()[0].limit, 10, 'never below the minimum');
   assert.strictEqual(b.stats()[0].captchasDay, 4);
   t += 6 * HOUR + 1; b.take('kompas');
-  assert.strictEqual(b.stats()[0].limit, 12, '+20% after 6 hours without CAPTCHA');
-  assert.strictEqual(b.setLimit('kompas', 500), 120, 'manual limit is clamped to max');
+  assert.strictEqual(b.stats()[0].limit, 10, 'does not grow past the learned ceiling');
+  t += 48 * HOUR; b.take('kompas');
+  assert.strictEqual(b.stats()[0].ceiling, 11, 'two quiet days relax the ceiling by 10%');
+  assert.strictEqual(b.stats()[0].limit, 11);
+  assert.strictEqual(b.setLimit('kompas', 500), 60, 'manual limit is clamped to max');
+  assert.strictEqual(b.stats()[0].ceiling, 60, 'a manual limit is also the ceiling');
+});
+
+test('budget: after one CAPTCHA the limit recovers by 20% every 6 quiet hours, but only up to 70% of where the CAPTCHA came', () => {
+  let t = 1e12;
+  const b = createBudget({ env: { LIVE_OP_REQ_PER_HOUR: '40' }, now: () => t });
+  b.take('kompas');
+  assert.strictEqual(b.limitOf('kompas'), 40);
+  t += 7 * HOUR; b.take('kompas');
+  assert.strictEqual(b.limitOf('kompas'), 40, 'without a CAPTCHA the limit does not climb above LIVE_OP_REQ_PER_HOUR by itself');
+  b.onCaptcha('kompas');
+  assert.strictEqual(b.limitOf('kompas'), 20);
+  const seen = [];
+  for (let i = 0; i < 5; i++) { t += 6 * HOUR + 1; b.take('kompas'); seen.push(b.limitOf('kompas')); }
+  assert.deepStrictEqual(seen, [24, 28, 28, 28, 28]);
+});
+
+test('budget: daily limit (24 hours) — and a CAPTCHA remembers 70% of the daily volume as the new daily ceiling', () => {
+  let t = 1e12;
+  const b = createBudget({ env: { LIVE_OP_REQ_PER_HOUR: '60', LIVE_OP_REQ_MAX: '60', LIVE_OP_REQ_PER_DAY: '100', LIVE_OP_MIN_GAP_MS: '0' }, now: () => t });
+  let sent = 0;
+  for (let h = 0; h < 5; h++) { for (let i = 0; i < 30; i++) if (b.take('kompas')) sent++; t += HOUR; }
+  assert.strictEqual(sent, 100, 'hourly limit is 60, but only 100 a day');
+  t += 20 * HOUR;                                       // birinchi so'rovlardan 24 soat o'tdi
+  assert.ok(b.take('kompas'));
+  for (let i = 0; i < 99; i++) b.take('kompas');
+  b.onCaptcha('kompas');
+  assert.strictEqual(b.stats()[0].dayLimit, 70, '70% of the 100 requests made in the last 24 hours');
+});
+
+test('budget: background work gets only its share of the limit, never at night (Tashkent), and the user still gets the rest', () => {
+  let t = Date.parse('2026-12-06T08:00:00Z');           // 13:00 Toshkent
+  const b = createBudget({ env: { LIVE_OP_REQ_PER_HOUR: '10', LIVE_OP_REQ_MIN: '1', LIVE_BG_SHARE: '0.5', LIVE_OP_MIN_GAP_MS: '0' }, now: () => t });
+  let bg = 0;
+  for (let i = 0; i < 10; i++) if (b.take('kompas', { background: true })) bg++;
+  assert.strictEqual(bg, 5, 'background stops at half of the hourly limit');
+  assert.strictEqual(b.headroom('kompas', { background: true }), 0);
+  assert.strictEqual(b.headroom('kompas'), 5, 'the user still has 5');
+  let user = 0;
+  for (let i = 0; i < 10; i++) if (b.take('kompas')) user++;
+  assert.strictEqual(user, 5);
+  t = Date.parse('2026-12-06T21:30:00Z');               // 02:30 Toshkent — tinch soat
+  assert.strictEqual(b.quiet(), true);
+  assert.strictEqual(b.take('prestige', { background: true }), false, 'no background requests at night');
+  assert.ok(b.take('prestige'), 'a user search at night still goes');
+  const off = createBudget({ env: { LIVE_QUIET_HOURS: 'off' }, now: () => t });
+  assert.ok(off.take('prestige', { background: true }), 'quiet hours can be switched off');
+  const wrap = createBudget({ env: { LIVE_QUIET_HOURS: '23-6' }, now: () => Date.parse('2026-12-06T18:30:00Z') });   // 23:30
+  assert.strictEqual(wrap.quiet(), true, 'a range across midnight works');
+});
+
+test('budget: the background flag follows the search through the operator queue (runBackground)', async () => {
+  const { runBackground, isBackground } = require('../server/live/bg');
+  const { createConcurrencyLimiter } = require('../server/live/limits');
+  const limiter = createConcurrencyLimiter({ globalLimit: 1, perKeyLimit: 1, maxQueue: 10 });
+  const seen = [];
+  let release;
+  const gate = new Promise(r => { release = r; });
+  // Birinchi ish — foydalanuvchiniki; fon ishi navbatda turadi va navbatni foydalanuvchi ishi bo'shatadi
+  const user = limiter.run('kompas', async () => { await gate; seen.push(['user', isBackground()]); });
+  const bg = runBackground(() => limiter.run('kompas', async () => { seen.push(['bg', isBackground()]); }));
+  const user2 = limiter.run('kompas', async () => { seen.push(['user2', isBackground()]); });
+  release();
+  await Promise.all([user, bg, user2]);
+  assert.deepStrictEqual(seen, [['user', false], ['bg', true], ['user2', false]]);
 });
 
 test('budget: an operator whose limit was cut spends fewer requests per search', () => {
@@ -59,6 +127,8 @@ test('budget: limits and CAPTCHA history survive a restart (file)', async t => {
   const s = again.stats().find(x => x.id === 'kompas');
   assert.strictEqual(s.limit, 20);
   assert.strictEqual(s.captchasDay, 1);
+  assert.strictEqual(s.ceiling, 28, 'the learned ceiling is kept');
+  assert.strictEqual(s.day, 2, 'the 24-hour request count is kept (daily limit survives a deploy)');
 });
 
 test('live: an operator skipped because of its limit keeps its previous packages on background refresh', async () => {
