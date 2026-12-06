@@ -26,6 +26,14 @@ const { parseLiveQuery } = require('./validation');
 const { createLastGood } = require('./last-good');
 const { runBackground } = require('./bg');
 
+// Bazadagi natijaning "avlodi": operator qidiruvi mantig'i o'zgarganda oshiriladi. Eski avlod natijasi bazadan yangi
+// natija sifatida berilmaydi (operator qayta so'raladi) va rejali yig'ish uni eskirgan deb oladi; operator bloklasa yoki
+// javob bermasa — "eski natija" sifatida baribir ko'rsatiladi.
+// 2: ±3 kun oynasi qo'shni kunlar bo'yicha alohida (2026-12-06). Oldingi natijalarda tanlangan kundan keyingi kunlar
+//    yo'q edi (BAA 13-dek: FUN&SUN, Kazunion — 14–16-dek; FUN&SUN saytida 14-dek $1 132), ular esa 1–6 soat bazadan berilardi.
+const DATA_V = 2;
+const currentGen = (g) => !!g && g.v === DATA_V;
+
 // Ulagichlar: SAMO (sukut), Pegas va Asialuxe (faqat agentlik logini bilan)
 const ADAPTERS = { samo, pegas, asialuxe };
 const adapterOf = (op) => ADAPTERS[op && op.adapter] || samo;
@@ -292,7 +300,7 @@ function createLive({
   function fromDb(kind, operator, query, maxAge = dbFreshMs) {
     if (!dbFreshMs) return null;
     const g = lastGood.get(goodKey(kind, operator, query));
-    if (!g || now() - g.at > maxAge) return null;
+    if (!currentGen(g) || now() - g.at > maxAge) return null;
     const offers = g.offers || [];
     const result = { id: operator.id, status: g.status || (offers.length ? 'ok' : 'empty'), count: offers.length, ms: 0, offers, dbAt: g.at };
     if (g.more && g.next > 1) Object.assign(result, { more: true, next: g.next });
@@ -335,7 +343,7 @@ function createLive({
     const nk = nearKey(kind, operator, query);
     if (result.status !== 'error' && result.status !== 'busy') {
       // Bo'sh javob ham saqlanadi ("bu davlatga sotmaydi", "shu kunlarga yo'q") — bazadan berishda operator qayta so'ralmasin
-      lastGood.set(k, { at: now(), status: result.status, offers: result.offers, more: result.more, next: result.next, cityApplied: result.cityApplied }, nk);
+      lastGood.set(k, { at: now(), v: DATA_V, status: result.status, offers: result.offers, more: result.more, next: result.next, cityApplied: result.cityApplied }, nk);
       return result;
     }
     if (!STALE_ON.has(result.error)) return result;
@@ -672,7 +680,7 @@ function createLive({
       let query;
       try { query = queryOf('tours', item.params); } catch (e) { continue; }
       const g = lastGood.get(goodKey('tours', op, query));
-      if (g && t - g.at < PF.targetMs) continue;
+      if (currentGen(g) && t - g.at < PF.targetMs) continue;
       best = { item, query };                                   // ro'yxat tartibida birinchi eskirgani (yaqin sanalar, asosiy davlatlar oldin)
       break;
     }
@@ -717,7 +725,7 @@ function createLive({
         plan.forEach(item => {
           let q; try { q = queryOf('tours', item.params); } catch (e) { return; }
           const g = lastGood.get(goodKey('tours', op, q));
-          if (g && t - g.at < PF.targetMs) fresh++;
+          if (currentGen(g) && t - g.at < PF.targetMs) fresh++;
         });
         return { id: op.id, perHour: pfPerHour(op), jobsHour: s.jobs.filter(x => t - x < 3600000).length, jobsDay: s.jobs.length,
           lastAt: s.lastAt || null, last: s.last, fresh, skipped: [...s.skip.entries()].filter(([, until]) => until > t).map(([c]) => c),

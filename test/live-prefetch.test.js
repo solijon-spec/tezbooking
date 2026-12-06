@@ -5,6 +5,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createBudget } = require('../server/live/budget');
 const { createLive } = require('../server/live');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const MIN = 60000;
 const CONFIG = { globalConcurrency: 4, operatorConcurrency: 2, maxQueue: 10, perClientRate: 100, globalRate: 100, tourTickets: false };
@@ -193,4 +196,49 @@ test('prefetch skips an operator in a CAPTCHA pause or without enough hourly lim
   await s2.live.prefetchTick();
   assert.ok(!s2.calls.some(c => c.startsWith('kompas')), 'not enough limit left — users keep it');
   s2.live.stop();
+});
+
+test('after a deploy that changes the search logic, results saved by the older logic are fetched again (but still shown if the operator then blocks)', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-gen-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'live-last-good.db');
+  let mode = 'old';
+  const calls = [];
+  const make = () => createLive({
+    sendJson: () => {}, env: {}, refreshMs: 0, dbFreshMs: 60 * MIN, lastGoodFile: file,
+    operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }],
+    searches: {
+      tours: async (op, q) => {
+        calls.push(mode);
+        if (mode === 'captcha') throw Object.assign(new Error('captcha'), { code: 'LIVE_VERIFICATION_REQUIRED' });
+        return { offers: [{ opId: op.id, hotel: 'H ' + mode, checkIn: q.date, nights: q.nights, price: mode === 'old' ? 1300 : 1100, avail: 'ok' }] };
+      },
+      hotels: async () => ({ offers: [] }), flights: async () => ({ offers: [] })
+    },
+    config: CONFIG
+  });
+  const date = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+  const params = { country: 'ae', date, nights: '7', adults: '2', window: '0', children: '', from: 'tas' };
+  const { DatabaseSync } = require('node:sqlite');
+  const oldGen = () => { const db = new DatabaseSync(file); db.exec("UPDATE last_good SET data = json_remove(data, '$.v')"); db.close(); };
+
+  const a = make();
+  await a.search('tours', params);                       // eski mantiq bilan olingan natija bazada
+  a.stop();
+  oldGen();
+
+  mode = 'new';
+  const b = make();                                       // deploy: yangi mantiq
+  const r1 = await b.search('tours', params);
+  assert.deepEqual(calls, ['old', 'new'], 'the old-generation result is not served as fresh — the operator is asked again');
+  assert.equal(r1.offers[0].price, 1100);
+  b.stop();
+
+  oldGen();
+  mode = 'captcha';
+  const c = make();
+  const r2 = await c.search('tours', params);
+  assert.equal(r2.offers[0].price, 1100, 'operator blocked: the saved result is still shown');
+  assert.ok(r2.operators[0].stale, 'marked as stale');
+  c.stop();
 });
