@@ -169,7 +169,7 @@ test('prefetch: each operator gets one planned search per its share of the limit
 
   const before = s.calls.length;
   // 'ae' — ikkala operatorda ham oxirgi soat ichida olingan (dbFreshMs = 1 soat)
-  const site = await s.live.search('tours', { country: 'ae', date: week, nights: '7', adults: '2', window: '3', children: '', from: 'tas' });
+  const site = await s.live.search('tours', { country: 'ae', date: week, nights: '7', adults: '2', window: '0', children: '', from: 'tas' });
   assert.strictEqual(s.calls.length, before, 'the site search is served from the database');
   assert.strictEqual(site.offers.length, 2);
   const st = s.live.prefetchStats().operators.find(o => o.id === 'kompas');

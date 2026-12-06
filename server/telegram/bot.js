@@ -245,7 +245,7 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
       let anyOk = false;
       for (const center of centers(st)) {
         const date = center <= today() ? P.addDays(today(), 4) : center;
-        const data = await live.search('tours', { country: st.country, date, nights: String(st.nights), adults: '2', from: c.from_city, window: '3' });
+        const data = await live.search('tours', { country: st.country, date, nights: String(st.nights), adults: '2', from: c.from_city, window: '0' });
         if ((data.operators || []).some(o => o.status === 'ok' || o.status === 'empty')) anyOk = true;
         (data.offers || []).forEach(o => {
           // Sotuvi to'xtagan va reysda joy qolmaganlar chiqmaydi; "so'rov bo'yicha" (req) — sotiladi (operatorlarda ko'pi shunday)

@@ -770,18 +770,10 @@ html.wp-lock { overflow: hidden; }
 .pk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .pk-split { font-size: 12.5px; color: var(--muted); }
 .pill.pk-gds { background: #E6F6EF; color: #0B6B43; }
-/* ±3 kun rejimi: paketning kirish sanasi; tanlangan kundan boshqa kun — ajralib turadi */
-.pill.pk-day { background: var(--bg-soft, #F1F4F9); color: var(--ink-2, #3B4A63); font-weight: 600; }
-.pill.pk-day.other { background: #FFF4DB; color: #8A5A00; }
-.pk-day-sm { display: block; margin-top: 2px; font-size: 12px; font-weight: 600; color: var(--muted, #6B7A90); }
-.pk-day-sm.other { color: #8A5A00; }
 .pill.pk-tour { background: #FFF1DE; color: #8A4B00; }
 .client-line { color: #0B6B43; font-weight: 600; }
 :root[data-theme="dark"] .pk-dep { color: #DCE6F8; }
 :root[data-theme="dark"] .pill.pk-gds { background: #0E3325; color: #8EE3BC; }
-:root[data-theme="dark"] .pill.pk-day { background: #1E2A3D; color: #C9D4E5; }
-:root[data-theme="dark"] .pill.pk-day.other { background: #3A2E10; color: #F5C76B; }
-:root[data-theme="dark"] .pk-day-sm.other { color: #F5C76B; }
 :root[data-theme="dark"] .pill.pk-tour { background: #3A2808; color: #FFCB80; }
 :root[data-theme="dark"] .client-line { color: #8EE3BC; }
 /* Ro'yxatdan o'tish oynasi */

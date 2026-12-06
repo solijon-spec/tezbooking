@@ -637,7 +637,7 @@ function createLive({
   }
 
   // ---------- Rejali yig'ish: operatorlar limit ichida, bir tekis so'ralib, baza to'ldiriladi ----------
-  // Ro'yxat: asosiy davlatlar × bugundan +7, +14, +3, +21, +28 kun (±3 kun oynasi, sayt so'rovi bilan bir xil kalit) × 7 tun × 2 katta.
+  // Ro'yxat: asosiy davlatlar × bugundan +7, +14, +3, +21, +28 kun (faqat shu kun — sayt so'rovi bilan bir xil kalit) × 7 tun × 2 katta.
   // Har operatorga soatiga nechta qidiruv: SAMO — soatlik limitning `share` qismi / SEARCH_COST (fondagi bitta qidiruv ≈ 8 so'rov:
   // tanlangan kunning 3 sahifasi + qo'shni kunlar 2×2 + sessiya), qolgan qismi foydalanuvchilarga; boshqalar (Pegas, Asialuxe) — perHour.
   // CAPTCHA pauzasidagi yoki limiti yetmayotgan operator so'ralmaydi. "Bu davlatga sotmaydi" — 24 soat shu davlat so'ralmaydi.
@@ -654,7 +654,7 @@ function createLive({
     const today = todayIso();
     const items = [];
     PF.centers.forEach(c => PF.countries.forEach(country => PF.nights.forEach(n => PF.adults.forEach(a => {
-      items.push({ country, params: { country, date: isoShift(today, c), window: '3', nights: String(n), adults: String(a), children: '', from: 'tas' } });
+      items.push({ country, params: { country, date: isoShift(today, c), window: '0', nights: String(n), adults: String(a), children: '', from: 'tas' } });
     }))));
     return items;
   }

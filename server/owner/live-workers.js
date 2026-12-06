@@ -155,8 +155,8 @@ function selectOffers(offers, parameters, { uzsRate, limit, cityApplied = false 
 function liveParams(parameters) {
   const params = {
     country: parameters.country, date: parameters.date, nights: String(parameters.nights),
-    // ±3 kun — sayt va Telegram bot bilan bir xil (kesh umumiy; charter reyslar haftaning ma'lum kunlarida)
-    adults: String(parameters.adults), from: parameters.departureAirport || 'tas', window: '3'
+    // Faqat so'ralgan kun — sayt va Telegram bot bilan bir xil (kesh umumiy). 2026-12-06 gacha ±3 kun so'ralardi.
+    adults: String(parameters.adults), from: parameters.departureAirport || 'tas', window: '0'
   };
   if ((parameters.childrenAges || []).length) params.children = parameters.childrenAges.join(',');
   if (parameters.hotelName) params.hotel = parameters.hotelName;    // operatorning o'zida mehmonxona filtri

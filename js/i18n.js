@@ -56,7 +56,7 @@
       settings_note: "Kamida bitta davlat tanlangan bo'lishi kerak. Demo versiyada tanlov shu brauzerda saqlanadi; haqiqiy versiyada agentlik akkauntiga bog'lanadi.",
 
       hot_title: "Qaynoq takliflar", hot_sub: "Faqat sizning davlatlaringiz · {from}, 2 katta, 7 tun", hot_price: "{p} · 2 kishi uchun",
-      days_title: "Sana bo'yicha eng arzon narx", days_sub: "· tanlangan kun ±3 kun", tag_cheapest: "Eng arzon kun", tag_selected: "Tanlangan",
+      days_title: "Sana bo'yicha eng arzon narx", days_sub: "· tanlangan kun ±3 kun", days_check: "Ko'rish", tag_cheapest: "Eng arzon kun", tag_selected: "Tanlangan",
 
       filters: "Filtrlar", reset: "Tozalash", f_hotel_search: "Mehmonxona qidirish", hotel_search_ph: "Nomi, shahar yoki davlat…",
       f_ops: "Turoperatorlar", f_price: "Narx chegarasi", upto: "{p} gacha",
@@ -77,7 +77,7 @@
       book: "Bron qilish", request: "So'rov yuborish", add_offer: "Taklifga qo'shish", in_offer: "Taklifda ✓", stop_btn: "Joy qolmadi",
       instant: "Darhol tasdiqlanadi", op_prices: "Operatorlar narxi:", more_ops: "+{n} ta operator",
       all_offers: "Barcha takliflar ({n})", hide: "Yopish",
-      group_label: "Ko'rinish", group_op: "Operatorlar bo'yicha", board_count: "{n} ta paket · {p} dan", board_count_none: "{n} ta paket · joy qolmagan", span_label: "Sanalar", span_day: "Faqat tanlangan kun", span_all: "±3 kun", span_dates: "{d} ±3 kun", board_more: "Yana {n} ta", board_all: "Hammasi ({n})", board_load: "Operatordan yana yuklash", board_loading: "Yuklanmoqda…", board_load_hint: "Operatorda yana qimmatroq paketlar bor", board_load_err: "Yuklab bo'lmadi, qayta urinib ko'ring", group_hotel: "Mehmonxonalar bo'yicha", group_tour: "Turlar bo'yicha", group_tour_h: "Variantlar bo'yicha",
+      group_label: "Ko'rinish", group_op: "Operatorlar bo'yicha", board_count: "{n} ta paket · {p} dan", board_count_none: "{n} ta paket · joy qolmagan", board_more: "Yana {n} ta", board_all: "Hammasi ({n})", board_load: "Operatordan yana yuklash", board_loading: "Yuklanmoqda…", board_load_hint: "Operatorda yana qimmatroq paketlar bor", board_load_err: "Yuklab bo'lmadi, qayta urinib ko'ring", group_hotel: "Mehmonxonalar bo'yicha", group_tour: "Turlar bo'yicha", group_tour_h: "Variantlar bo'yicha",
       tours_n: "{n} ta tur", variants_n: "{n} ta variant", show_more: "Yana {n} tasini ko'rsatish", shown_of: "{a} / {b} ko'rsatilgan",
       details: "Batafsil", details_aria: "{h} — batafsil ma'lumot", tour_op: "Turoperator", tour_meal_room: "{meal} · {room}",
       hotel_focus_btn: "Shu mehmonxonadagi turlar", hotel_focus_aria: "{h}: barcha operatorlarda shu mehmonxonaning turlarini qidirish",
@@ -292,7 +292,7 @@
       settings_note: "Должна быть выбрана хотя бы одна страна. В демо выбор хранится в этом браузере, в рабочей версии — в аккаунте агентства.",
 
       hot_title: "Горящие предложения", hot_sub: "Только ваши страны · {from}, 2 взрослых, 7 ночей", hot_price: "{p} · за двоих",
-      days_title: "Самая низкая цена по датам", days_sub: "· ±3 дня от выбранной даты", tag_cheapest: "Самый дешёвый", tag_selected: "Выбрано",
+      days_title: "Самая низкая цена по датам", days_sub: "· ±3 дня от выбранной даты", days_check: "Показать", tag_cheapest: "Самый дешёвый", tag_selected: "Выбрано",
 
       filters: "Фильтры", reset: "Сбросить", f_hotel_search: "Поиск отеля", hotel_search_ph: "Название, город или страна…",
       f_ops: "Туроператоры", f_price: "Цена до", upto: "до {p}",
@@ -316,7 +316,7 @@
       book: "Забронировать", request: "Отправить запрос", add_offer: "В подборку", in_offer: "В подборке ✓", stop_btn: "Мест нет",
       instant: "Мгновенное подтверждение", op_prices: "Цены операторов:", more_ops: "+ ещё {n}",
       all_offers: "Все предложения ({n})", hide: "Свернуть",
-      group_label: "Вид", group_op: "По операторам", board_count: "{n} пакетов · от {p}", board_count_none: "{n} пакетов · мест нет", span_label: "Даты", span_day: "Только выбранная дата", span_all: "±3 дня", span_dates: "{d} ±3 дня", board_more: "Ещё {n}", board_all: "Все ({n})", board_load: "Загрузить ещё у оператора", board_loading: "Загрузка…", board_load_hint: "У оператора есть ещё пакеты дороже", board_load_err: "Не удалось загрузить, попробуйте ещё раз", group_hotel: "По отелям", group_tour: "По турам", group_tour_h: "По вариантам",
+      group_label: "Вид", group_op: "По операторам", board_count: "{n} пакетов · от {p}", board_count_none: "{n} пакетов · мест нет", board_more: "Ещё {n}", board_all: "Все ({n})", board_load: "Загрузить ещё у оператора", board_loading: "Загрузка…", board_load_hint: "У оператора есть ещё пакеты дороже", board_load_err: "Не удалось загрузить, попробуйте ещё раз", group_hotel: "По отелям", group_tour: "По турам", group_tour_h: "По вариантам",
       tours_n: ["{n} тур", "{n} тура", "{n} туров"], variants_n: ["{n} вариант", "{n} варианта", "{n} вариантов"],
       show_more: "Показать ещё {n}", shown_of: "Показано {a} из {b}",
       details: "Подробнее", details_aria: "{h} — подробная информация", tour_op: "Туроператор", tour_meal_room: "{meal} · {room}",
@@ -528,7 +528,7 @@
       settings_note: "At least one country must stay selected. In this demo your choice is saved in this browser; the real version saves it to the agency account.",
 
       hot_title: "Hot deals", hot_sub: "Your countries only · {from}, 2 adults, 7 nights", hot_price: "{p} · for 2",
-      days_title: "Lowest price by date", days_sub: "· ±3 days around your date", tag_cheapest: "Cheapest day", tag_selected: "Selected",
+      days_title: "Lowest price by date", days_sub: "· ±3 days around your date", days_check: "Show", tag_cheapest: "Cheapest day", tag_selected: "Selected",
 
       filters: "Filters", reset: "Reset", f_hotel_search: "Search hotels", hotel_search_ph: "Name, city or country…",
       f_ops: "Tour operators", f_price: "Max price", upto: "up to {p}",
@@ -550,7 +550,7 @@
       book: "Book", request: "Send request", add_offer: "Add to offer", in_offer: "Added ✓", stop_btn: "Sold out",
       instant: "Instant confirmation", op_prices: "Operator prices:", more_ops: "+{n} more",
       all_offers: "All offers ({n})", hide: "Hide",
-      group_label: "View", group_op: "By operator", board_count: "{n} packages · from {p}", board_count_none: "{n} packages · sold out", span_label: "Dates", span_day: "Selected date only", span_all: "±3 days", span_dates: "{d} ±3 days", board_more: "{n} more", board_all: "All ({n})", board_load: "Load more from operator", board_loading: "Loading…", board_load_hint: "The operator has more, pricier packages", board_load_err: "Couldn't load, please try again", group_hotel: "By hotel", group_tour: "By tour", group_tour_h: "By option",
+      group_label: "View", group_op: "By operator", board_count: "{n} packages · from {p}", board_count_none: "{n} packages · sold out", board_more: "{n} more", board_all: "All ({n})", board_load: "Load more from operator", board_loading: "Loading…", board_load_hint: "The operator has more, pricier packages", board_load_err: "Couldn't load, please try again", group_hotel: "By hotel", group_tour: "By tour", group_tour_h: "By option",
       tours_n: ["{n} tour", "{n} tours"], variants_n: ["{n} option", "{n} options"], show_more: "Show {n} more", shown_of: "Showing {a} of {b}",
       details: "Details", details_aria: "{h} — details", tour_op: "Tour operator", tour_meal_room: "{meal} · {room}",
       hotel_focus_btn: "Tours to this hotel", hotel_focus_aria: "{h}: search every operator for tours to this hotel",
