@@ -34,7 +34,7 @@
   const BOARD_PAGE = 50;                               // "Operatorlar bo'yicha": ustunda dastlab nechta paket
   // Qidiruv yoki filtr o'zgarsa — turlar ro'yxati yana boshidan (birinchi sahifa) ko'rsatiladi
   const LIST_KEYS = ['tab', 'dests', 'date', 'nights', 'city', 'from', 'adults', 'childAges', 'rooms', 'ops', 'stars', 'meals', 'cities',
-    'onlyAvail', 'instant', 'withTicket', 'gdsOnly', 'noGds', 'maxPrice', 'hotelQuery', 'sort', 'groupBy'];
+    'onlyAvail', 'instant', 'withTicket', 'gdsOnly', 'noGds', 'maxPrice', 'hotelQuery', 'sort', 'groupBy', 'span'];
   const ALL_IDS = D.COUNTRIES.map(c => c.id);
   const today = dt.localToday();
 
@@ -117,6 +117,10 @@
       if (!store.get('board1', false)) { store.set('board1', true); store.set('groupBy', 'op'); }
       return ['op', 'tour', 'hotel'].indexOf(g) >= 0 ? g : 'op';
     })(),
+    // Turlar: ±3 kun rejimi — tanlangan kun atrofidagi kunlarning paketlari ham ro'yxatda (operator saytlaridagi sanalar oralig'i kabi).
+    // 2026-12-06: faqat tanlangan kun ko'rsatilganda arzonroq qo'shni kun paketlari (FUN&SUN 16-dek $1 132, Kazunion 17-dek $1 261 —
+    // 15-dekda Kazunion'da reysda joy yo'q edi) faqat tepadagi sana tasmasida qolib, ro'yxatda ko'rinmasdi.
+    span: store.get('span', true) !== false,
     opLimit: {},                  // taxtada har operator ustunida nechta paket ko'rsatiladi (sukut BOARD_PAGE)
     tourLimit: TOUR_PAGE,         // "Turlar bo'yicha" ro'yxatida nechta ko'rsatiladi
     detail: null, detailKey: null, // "Batafsil" oynasi: mehmonxona id va tanlangan taklif kaliti
@@ -136,6 +140,7 @@
     if (!('tourLimit' in patch) && LIST_KEYS.some(k => k in patch)) patch.tourLimit = TOUR_PAGE;
     Object.assign(state, patch);
     if ('groupBy' in patch) store.set('groupBy', state.groupBy);
+    if ('span' in patch) store.set('span', !!state.span);
     if ('lang' in patch) store.set('lang', state.lang);
     if ('cur' in patch) store.set('cur', state.cur);
     if ('mode' in patch) store.set('mode', state.mode);
@@ -205,7 +210,7 @@
       hotel: tk && o.hotelPrice > 0 ? t('pk_hotel', { p: money(shown(o.hotelPrice)) }) : '',
       withFlight: fromTour && !!o.withFlight ? t('pk_with_flight') : '',
       fromTourHint: o.withFlight ? t('pk_with_flight_hint') : o.fromTour && o.packagePrice ? t('pk_from_tour_hint', { p: money(shown(o.packagePrice)) }) : t('pk_from_tour'),
-      dep: !isHotels() ? depLabel(state.from, o.depDate || state.date, depOf(o)) : ''
+      dep: !isHotels() ? depLabel(state.from, o.depDate || o.checkIn || state.date, depOf(o)) : ''
     };
   }
   const myList = () => ALL_IDS.filter(id => state.my.indexOf(id) >= 0);
@@ -228,6 +233,8 @@
   }
   const ratingWord = (r) => t(r >= 9 ? 'r_excellent' : r >= 8.5 ? 'r_vgood' : r >= 7.5 ? 'r_good' : 'r_fair');
   const isHotels = () => state.tab === 'hotels';
+  // ±3 kun rejimi faqat Turlarda (mehmonxona qidiruvida kirish sanasi aniq bo'ladi)
+  const spanOn = () => !!state.span && state.tab !== 'hotels' && state.tab !== 'flights';
   // Mehmonxona tafsilotlari (js/data.js → hotelInfo): kartadagi qisqa faktlar va "Batafsil" oynasi uchun
   const FAC_TOP = ['beach', 'aqua', 'pool', 'spa', 'kids', 'anim', 'ipool', 'wifi'];   // kartada birinchi ko'rinadiganlar
   const facName = (id) => t('fac_' + id);
@@ -707,8 +714,11 @@
     const pending = !liveMode && !liveDecided;          // server hali tekshirilmoqda — demo emas, "olinmoqda"
 
     // Demo (soxta) mehmonxonalar hech qachon ko'rsatilmaydi: server bo'lmasa — "narx olib bo'lmadi" xabari
-    const hotelsAll = liveMode ? D.live.hotels(dests, q, state.date) : [];
-    const rows = hotelsAll.map(h => ({ h, offers: D.offersFor(h, q, state.date) }));
+    // ±3 kun rejimida (faqat Turlar): tanlangan kun va uning atrofidagi o'tmagan kunlar; mehmonxona bir marta, takliflari — barcha kunlardan
+    const spanDays = spanOn() ? [-3, -2, -1, 0, 1, 2, 3].map(n => dt.addDays(state.date, n)).filter(d => d === state.date || d > today) : [state.date];
+    const hotelsAll = !liveMode ? [] : spanDays.length === 1 ? D.live.hotels(dests, q, state.date)
+      : Array.from(new Map([].concat(...spanDays.map(d => D.live.hotels(dests, q, d))).filter(Boolean).map(h => [h.id, h])).values());
+    const rows = hotelsAll.map(h => ({ h, offers: spanDays.length === 1 ? D.offersFor(h, q, state.date) : [].concat(...spanDays.map(d => D.offersFor(h, q, d))) }));
     const selectedCity = activeCity();
     const cityMatcher = !liveMode && selectedCity && window.TB_CITIES
       ? window.TB_CITIES.cityMatcher(selectedCity.id, selectedCity.country) : null;
@@ -763,6 +773,9 @@
 
     const inOffer = (k) => state.offer.some(x => x.key === k);
     const datesLabel = fmtDay(state.date) + ' – ' + fmtDay(dt.addDays(state.date, state.nights));
+    const datesOf = (o) => { const d = (o && o.checkIn) || state.date; return fmtDay(d) + ' – ' + fmtDay(dt.addDays(d, state.nights)); };
+    const dayOf = (o) => { const d = (o && o.checkIn) || state.date; return wd(d) + ', ' + fmtDay(d); };
+    const otherDay = (o) => !!(o && o.checkIn && o.checkIn !== state.date);
     let offerTotal = 0;
     const opSet = {};
 
@@ -776,7 +789,7 @@
       const ordered = r.live.concat(r.pass.filter(o => !bookable(o)));
       return {
         id: h.id, name: h.name, tint: c.tint, photo: hotelPhoto(h), country: countryName(h.country), stars: h.stars,
-        place: cityName(h.city) + ', ' + countryName(h.country), dates: datesLabel + ' · ' + t('nights_n', { n: state.nights }),
+        place: cityName(h.city) + ', ' + countryName(h.country), dates: datesOf(best) + ' · ' + t('nights_n', { n: state.nights }),
         rating: h.rating ? h.rating.toFixed(1) : '', ratingWord: h.rating ? ratingWord(h.rating) : '',
         live: !!h.live, tour: best.tour || '',
         meal: mealLong(best.meal), room: roomName(best.room), availCode: availCodeOf(best), avail: t('avail_' + availCodeOf(best)), instant: best.instant,
@@ -794,7 +807,8 @@
           key: o.key, op: o.op.name, color: o.op.color, site: o.op.site, meal: mealShort(o.meal) + ' (' + o.meal + ')', room: roomName(o.room),
           availCode: availCodeOf(o), avail: t('avail_' + availCodeOf(o)), seats: t('seats_' + o.seats),
           confirm: o.instant ? t('conf_instant') : t('conf_hours'), price: money(shown(o.price)) + (o.withFlight && isHotels() ? ' ✈' : ''),
-          best: i === 0 && bookable(o), canBook: bookable(o), bookLabel: actionLabel(o, true), added: inOffer(o.key)
+          best: i === 0 && bookable(o), canBook: bookable(o), bookLabel: actionLabel(o, true), added: inOffer(o.key),
+          day: spanDays.length > 1 ? dayOf(o) : '', otherDay: otherDay(o)
         }))
       };
     });
@@ -802,13 +816,16 @@
     // "Turlar bo'yicha": har bir taklif (operator + mehmonxona + ovqat + xona + reys) — alohida tur, mehmonxonaga qaramay saralanadi
     const allTours = [];
     list.forEach(r => r.pass.forEach(o => allTours.push({ h: r.h, o })));
-    // Joyi qolmagan paketlar ham o'z narxi o'rnida turadi (operator saytidagidek), "Joy qolmadi" stikeri bilan
-    if (state.sort === 'rating') allTours.sort((a, b) => (b.h.rating - a.h.rating) || (a.o.price - b.o.price));
-    else if (state.sort === 'stars') allTours.sort((a, b) => (b.h.stars - a.h.stars) || (a.o.price - b.o.price));
-    else allTours.sort((a, b) => a.o.price - b.o.price);
+    // Joyi qolmagan paketlar yashirilmaydi ("Joy qolmadi" stikeri bilan), lekin joyi borlaridan keyin turadi.
+    // (2026-12-06: o'z narxi o'rnida turganda Kazunion ustunining tepasi 15-dekning joyi yo'q paketlari bilan to'lib, joyi bor
+    // arzonroq paketlar ko'rinmay qolardi.)
+    const tRank = (x) => (bookable(x.o) ? 0 : 1);
+    if (state.sort === 'rating') allTours.sort((a, b) => tRank(a) - tRank(b) || (b.h.rating - a.h.rating) || (a.o.price - b.o.price));
+    else if (state.sort === 'stars') allTours.sort((a, b) => tRank(a) - tRank(b) || (b.h.stars - a.h.stars) || (a.o.price - b.o.price));
+    else allTours.sort((a, b) => tRank(a) - tRank(b) || a.o.price - b.o.price);
     const tours = state.groupBy !== 'tour' ? [] : allTours.slice(0, state.tourLimit).map(({ h, o }) => ({
       key: o.key, name: h.name, stars: h.stars, tint: D.byId[h.country].tint, photo: hotelPhoto(h), country: countryName(h.country),
-      place: cityName(h.city) + ', ' + countryName(h.country), dates: datesLabel + ' · ' + t('nights_n', { n: state.nights }),
+      place: cityName(h.city) + ', ' + countryName(h.country), dates: datesOf(o) + ' · ' + t('nights_n', { n: state.nights }), otherDay: otherDay(o),
       rating: h.rating ? h.rating.toFixed(1) : '', ratingWord: h.rating ? ratingWord(h.rating) : '', live: !!h.live, tour: o.tour || '',
       op: o.op.name, color: o.op.color, site: o.op.site,
       meal: mealLong(o.meal), room: roomName(o.room), availCode: availCodeOf(o), avail: t('avail_' + availCodeOf(o)),
@@ -828,17 +845,20 @@
       const opMoreOn = {};
       if (liveMode) dests.forEach(c => { const e = D.live.entry(c, q, state.date); if (e) e.ops.forEach(x => { if (x.more) opMoreOn[x.id] = true; }); });
       return Object.keys(byOp).map(id => {
-        const rows = byOp[id].slice().sort((a, b) => a.o.price - b.o.price);
+        const rows = byOp[id].slice().sort((a, b) => tRank(a) - tRank(b) || a.o.price - b.o.price);
         const op = rows[0].o.op;
         const limit = state.opLimit[id] || BOARD_PAGE;
         const cheapest = rows.find(x => bookable(x.o)) || rows[0];
         return {
           id, name: op.name, color: op.color, site: op.site, count: rows.length, cheapest: cheapest.o.price, soldOut: !bookable(cheapest.o),
           from: money(shown(cheapest.o.price)), more: Math.max(0, rows.length - limit),
+          // Ustundagi eng arzon joyi bor paket boshqa kunda bo'lsa — sarlavhada sanasi (masalan "17 dek")
+          fromDay: bookable(cheapest.o) && otherDay(cheapest.o) ? fmtDay(cheapest.o.checkIn) : '',
           opMore: !!opMoreOn[id], opLoading: !!opLoading[id], opFailed: !!opLoadFailed[id] && !opLoading[id] && Date.now() - opLoadFailed[id] < 60000,
           rows: rows.slice(0, limit).map(({ h, o }) => ({
             key: o.key, name: h.name, stars: h.stars, place: cityName(h.city), meal: o.meal, mealLong: mealLong(o.meal), room: roomName(o.room),
             gds: !!o.gds, dep: packageView(o).dep, seatsCode: o.seats, seats: t('th_seats') + ': ' + t('seats_' + o.seats), availCode: availCodeOf(o), avail: t('avail_' + availCodeOf(o)),
+            day: spanDays.length > 1 ? dayOf(o) : '', otherDay: otherDay(o),
             price: money(shown(o.price)), perPerson: children() ? t('group_total') : t('per_person', { p: money(Math.round(shown(o.price) / state.adults)) }),
             canBook: bookable(o), added: inOffer(o.key), tour: o.tour || ''
           }))
@@ -870,7 +890,7 @@
         id: dh.id, name: dh.name, stars: dh.stars, tint: D.byId[dh.country].tint, photo: gallery[pi].src, place, live: !!dh.live,
         gallery, photoIdx: pi,
         rating: dh.rating ? dh.rating.toFixed(1) : '', ratingWord: dh.rating ? ratingWord(dh.rating) : '',
-        dates: datesLabel + ' · ' + t('nights_n', { n: state.nights }) + ' · ' + guests,
+        dates: datesOf(sel) + ' · ' + t('nights_n', { n: state.nights }) + ' · ' + guests,
         desc, info,
         chips: info ? [beachLabel(info), info.beachType ? t('f_beach_type', { x: t('bt_' + info.beachType) }) : '', t('f_airport', { n: info.airport }), t('f_center', { n: info.center })].filter(Boolean) : [],
         stats: info ? [[t('f_built'), info.built], [t('f_renov'), info.renovated], [t('f_rooms'), info.rooms], [t('f_check'), t('f_check_v', { a: info.checkIn, b: info.checkOut })]] : [],
@@ -889,13 +909,14 @@
         flight: isHotels() || !ap ? null : (() => {
           const tk = sel && sel.ticket && sel.ticket.price > 0 ? sel.ticket : null;
           const toCode = (tk && tk.toCode) || (sel && sel.toCode) || '';   // operator javobidagi aeroport (masalan, SSH)
-          const back = dt.addDays(state.date, state.nights);
+          const inDay = (sel && sel.checkIn) || state.date;
+          const back = dt.addDays(inDay, state.nights);
           const rows = [
             [t('fl_from_city'), fromAirport(state.from)],
             [t('fl_route'), fromAirport(state.from) + ' → ' + (toCode && toCode !== ap.code ? toCode : airportLabel(dh.country))],
-            [t('fl_dates'), fmtDay(state.date) + ' – ' + fmtDay(back)]
+            [t('fl_dates'), fmtDay(inDay) + ' – ' + fmtDay(back)]
           ];
-          const depMin = depOf(sel), depDay = (sel && sel.depDate) || state.date;
+          const depMin = depOf(sel), depDay = (sel && sel.depDate) || inDay;
           if (depMin != null) {
             rows.push([t('fl_out'), [tk && tk.no, wd(depDay) + ', ' + fmtDay(depDay), hm(depMin) + (tk && tk.arr != null ? ' → ' + hm(tk.arr) : '')].filter(Boolean).join(' · ')]);
             if (tk && tk.back && tk.back.dep != null) rows.push([t('fl_back'), [tk.back.no, wd(back) + ', ' + fmtDay(back), hm(tk.back.dep) + (tk.back.arr != null ? ' → ' + hm(tk.back.arr) : '')].filter(Boolean).join(' · ')]);
@@ -916,7 +937,8 @@
           key: o.key, op: o.op.name, color: o.op.color, site: o.op.site, meal: mealShort(o.meal) + ' (' + o.meal + ')', room: roomName(o.room),
           availCode: availCodeOf(o), avail: t('avail_' + availCodeOf(o)), seats: t('seats_' + o.seats),
           confirm: o.instant ? t('conf_instant') : t('conf_hours'), price: money(shown(o.price)) + (o.withFlight && isHotels() ? ' ✈' : ''),
-          best: i === 0 && bookable(o), canBook: bookable(o), bookLabel: actionLabel(o, true), added: inOffer(o.key), selected: sel && o.key === sel.key
+          best: i === 0 && bookable(o), canBook: bookable(o), bookLabel: actionLabel(o, true), added: inOffer(o.key), selected: sel && o.key === sel.key,
+          day: spanDays.length > 1 ? dayOf(o) : '', otherDay: otherDay(o)
         }))
       };
     }
@@ -1037,7 +1059,7 @@
     const destNames = dests.map(countryName);
     const summary = [
       multi ? destNames.join(', ') : null,
-      isHotels() ? t('hotel_only') : fromForm(state.from), datesLabel, t('nights_n', { n: state.nights }), guests,
+      isHotels() ? t('hotel_only') : fromForm(state.from), spanOn() && isLive() ? t('span_dates', { d: fmtDay(state.date) }) : datesLabel, t('nights_n', { n: state.nights }), guests,
       t('ops_offers', { ops: t('ops_from', { n: Object.keys(opSet).length }), offers: t('offers_n', { n: offerTotal }) })
     ].filter(Boolean).join(' · ');
 
@@ -1572,7 +1594,7 @@
       <div class="orow head"><span>${esc(t('th_op'))}</span><span>${esc(t('th_meal'))}</span><span>${esc(t('th_room'))}</span><span>${esc(t('th_hotel'))}</span>${hOnly ? '' : `<span>${esc(t('th_seats'))}</span>`}<span>${esc(t('th_confirm'))}</span><span>${esc(t('th_price'))}</span><span></span></div>
       ${h.offers.map(o => `
       <div class="orow${o.best ? ' best' : ''}${o.canBook ? '' : ' stopped'}" data-key="${esc(o.key)}">
-        <span class="op"><span class="dot sm" style="background:${o.color}" aria-hidden="true"></span>${esc(o.op)}${o.site ? ` <a class="op-site sm" href="${esc(o.site)}" target="_blank" rel="noopener noreferrer" title="${esc(t('op_site', { op: o.op }))}" aria-label="${esc(t('op_site', { op: o.op }))}">${I.ext}</a>` : ''}</span>
+        <span class="op"><span class="dot sm" style="background:${o.color}" aria-hidden="true"></span>${esc(o.op)}${o.site ? ` <a class="op-site sm" href="${esc(o.site)}" target="_blank" rel="noopener noreferrer" title="${esc(t('op_site', { op: o.op }))}" aria-label="${esc(t('op_site', { op: o.op }))}">${I.ext}</a>` : ''}${o.day ? `<span class="pk-day-sm${o.otherDay ? ' other' : ''}">${esc(o.day)}</span>` : ''}</span>
         <span>${esc(o.meal)}</span>
         <span>${esc(o.room)}</span>
         <span><span class="pill av-${o.availCode}">${esc(o.avail)}</span></span>
@@ -1714,6 +1736,7 @@
         <div class="bcard-meta"><b title="${esc(r.mealLong)}">${esc(r.meal)}</b> · ${esc(r.room)}</div>
         ${r.dep ? `<div class="bcard-dep">✈ ${esc(r.dep)}</div>` : ''}
         <div class="bcard-foot">
+          ${r.day ? `<span class="pill pk-day${r.otherDay ? ' other' : ''}">${esc(r.day)}</span>` : ''}
           ${r.gds ? `<span class="pill pk-gds" title="${esc(t('gds_hint'))}">GDS</span>` : ''}
           <span class="pill av-${esc(r.availCode)}">${esc(r.avail)}</span>
           ${isHotels() ? '' : `<span class="pill${r.seatsCode === 'few' ? ' av-few' : r.seatsCode === 'none' ? ' av-stop' : ''}">${esc(r.seats)}</span>`}
@@ -1727,7 +1750,7 @@
       <header class="bcol-head" style="--op:${c.color}">
         <div class="bcol-title"><span class="dot" style="background:${c.color}" aria-hidden="true"></span><b>${esc(c.name)}</b>
           ${c.site ? `<a class="op-site sm" href="${esc(c.site)}" target="_blank" rel="noopener noreferrer" title="${esc(t('op_site', { op: c.name }))}" aria-label="${esc(t('op_site', { op: c.name }))}">${I.ext}</a>` : ''}</div>
-        <div class="bcol-sum">${esc(t('board_count', { n: c.count + (c.opMore ? '+' : ''), p: c.from }))}</div>
+        <div class="bcol-sum">${esc(c.soldOut ? t('board_count_none', { n: c.count + (c.opMore ? '+' : '') }) : t('board_count', { n: c.count + (c.opMore ? '+' : ''), p: c.from }) + (c.fromDay ? ' · ' + c.fromDay : ''))}</div>
       </header>
       <ol class="bcol-list">${c.rows.map(card).join('')}</ol>
       ${c.more ? `<div class="bcol-more">
@@ -1817,7 +1840,7 @@
           <div class="orow head"><span>${esc(t('th_op'))}</span><span>${esc(t('th_meal'))}</span><span>${esc(t('th_room'))}</span><span>${esc(t('th_hotel'))}</span>${hOnly ? '' : `<span>${esc(t('th_seats'))}</span>`}<span>${esc(t('th_confirm'))}</span><span>${esc(t('th_price'))}</span><span></span></div>
           ${d.offers.map(o => `
           <div class="orow${o.best ? ' best' : ''}${o.selected ? ' sel' : ''}${o.canBook ? '' : ' stopped'}" data-key="${esc(o.key)}">
-            <span class="op"><span class="dot sm" style="background:${o.color}" aria-hidden="true"></span>${esc(o.op)}</span>
+            <span class="op"><span class="dot sm" style="background:${o.color}" aria-hidden="true"></span>${esc(o.op)}${o.day ? `<span class="pk-day-sm${o.otherDay ? ' other' : ''}">${esc(o.day)}</span>` : ''}</span>
             <span>${esc(o.meal)}</span>
             <span>${esc(o.room)}</span>
             <span><span class="pill av-${o.availCode}">${esc(o.avail)}</span></span>
@@ -1852,6 +1875,7 @@
     <div class="seg-group">
       <div class="seg seg-view" role="group" aria-label="${esc(t('group_label'))}">${seg('group', [{ id: 'op', label: t('group_op') }, { id: 'tour', label: t(isHotels() ? 'group_tour_h' : 'group_tour') }, { id: 'hotel', label: t('group_hotel') }], state.groupBy)}</div>
       <div class="seg" role="group" aria-label="${esc(t('sort_label'))}">${seg('sort', [{ id: 'price', label: t('sort_price') }, { id: 'rating', label: t('sort_rating') }, { id: 'stars', label: t('sort_stars') }], state.sort)}</div>
+      ${isHotels() || !isLive() ? '' : `<div class="seg" role="group" aria-label="${esc(t('span_label'))}">${seg('span', [{ id: 'day', label: t('span_day') }, { id: 'all', label: t('span_all') }], state.span ? 'all' : 'day')}</div>`}
       <div class="seg" role="group" aria-label="${esc(t('price_type'))}">${seg('mode', [{ id: 'net', label: t('mode_net') }, { id: 'client', label: t('mode_client', { m: mPct() }) }], state.mode)}</div>
     </div>
   </div>
@@ -2077,7 +2101,7 @@
     } else {
       if (!bookable(x.o)) return;
       item = {
-        product: isHotels() ? 'hotel' : 'tour', key, hotelId: x.h.id, opId: x.o.op.id, date: state.date, nights: state.nights,
+        product: isHotels() ? 'hotel' : 'tour', key, hotelId: x.h.id, opId: x.o.op.id, date: x.o.checkIn || state.date, nights: state.nights,
         adults: state.adults, childAges: state.childAges.slice(), rooms: state.rooms,
         meal: x.o.meal, room: x.o.room, price: x.o.price
       };
@@ -2266,6 +2290,7 @@
     },
     star: (n) => setState({ stars: Object.assign({}, state.stars, { [n]: !starOn(n) }) }),
     sort: (id) => setState({ sort: id }),
+    span: (id) => setState({ span: id === 'all', opLimit: {} }),
     mode: (id) => setState({ mode: id }),
     open: (hid) => setState({ open: Object.assign({}, state.open, { [hid]: !state.open[hid] }) }),
     group: (id) => setState({ groupBy: id === 'hotel' ? 'hotel' : id === 'op' ? 'op' : 'tour', opLimit: {} }),

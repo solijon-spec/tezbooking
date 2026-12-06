@@ -484,7 +484,7 @@
       const key = [hid, r.opId + '.' + (r.roomKey || hash36(r.room)) + '.' + (r.mealKey || r.meal) + '.' + hash36((r.tour || '') + '/' + (r.dep == null ? '' : r.dep)), dateIso, q.nights, q.adults, (q.childAges || []).join('.'), 1, tailOf(q)].join('|');
       liveKeys.add(key);
       const prev = list.find(o => o.key === key);
-      const offer = { key, op: OP_BY_ID[r.opId], meal: r.meal, mealRaw: r.mealRaw, room: r.room || 'std', price: r.price,
+      const offer = { key, op: OP_BY_ID[r.opId], meal: r.meal, mealRaw: r.mealRaw, room: r.room || 'std', price: r.price, checkIn: dateIso,
         // 'stop' (sotuv to'xtagan) va seats 'none' (reysda joy yo'q) o'zgartirilmaydi — sayt "Joy qolmadi" stikeri qo'yadi
         avail: r.avail === 'ok' || r.avail === 'few' || r.avail === 'stop' ? r.avail : 'req', seats: r.seats, instant: r.avail === 'ok', tour: r.tour, live: true,
         // Paket tarkibi (server/live): reys va chipta narxi, mehmonxona ≈ paket − chipta; GDS paket; tur paket ichidan olingan mehmonxona
