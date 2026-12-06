@@ -476,7 +476,8 @@ ${viewBot(s.bot)}
 <section class="card tbx-table-card" aria-labelledby="h-prefetch">
   <h1 id="h-prefetch" class="h2">Bazaga yig'ish</h1>
   <p class="hint">Agentlar operatorlardan asosiy qidiruvlarni (${esc(p.countries.join(', ').toUpperCase())}; bugundan +${esc(p.centers.join(', +'))} kun, ±3 kun; 7 tun; 2 katta)
-    limit ichida, bir tekis tortib bazaga yozadi. Sayt, bot va agentlar avval bazadan oladi — ${p.targetMin} daqiqadan yangi bo'lsa operatorga so'rov ketmaydi.
+    limit ichida, bir tekis tortib bazaga yozadi${state.budget.settings && state.budget.settings.quietHours && state.budget.settings.quietHours !== 'off' ? ` (${esc(state.budget.settings.quietHours)} soatlarda, Toshkent vaqti, to'xtaydi)` : ''}.
+    Sayt, bot va agentlar avval bazadan oladi — natija yangi bo'lsa operatorga so'rov ketmaydi, eskiroq bo'lsa darhol ko'rsatilib, fonda yangilanadi.
     "Bazada yangi" — ro'yxatdagi ${p.plan} ta qidiruvdan nechtasi oxirgi ${p.targetMin} daqiqada olingan.</p>
   <div class="tbx-scroll"><table class="tbx-table"><thead><tr><th>Operator</th><th class="num">Bazada yangi</th><th class="num">Soatiga (qidiruv)</th><th>Oxirgi yig'ish</th><th>Holat</th></tr></thead><tbody>${rows}</tbody></table></div>
 </section>`;

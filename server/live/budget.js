@@ -15,8 +15,8 @@
  *     (2026-12-06: oldin limit 6 soatda +20% bilan 120 gacha o'zi o'sardi, rejali yig'ish esa limitning 60% ini kun-u tun
  *     ishlatardi — so'rovlar soni o'zi CAPTCHA chegarasiga yetib borardi: "limit qo'ysak ham yana blokka tushyapti".)
  *   - fon ishlari (rejali yig'ish, fon yangilash; server/live/bg.js) soatlik va sutkalik limitning LIVE_BG_SHARE (0.5) qismidan
- *     oshmaydi, tinch soatlarda (LIVE_QUIET_HOURS=0-7, Toshkent vaqti) umuman yuborilmaydi va so'rovlar orasida 3 baravar
- *     uzun tanaffus qiladi. Foydalanuvchi qidiruvi doim birinchi.
+ *     oshmaydi va tinch soatlarda (LIVE_QUIET_HOURS=0-7, Toshkent vaqti) umuman yuborilmaydi. Foydalanuvchi qidiruvi doim birinchi.
+ *   - so'rovlar orasidagi tanaffus bir xil emas (LIVE_OP_MIN_GAP_MS ning 1–1,5 baravari): aniq bir marom robotga o'xshaydi.
  * Hisob (oxirgi 1 soat / 24 soat so'rovlar, CAPTCHA'lar) owner panelda ko'rinadi; holat faylda saqlanadi (qayta ishga tushganda yo'qolmaydi).
  * Bu CAPTCHA'ni chetlab o'tish emas — operator chegarasidan oshmaslik uchun so'rovlarni kamaytirish.
  */
@@ -183,6 +183,8 @@ function createBudget({ env = process.env, file = null, now = Date.now } = {}) {
         s.ceilAt = Number(d.ceilAt) || 0;
         // Eski fayl (shiftsiz), lekin oxirgi 24 soatda CAPTCHA bo'lgan: limit o'sgan joyidan qaytib ko'tarilmasin
         if (!s.ceiling && s.captchas.length) s.ceiling = Math.max(MIN, Math.min(BASE, s.limit));
+        // Eski qoidada o'zi o'sib ketgan limit (BASE dan yuqori, 120 gacha) — shiftga qaytadi
+        if (s.limit > capOf(s)) s.limit = capOf(s);
         // Eski fayllarda streak yo'q: oxirgi 24 soatdagi CAPTCHA to'lqinlari (10 daqiqadan uzoq oraliq) soni
         s.downUntil = Number(d.downUntil) || 0;
         if (Number.isFinite(d.streak)) s.streak = Math.max(0, Math.min(20, d.streak));
@@ -192,12 +194,14 @@ function createBudget({ env = process.env, file = null, now = Date.now } = {}) {
   }
 
   // Navbatdagi so'rov vaqti: oldingisidan kamida GAP ms keyin (operatorga "to'lqin" bo'lib bormasin). Oraliq bir xil bo'lmaydi
-  // (GAP..1,8×GAP) — aniq bir maromdagi so'rovlar robotga o'xshaydi; fon ishida 3 baravar uzun.
-  function pace(id, { background = isBackground() } = {}) {
+  // (GAP..1,5×GAP) — aniq bir maromdagi so'rovlar robotga o'xshaydi. Fon ishi uchun alohida sekinlashtirilmaydi: uning so'rovlari
+  // soni limitda kamaytirilgan, uzun tanaffus esa qidiruvni operator vaqt chegarasidan (LIVE_TIMEOUT_MS) chiqarib, shu operatorni
+  // so'rayotgan foydalanuvchini navbatda ushlab turardi.
+  function pace(id) {
     if (!GAP) return Promise.resolve();
     const t = Date.now();
     const at = Math.max(t, nextAt.get(id) || 0);
-    nextAt.set(id, at + Math.round(GAP * (background ? 3 : 1) * (1 + Math.random() * 0.8)));
+    nextAt.set(id, at + Math.round(GAP * (1 + Math.random() * 0.5)));
     const wait = at - t;
     return wait > 0 ? new Promise(resolve => { const tm = setTimeout(resolve, wait); if (tm.unref) tm.unref(); }) : Promise.resolve();
   }

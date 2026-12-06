@@ -336,3 +336,18 @@ test('live: after a restart, an operator that hit CAPTCHA recently (budget file)
   assert.strictEqual(calls, 1, 'tried again after the pause');
   live.stop();
 });
+
+test('budget: an old state file (before ceilings) — a limit that grew by itself to 120 comes back to the safe level', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-budget-old-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'operator-budget.json');
+  const now = Date.now();
+  fs.writeFileSync(file, JSON.stringify({
+    kompas: { limit: 120, lastCaptcha: 0, lastChange: now - 7 * HOUR, captchas: [], streak: 0, downUntil: 0 },
+    flykhiva: { limit: 58, lastCaptcha: now - HOUR, lastChange: now - HOUR, captchas: [now - HOUR], streak: 1, downUntil: 0 }
+  }));
+  const b = createBudget({ env: {}, file });
+  assert.strictEqual(b.limitOf('kompas'), 40, 'no CAPTCHA history: back to LIVE_OP_REQ_PER_HOUR');
+  assert.strictEqual(b.limitOf('flykhiva'), 40, 'CAPTCHA in the last day: ceiling is the base limit');
+  assert.strictEqual(b.stats().find(s => s.id === 'flykhiva').ceiling, 40);
+});
