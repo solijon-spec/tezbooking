@@ -194,16 +194,20 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
       if (route === '/bookings') return sendJson(res, 200, { bookings: db.listAll(), today: today() });
       if (route === '/security') return sendJson(res, 200, shield ? Object.assign(shield.view(), { you: clientIp(req) }) : { enabled: false, bans: [], events: [], watch: [] });
       if (route === '/history') {
-        const h = db.history(url.searchParams.get('key') || '');
+        const h = db.history(url.searchParams.get('id') || '');
         return h ? sendJson(res, 200, { events: h }) : sendJson(res, 404, { error: 'not_found' });
       }
     }
-    if (req.method === 'POST' && (route === '/cancel' || route === '/restore')) {
-      const key = keyOf(await jsonBody(req));
-      if (!key) return sendJson(res, 400, { error: 'bad_request' });
-      const b = route === '/cancel' ? db.cancelBooking(key, 'admin') : db.restoreBooking(key, 'admin');
+    // Bron holati yozuv id si bo'yicha (bitta taklif kaliti bir nechta firmada bo'lishi mumkin):
+    // bekor qilish, qaytarish (yana 'bron so'rovi'), tasdiqlash (operator tasdiqladi)
+    if (req.method === 'POST' && (route === '/cancel' || route === '/restore' || route === '/confirm')) {
+      const body = await jsonBody(req);
+      const id = body && typeof body.id === 'string' && body.id.length <= 64 ? body.id : '';
+      if (!id) return sendJson(res, 400, { error: 'bad_request' });
+      const b = db.setBookingStatus(id, route.slice(1), 'admin');
+      if (b === 'conflict') return sendJson(res, 409, { error: 'active_exists' });
       if (!b) return sendJson(res, 409, { error: 'no_change' });
-      notify(route === '/cancel' ? 'cancelled' : 'restored');
+      notify(route === '/cancel' ? 'cancelled' : route === '/restore' ? 'restored' : 'confirmed', b.agencyId);
       return sendJson(res, 200, { booking: b });
     }
 
@@ -214,7 +218,7 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
       // Muvaffaqiyatli bo'lsa — saytdagi firma sahifasi ham tarif holatini darhol yangilaydi
       const done = (r, err) => {
         if (!r) return sendJson(res, 404, { error: err || 'not_found' });
-        if (route !== '/agencies/update') notify('account');
+        if (route !== '/agencies/update') notify('account', route.startsWith('/agencies/') ? id : undefined);
         return sendJson(res, 200, typeof r === 'object' ? r : { ok: true });
       };
 

@@ -15,7 +15,7 @@
 
   const root = document.getElementById('admin');
   const PRODUCT = { tour: 'Tur', hotel: 'Mehmonxona', flight: 'Aviachipta' };
-  const EVENT = { created: 'Bron qilindi', cancelled: 'Bekor qilindi', restored: 'Qayta tiklandi' };
+  const EVENT = { created: 'Bron so\'rovi', cancelled: 'Bekor qilindi', restored: 'Qayta tiklandi', confirmed: 'Operator tasdiqladi' };
   const BY = { admin: 'admin', site: 'sayt', import: 'brauzerdan ko\'chirildi' };
   const PROVIDER = { demo: 'Demo', manual: 'Qo\'lda (bank / naqd)', payme: 'Payme', click: 'Click' };
   const PAY_STATUS = { pending: ['wait', 'Kutilmoqda'], paid: ['ok', 'To\'langan'], cancelled: ['off', 'Bekor qilingan'] };
@@ -327,7 +327,7 @@ ${viewBot(s.bot)}
 <section aria-labelledby="h-ov2">
   <h2 id="h-ov2" class="h2">Bronlar</h2>
   ${tiles([
-    ['Faol bronlar', s.byStatus.confirmed || 0, '', 'bookings'],
+    ['Faol bronlar', (s.byStatus.confirmed || 0) + (s.byStatus.requested || 0), '', 'bookings'],
     ['Hozir safarda', s.inTrip, 'bugun band kunlari ichida'],
     ['Kelgusi', s.upcoming, 'safari hali boshlanmagan'],
     ['Shu oy yangi', s.thisMonth, 'bekor qilinganlari bilan'],
@@ -738,7 +738,8 @@ ${(s.watch || []).length ? `
       const off = b.status === 'cancelled';
       const now = !off && b.from && b.from <= state.today && b.to >= state.today;
       const past = !off && b.to && b.to < state.today;
-      const st = off ? ['off', 'Bekor qilingan'] : now ? ['wait', 'Safarda'] : past ? ['past', 'Yakunlangan'] : ['ok', 'Tasdiqlangan'];
+      // 'requested' — firma TezBooking'da bron so'rovi qoldirgan; 'confirmed' — operator tasdiqlagani owner belgilagan
+      const st = off ? ['off', 'Bekor qilingan'] : b.status === 'requested' ? ['wait', 'Bron so\'rovi'] : now ? ['wait', 'Safarda'] : past ? ['past', 'Yakunlangan'] : ['ok', 'Tasdiqlangan'];
       return `
       <tr class="${off ? 'is-off' : ''}">
         <td data-th="Yaratilgan" class="nowrap">${esc(stamp(b.at))}</td>
@@ -746,13 +747,14 @@ ${(s.watch || []).length ? `
         <td data-th="Turi"><span class="tbx-chip tbx-p-${esc(b.product)}">${esc(PRODUCT[b.product] || b.product)}</span></td>
         <td data-th="Nomi"><b>${esc(b.title)}</b><span class="hint tbx-sub">${esc(b.op)}</span></td>
         <td data-th="Band kunlar" class="nowrap">${esc(range(b))}</td>
-        <td data-th="Narx" class="num">${esc(usd(b.price))}</td>
+        <td data-th="Narx" class="num">${esc(usd(b.price))}${b.priceChecked ? '' : '<span class="hint tbx-sub" title="Narx brauzerdan kelgan, server qidiruvi bilan tekshirilmagan">tekshirilmagan</span>'}</td>
         <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span></td>
         <td class="tbx-actions">
-          <button type="button" class="btn btn-sm" data-do="history" data-id="${esc(b.key)}">Tarix (${b.events})</button>
+          <button type="button" class="btn btn-sm" data-do="history" data-id="${esc(b.id)}">Tarix (${b.events})</button>
+          ${!off && b.status === 'requested' ? `<button type="button" class="btn btn-sm" data-do="confirmBooking" data-id="${esc(b.id)}" title="Operator bronni tasdiqladi">Tasdiqlash</button>` : ''}
           ${off
-            ? `<button type="button" class="btn btn-sm" data-do="restore" data-id="${esc(b.key)}">Tiklash</button>`
-            : `<button type="button" class="btn btn-sm tbx-danger" data-do="cancelBooking" data-id="${esc(b.key)}">Bekor qilish</button>`}
+            ? `<button type="button" class="btn btn-sm" data-do="restore" data-id="${esc(b.id)}">Tiklash</button>`
+            : `<button type="button" class="btn btn-sm tbx-danger" data-do="cancelBooking" data-id="${esc(b.id)}">Bekor qilish</button>`}
         </td>
       </tr>`;
     }).join('')}</tbody>
@@ -992,7 +994,7 @@ ${(s.watch || []).length ? `
 
   async function showHistory(b) {
     dialog(`<h2 id="dlg-title" class="h2">Bron tarixi</h2><p class="muted">${esc(b.title)} · ${esc(range(b))}</p><p class="muted">Yuklanmoqda…</p>`);
-    const r = await act(() => api('/history?key=' + encodeURIComponent(b.key)));
+    const r = await act(() => api('/history?id=' + encodeURIComponent(b.id)));
     if (!r) return;
     dialog(`
       <div class="row-between"><h2 id="dlg-title" class="h2">Bron tarixi</h2><button type="button" class="btn btn-sm" data-close>Yopish</button></div>
@@ -1034,7 +1036,7 @@ ${(s.watch || []).length ? `
     const btn = e.target.closest('[data-do]'); if (!btn || btn.disabled) return;
     const id = btn.dataset.id, what = btn.dataset.do;
     const agency = state.agencies.find(a => a.id === id);
-    const booking = state.bookings.find(b => b.key === id);
+    const booking = state.bookings.find(b => b.id === id);
     if (what === 'afilter') { state.afilter = id; return draw(); }
     if (what === 'pfilter') { state.pfilter = id; return draw(); }
     if (what === 'bstatus') { state.bstatus = id; return draw(); }
@@ -1178,10 +1180,14 @@ ${(s.watch || []).length ? `
       if (r) toast('Telegram uzildi.');
     }
     if (what === 'cancelBooking' && booking) {
-      if (!confirm('"' + booking.title + '" bronini bekor qilasizmi?\nSaytda bu taklif yana bron qilish uchun ochiladi.')) { btn.disabled = false; return; }
-      r = await act(() => api('/cancel', { key: id }));
+      if (!confirm('"' + booking.title + '" bronini bekor qilasizmi?' + (booking.agency ? '\nFirma: ' + booking.agency : ''))) { btn.disabled = false; return; }
+      r = await act(() => api('/cancel', { id }));
     }
-    if (what === 'restore' && booking) r = await act(() => api('/restore', { key: id }));
+    if (what === 'restore' && booking) r = await act(() => api('/restore', { id }));
+    if (what === 'confirmBooking' && booking) {
+      if (!confirm('"' + booking.title + '" — operator bronni tasdiqladimi?')) { btn.disabled = false; return; }
+      r = await act(() => api('/confirm', { id }));
+    }
     btn.disabled = false;
     if (r) load();
   }

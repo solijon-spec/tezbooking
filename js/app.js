@@ -171,9 +171,13 @@
   const wd = (iso) => L.CAL[state.lang].wd[dt.parse(iso).getUTCDay()];
   const fmtLong = (iso) => wd(iso) + ', ' + fmtDay(iso) + ' ' + iso.slice(0, 4);
 
+  // Narx operator yozganidek: butun bo'lsa — butun, sentlari bo'lsa — 2 xonali kasr (1 032,50 / 1,032.50)
   function group(n) {
     const sep = state.lang === 'en' ? ',' : '\u00A0';
-    return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, sep);
+    const c = Math.round(Number(n) * 100);
+    const whole = String(Math.trunc(c / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, sep);
+    const frac = Math.abs(c % 100);
+    return frac ? whole + (state.lang === 'en' ? '.' : ',') + String(frac).padStart(2, '0') : whole;
   }
   function money(v) {
     if (state.cur === 'UZS') return group(Math.round(v * D.UZS_RATE / 1000) * 1000) + ' ' + t('uzs');
@@ -546,6 +550,7 @@
   let refreshing = false;
   let initialLiveFetchDone = false;
   let lastLiveRequestSig = '';
+  let recheckBusy = false;         // "Javob bermaganlarni qayta tekshirish" ketmoqda
   const opLoading = {};            // taxta: operator id -> keyingi sahifalar yuklanmoqda
   const opLoadFailed = {};         // operator id -> oxirgi xato vaqti
   const liveFailed = {};           // sig -> xato matni
@@ -605,12 +610,21 @@
   function liveStatus(dests, q) {
     let loading = 0, done = 0, failed = 0, at = 0;
     const ops = {}, waiting = {};         // waiting — hali javob bermagan operatorlar (sayt ularni o'zi qayta so'raydi)
+    // Shu qidiruvning o'z hisoboti (umumiy texnik holat emas): operator bo'yicha eng yaxshi natija — paket bor > eski natija >
+    // paket yo'q > xato. Bir nechta davlat qidirilsa, operator bitta deb sanaladi.
+    const rank = { ok: 3, stale: 2, empty: 1, error: 0 };
+    const per = {};
     dests.forEach(c => {
       const sig = D.live.sig(c, q, state.date);
       const e = D.live.entry(c, q, state.date);
       if (e && e.partial && livePending[sig]) loading++;
       else if (e) {
-        done++; e.ops.forEach(o => { if ((o.error === 'timeout' || o.error === 'busy') && !o.stale && o.ms > 0) waiting[o.id] = true; if (o.status === 'ok') ops[o.id] = (ops[o.id] || 0) + o.count; });
+        done++; e.ops.forEach(o => {
+          if ((o.error === 'timeout' || o.error === 'busy') && !o.stale && o.ms > 0) waiting[o.id] = true;
+          if (o.status === 'ok') ops[o.id] = (ops[o.id] || 0) + o.count;
+          const kind = o.status === 'ok' ? (o.stale ? 'stale' : o.count > 0 ? 'ok' : 'empty') : o.status === 'error' || o.status === 'busy' ? 'error' : 'empty';
+          if (!(o.id in per) || rank[kind] > rank[per[o.id]]) per[o.id] = kind;
+        });
         // Bazadan berilgan natija — operatordan olingan haqiqiy vaqti (dbAt) ko'rsatiladi
         const dbAt = Math.min.apply(null, e.ops.filter(o => o.status === 'ok' && o.dbAt && !o.stale).map(o => o.dbAt).concat([e.srvAt || e.at]));
         at = at ? Math.min(at, dbAt) : dbAt;
@@ -620,7 +634,27 @@
     });
     // Operatorlardan olingan vaqt (soat:daqiqa) — har 5 daqiqada yangilanadi
     const time = at ? new Date(at).toLocaleTimeString(state.lang === 'en' ? 'en-GB' : 'ru-RU', { hour: '2-digit', minute: '2-digit' }) : '';
-    return { loading, done, failed, ops: Object.keys(ops).length, waiting: Object.keys(waiting).length, time };
+    const ids = Object.keys(per);
+    const count = (k) => ids.filter(id => per[id] === k).length;
+    const failedIds = ids.filter(id => per[id] === 'error');
+    const report = ids.length ? {
+      total: ids.length, ok: count('ok'), stale: count('stale'), empty: count('empty'), err: failedIds.length,
+      failedNames: failedIds.map(id => (D.OPS.find(o => o.id === id) || { name: id }).name),
+      ageMin: at ? Math.max(0, Math.round((Date.now() - at) / 60000)) : null
+    } : null;
+    return { loading, done, failed, ops: Object.keys(ops).length, waiting: Object.keys(waiting).length, time, report, failedIds };
+  }
+  // Hisobot matni: "15 ta operator so'raldi: 6 tasi paket berdi · 4 tasida paket yo'q · 5 tasi javob bermadi (…). 16:27 da olindi (12 daqiqa oldin)."
+  function liveReportText(live) {
+    const r = live.report;
+    if (!r) return live.time ? t('live_note_t', { n: live.ops, time: live.time }) : t('live_note', { n: live.ops });
+    const parts = [];
+    if (r.ok) parts.push(t('rep_ok', { n: r.ok }));
+    if (r.stale) parts.push(t('rep_stale', { n: r.stale }));
+    if (r.empty) parts.push(t('rep_empty', { n: r.empty }));
+    if (r.err) parts.push(t('rep_err', { n: r.err }) + ' (' + r.failedNames.join(', ') + ')');
+    const ago = r.ageMin == null ? '' : r.ageMin < 1 ? t('rep_now') : r.ageMin < 60 ? t('rep_min', { n: r.ageMin }) : t('rep_hour', { n: Math.floor(r.ageMin / 60) });
+    return t('rep_head', { n: r.total }) + ' ' + parts.join(' · ') + '.' + (live.time ? ' ' + t('rep_time', { time: live.time, ago }) : '') + ' ' + t('rep_check');
   }
   function fetchLive(forceFresh) {
     if (refreshing && forceFresh !== true) return Promise.resolve();
@@ -1866,9 +1900,10 @@
     </div>
   </div>
   ${vm.live ? `
-  <p class="live-note${vm.live.loading ? ' loading' : ''}" data-key="live-note" role="status">
+  <p class="live-note${vm.live.loading ? ' loading' : ''}${vm.live.report && vm.live.report.err ? ' has-errors' : ''}" data-key="live-note" role="status">
     <span class="live-dot" aria-hidden="true"></span>
-    ${esc(vm.live.loading ? t('live_loading') : vm.live.failed && !vm.live.done ? liveFailedText() : vm.live.time ? t('live_note_t', { n: vm.live.ops, time: vm.live.time }) : t('live_note', { n: vm.live.ops }))}
+    <span>${esc(vm.live.loading ? t('live_loading') : vm.live.failed && !vm.live.done ? liveFailedText() : liveReportText(vm.live))}</span>
+    ${!vm.live.loading && vm.live.failedIds && vm.live.failedIds.length ? `<button type="button" class="btn btn-sm live-recheck" data-action="recheckFailed"${recheckBusy ? ' disabled aria-busy="true"' : ''}>${esc(t(recheckBusy ? 'live_rechecking' : 'live_recheck'))}</button>` : ''}
   </p>` : `<p class="demo-note">${esc(t(isHotels() ? 'demo_note_h' : 'demo_note'))}</p>`}
   ${state.hotelFocus && !isHotels() ? `
   <div class="focus-note" data-key="focus-note">
@@ -2286,6 +2321,30 @@
       setState({ opLimit: Object.assign({}, state.opLimit, { [id]: all === 'all' ? 100000 : cur + BOARD_PAGE }) });
     },
     // Taxta: operator saytidan keyingi sahifalar (narx bo'yicha davomi) — tanlangan kun, har bir davlat bo'yicha
+    // Javob bermagan operatorlarni qayta tekshirish: faqat ular, 1-sahifadan (server: op + page=1, bazadagi tayyor natijaga qaramaydi)
+    recheckFailed: () => {
+      if (recheckBusy) return;
+      const q = query(), hotelsOnly = isHotels();
+      const day = state.date;
+      const jobs = [];
+      destList().forEach(c => {
+        const e = D.live.entry(c, q, day);
+        if (!e) return;
+        e.ops.filter(o => o.status === 'error' || o.status === 'busy').forEach(o => {
+          const params = new URLSearchParams({ country: c, date: day, window: 0, nights: q.nights, adults: q.adults, children: q.childAges.join(','), op: o.id, page: 1, fresh: 1 });
+          if (!hotelsOnly) params.set('from', q.from);
+          if (!hotelsOnly && q.hotel) params.set('hotel', q.hotel);
+          if (!hotelsOnly && q.city && (cityById(q.city) || {}).country === c) params.set('city', q.city);
+          jobs.push(sync.request('/api/live/' + (hotelsOnly ? 'hotels' : 'tours') + '?' + params, {}, 90000).then(data => {
+            D.live.set(c, q, day, { operators: data.operators, offers: (data.offers || []).filter(x => x.checkIn === day) }, 'more');
+          }).catch(() => {}));
+        });
+      });
+      if (!jobs.length) return;
+      recheckBusy = true;
+      render();
+      Promise.all(jobs).then(() => { recheckBusy = false; render(); });
+    },
     opLoad: (id) => {
       if (opLoading[id]) return;
       const q = query();
@@ -2360,11 +2419,30 @@
         offer: state.offer.filter(o => o.key !== key),
         note: t(x.f ? 'n_booked_f' : 'n_booked', { x: title, op }), undo: key
       });
-      // Server bazasiga yoziladi (ekranda darhol ko'rinadi, server keyin tasdiqlaydi)
+      // Server bazasiga yoziladi (ekranda darhol ko'rinadi, server keyin tekshiradi). Narxni server o'zi operatordan olgan
+      // natijadan topadi (verify) — brauzer yuborgan narx ishlatilmaydi; joy qolmagan yoki natija eskirgan bo'lsa rad etadi.
       const product = x.f ? 'flight' : isHotels() ? 'hotel' : 'tour';
-      sync.create({ key, product, title, op, price: x.f ? x.f.price : x.o.price }).catch(err => {
+      const payload = { key, product, title, op, price: x.f ? x.f.price : x.o.price };
+      if (!x.f && x.o && x.o.op && x.h) {
+        const q0 = query(), c = x.h.country;
+        const params = { country: c, date: state.date, nights: q0.nights, adults: q0.adults, children: q0.childAges.join(',') };
+        if (!isHotels()) {
+          params.from = q0.from;
+          if (q0.hotel) params.hotel = q0.hotel;
+          if (q0.city && (cityById(q0.city) || {}).country === c) params.city = q0.city;
+        }
+        payload.verify = { kind: isHotels() ? 'hotels' : 'tours', params, opId: x.o.op.id, hotel: x.h.name,
+          room: x.o.room, meal: x.o.mealRaw || x.o.meal, tour: x.o.tour || '', checkIn: x.o.checkIn || state.date };
+      }
+      sync.create(payload).then(b => {
+        // Server narxi brauzerdagidan farq qilsa — ogohlantiriladi (bron so'rovida server narxi saqlangan)
+        if (b && b.priceChecked && Math.abs(b.price - payload.price) >= 0.01) setState({ note: t('n_price_changed', { x: title, p: money(shown(b.price)) }) });
+      }).catch(err => {
         const rest = state.booked.filter(b => b.key !== key);
-        if (err.status === 409) { setState({ booked: rest, taken: state.taken.concat([key]), note: t('n_already_booked', { x: title }) }); return; }
+        const code = err.data && err.data.error;
+        if (err.status === 409 && code === 'not_available') { setState({ booked: rest, note: t('n_not_available', { x: title }) }); return; }
+        if (err.status === 409 && code === 'recheck') { setState({ booked: rest, note: t('n_recheck', { x: title }) }); return; }
+        if (err.status === 409) { setState({ booked: rest.concat([{ key, title, op, at: Date.now() }]), note: t('n_already_booked', { x: title }) }); return; }
         if (err.status === 401 || err.status === 402) { setState({ booked: rest, note: '' }); window.TezAccount.init().then(() => window.TezAccount.open()); return; }
         setState({ booked: rest, note: t('n_sync_fail') });
       });
@@ -2549,8 +2627,10 @@
   async function pullBookings() {
     let list;
     try { list = await sync.list(); } catch (e) { return; }
+    // Server faqat firmaning o'z bron so'rovlarini beradi: boshqa firmalarning yozuvlari turni yashirmaydi
+    // (TezBooking'dagi so'rov operatordagi joyni band qilmaydi)
     let booked = list.filter(b => b.mine).map(b => ({ key: b.key, title: b.title, op: b.op, at: b.at }));
-    const taken = list.filter(b => !b.mine).map(b => b.key);
+    const taken = [];
     // Brauzerdagi eski bronlar hali bazaga ko'chirilmagan bo'lsa — yo'qolmasin
     if (!store.get('migrated', false)) {
       const have = new Set(list.map(b => b.key));

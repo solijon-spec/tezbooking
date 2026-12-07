@@ -242,3 +242,63 @@ test('after a deploy that changes the search logic, results saved by the older l
   assert.ok(r2.operators[0].stale, 'marked as stale');
   c.stop();
 });
+
+test('recheck one operator (op + page=1): only that operator is asked, and the next normal search takes it from the database', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-recheck-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let fail = true;
+  const calls = [];
+  const make = () => createLive({
+    sendJson: () => {}, env: {}, refreshMs: 0, dbFreshMs: 60 * MIN, lastGoodFile: path.join(dir, 'lg.db'),
+    operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }, { id: 'pegas', search: 'https://b.example/search_tour' }],
+    searches: {
+      tours: async (op, q) => {
+        calls.push(op.id);
+        if (op.id === 'kompas' && fail) throw Object.assign(new Error('down'), { code: 'LIVE_UPSTREAM_STATUS' });
+        return { offers: [{ opId: op.id, hotel: 'H', checkIn: q.date, nights: q.nights, price: 1000, avail: 'ok' }] };
+      },
+      hotels: async () => ({ offers: [] }), flights: async () => ({ offers: [] })
+    },
+    config: CONFIG
+  });
+  const date = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+  const params = { country: 'ae', date, nights: '7', adults: '2', window: '0', children: '', from: 'tas' };
+  const a = make();
+  const first = await a.search('tours', params);
+  assert.equal(first.operators.find(o => o.id === 'kompas').status, 'error');
+  fail = false;
+  calls.length = 0;
+  const re = await a.search('tours', Object.assign({ op: 'kompas', page: '1' }, params));
+  assert.deepEqual(re.operators.map(o => [o.id, o.status]), [['kompas', 'ok']], 'only the failed operator is asked again');
+  assert.deepEqual(calls, ['kompas']);
+  a.stop();
+  calls.length = 0;
+  const b = make();                                           // keyingi oddiy qidiruv (masalan boshqa foydalanuvchi)
+  const again = await b.search('tours', params);
+  assert.equal(again.operators.find(o => o.id === 'kompas').status, 'ok');
+  assert.deepEqual(calls, [], 'both come from the database — kompas is not asked a second time');
+  b.stop();
+});
+
+test('a result cut short by an operator error (incomplete) counts as fresh for 10 minutes only, not an hour', async t => {
+  let clock = Date.parse('2026-12-02T07:00:00Z');
+  const calls = [];
+  const live = createLive({
+    sendJson: () => {}, now: () => clock, env: {}, refreshMs: 0, dbFreshMs: 60 * MIN,
+    operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }],
+    searches: {
+      tours: async (op, q) => { calls.push(op.id); return { offers: [{ opId: op.id, hotel: 'H', checkIn: q.date, nights: q.nights, price: 1000, avail: 'ok' }], incomplete: true }; },
+      hotels: async () => ({ offers: [] }), flights: async () => ({ offers: [] })
+    },
+    config: CONFIG
+  });
+  t.after(() => live.stop());
+  const params = { country: 'tr', date: '2026-12-10', nights: '7', adults: '2', window: '0' };
+  await live.searchOne('tours', 'kompas', params);
+  clock += 9 * MIN;
+  await live.searchOne('tours', 'kompas', params);
+  assert.equal(calls.length, 1, 'within 10 minutes — from the database');
+  clock += 2 * MIN;
+  await live.searchOne('tours', 'kompas', params);
+  assert.equal(calls.length, 2, 'after 10 minutes the operator is asked again (a complete answer would be kept for an hour)');
+});

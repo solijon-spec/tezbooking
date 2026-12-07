@@ -324,7 +324,12 @@ const accounts = require('./accounts').createAccounts({
   paywall: (process.env.PAYWALL || '1').trim() !== '0',
   receipts: require('./receipts').createReceipts({ dir: path.join(path.dirname(DB_FILE), 'receipts') })
 });
-const bookingsApi = require('./bookings').createBookingsApi({ db, sendJson, readBody, accounts, clientIp });
+// Bron: narx va joy serverning o'z qidiruv natijasidan tekshiriladi (live, operatorLinks keyinroq yaratiladi — chaqiruv paytida olinadi);
+// jonli yangilanish: admin — hamma o'zgarish, firma — faqat o'ziniki (adminApi ham keyinroq yaratiladi)
+let adminApi = null;
+const bookingsApi = require('./bookings').createBookingsApi({ db, sendJson, readBody, accounts, clientIp,
+  isAdmin: (req) => !!(adminApi && adminApi.authed(req)),
+  verify: (agency, v) => live.verifyOffer(v, agency && operatorLinks && accounts.isActive(agency) ? operatorLinks.agencyContext(agency.id) : null) });
 accounts.setNotify(bookingsApi.notify);
 // Operatorlardan haqiqiy narxlar. Admin qo'shgan operatorlar (server/operators.js) ham qidiruvga kiradi
 let operatorLinks = null;
@@ -351,7 +356,7 @@ const fx = require('./fx').createFx({
 });
 if (process.env.FX_FETCH !== '0') fx.start();
 accounts.setFx(fx);
-const adminApi = require('./admin').createAdminApi({ db, sendJson, readBody, notify: bookingsApi.notify, password: process.env.ADMIN_PASSWORD || '', accounts, shield, operators: operatorLinks, live, fx,
+adminApi = require('./admin').createAdminApi({ db, sendJson, readBody, notify: bookingsApi.notify, password: process.env.ADMIN_PASSWORD || '', accounts, shield, operators: operatorLinks, live, fx,
   botStatus: () => (telegramBot ? telegramBot.status() : { ok: false, error: 'off', username: '' }) });
 // Telegram bot (TELEGRAM_BOT_TOKEN bo'lsa): tur agentliklar uchun kanalga post tayyorlaydi (server/telegram/bot.js)
 let telegramBot = null;

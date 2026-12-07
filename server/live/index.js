@@ -32,6 +32,7 @@ const { runBackground } = require('./bg');
 // 2: ±3 kun oynasi qo'shni kunlar bo'yicha alohida (2026-12-06). Oldingi natijalarda tanlangan kundan keyingi kunlar
 //    yo'q edi (BAA 13-dek: FUN&SUN, Kazunion — 14–16-dek; FUN&SUN saytida 14-dek $1 132), ular esa 1–6 soat bazadan berilardi.
 const DATA_V = 2;
+const INCOMPLETE_FRESH_MS = 10 * 60000;
 const currentGen = (g) => !!g && g.v === DATA_V;
 
 // Ulagichlar: SAMO (sukut), Pegas va Asialuxe (faqat agentlik logini bilan)
@@ -228,7 +229,7 @@ function createLive({
         limiter.run(operator.id, () => searches.tours(operator, query)),
         ticketsFor(operator, query)
       ]);
-      return { offers: withTickets(tours.offers, tickets, query.nights), note: tours.note, more: tours.more, next: tours.next, cityApplied: tours.cityApplied };
+      return { offers: withTickets(tours.offers, tickets, query.nights), note: tours.note, more: tours.more, next: tours.next, cityApplied: tours.cityApplied, incomplete: tours.incomplete };
     }
     if (kind === 'hotels') {
       const hotels = await limiter.run(operator.id, () => searches.hotels(operator, query));
@@ -266,7 +267,15 @@ function createLive({
   const STALE_MAX_MS = Math.max(10 * 60000, Number(env.LIVE_STALE_MAX_MS) || 24 * 3600000);
   // lastGoodFile berilsa (server.js: data/live-last-good.db) — qayta ishga tushganda ham saqlanadi
   const lastGood = createLastGood({ file: lastGoodFile, maxAgeMs: STALE_MAX_MS, now });
-  const goodKey = (kind, operator, query) => kind + '|' + (operator.authKey || operator.id) + '|' + JSON.stringify(query);
+  // Bitta operatorni 1-sahifadan qayta tekshirish (op + page=1) — oddiy qidiruv bilan bir xil natija: kalit ham bir xil
+  // (keyingi oddiy qidiruv shu operator uchun bazadan oladi, operatorga ikkinchi marta bormaydi)
+  const baseQuery = (query) => {
+    if (!query || !query.op || Number(query.page) !== 1) return query;
+    const q = Object.assign({}, query);
+    delete q.op; delete q.page;
+    return q;
+  };
+  const goodKey = (kind, operator, query) => kind + '|' + (operator.authKey || operator.id) + '|' + JSON.stringify(baseQuery(query));
   const STALE_ON = new Set(['verification_required', 'timeout', 'throttled', 'busy', 'upstream_unavailable', 'source_blocked']);
 
   // fresh: true — bazaga qaramay operatorning o'zidan (rejali yig'ish)
@@ -301,6 +310,9 @@ function createLive({
     if (!dbFreshMs) return null;
     const g = lastGood.get(goodKey(kind, operator, query));
     if (!currentGen(g) || now() - g.at > maxAge) return null;
+    // Xato/vaqt tufayli chala qolgan natija (operator sahifalarning bir qismini bermagan) — 10 daqiqadan keyin yangi emas:
+    // keyingi qidiruvda operator qayta so'raladi (2026-12-06 audit: chala natija soatlab "tayyor" deb berilardi)
+    if (g.incomplete && now() - g.at > INCOMPLETE_FRESH_MS) return null;
     const offers = g.offers || [];
     const result = { id: operator.id, status: g.status || (offers.length ? 'ok' : 'empty'), count: offers.length, ms: 0, offers, dbAt: g.at };
     if (g.more && g.next > 1) Object.assign(result, { more: true, next: g.next });
@@ -343,7 +355,8 @@ function createLive({
     const nk = nearKey(kind, operator, query);
     if (result.status !== 'error' && result.status !== 'busy') {
       // Bo'sh javob ham saqlanadi ("bu davlatga sotmaydi", "shu kunlarga yo'q") — bazadan berishda operator qayta so'ralmasin
-      lastGood.set(k, { at: now(), v: DATA_V, status: result.status, offers: result.offers, more: result.more, next: result.next, cityApplied: result.cityApplied }, nk);
+      lastGood.set(k, { at: now(), v: DATA_V, status: result.status, offers: result.offers, more: result.more, next: result.next, cityApplied: result.cityApplied,
+        incomplete: !!result.incomplete }, nk);
       return result;
     }
     if (!STALE_ON.has(result.error)) return result;
@@ -404,6 +417,7 @@ function createLive({
       if (response.more && response.next > 1) Object.assign(result, { more: true, next: response.next });
       // Operator shaharni o'zi filtrladi (SAMO TOWNS, Pegas hudud, Asialuxe shahar) — agent nom bo'yicha qayta saralamaydi
       if (response.cityApplied) result.cityApplied = true;
+      if (response.incomplete) result.incomplete = true;
       if (budget && budget.onSuccess) budget.onSuccess(operator.id);
       failRun.delete(dk); downUntil.delete(dk);
       if (!operator.authKey && budget && budget.downOf && budget.downOf(operator.id)) budget.setDown(operator.id, 0);
@@ -477,7 +491,9 @@ function createLive({
       const ownIds = new Set(ownOps.map(op => op.id));
       return sendJson(res, 200, {
         kinds: Object.keys(searches),
-        operators: publicOperators().filter(op => !ownIds.has(op.id)).map(operator => Object.assign({ id: operator.id }, health[operator.id] || {}))
+        // Faqat ro'yxat (texnik holat — har operatorning oxirgi urinishi turli sana/yo'nalishdagi qidiruvlardan bo'lishi mumkin va
+        // chalg'itadi; u faqat owner panelda). Har qidiruvning o'z holati qidiruv javobining operators ro'yxatida keladi.
+        operators: publicOperators().filter(op => !ownIds.has(op.id)).map(operator => ({ id: operator.id }))
           .concat(ownOps.map(op => ({ id: op.id, own: true }))),
         catalog: publicOperators().filter(op => !ownIds.has(op.id)).map(op => catalogView(op, false))
           .concat(ownOps.map(op => catalogView(op, true)))
@@ -788,8 +804,50 @@ function createLive({
     [...cache.keys()].filter(k => k.startsWith(prefix)).forEach(k => cache.delete(k));
   }
 
+  // Bron oldidan tekshiruv: taklif serverning o'zi operatordan olgan natijada bormi, narxi va joyi qanday.
+  // Brauzer yuborgan narxga ishonilmaydi (2026-12-06 audit). v = { kind, params: {country, date, nights, adults, children, from,
+  // city?, hotel?}, opId, hotel, room, meal, tour, checkIn }; agencyCtx — firmaning o'z kabinetlari (bo'lsa, avval ular).
+  // Natija: { status: 'ok' | 'sold_out', price, at } | { status: 'not_found' } | { status: 'bad_request' }
+  const VERIFY_MAX_AGE = 6 * 3600000;
+  function verifyOffer(v, agencyCtx) {
+    if (!v || typeof v !== 'object' || !searches[v.kind] || v.kind === 'flights') return { status: 'bad_request' };
+    const p = v.params && typeof v.params === 'object' ? v.params : {};
+    const sp = new URLSearchParams();
+    ['country', 'date', 'nights', 'adults', 'children', 'from', 'city', 'hotel'].forEach(k => {
+      if (p[k] != null && String(p[k]).length <= 200) sp.set(k, String(p[k]));
+    });
+    sp.set('window', '0');
+    const query = parseLiveQuery(v.kind, new URL('http://local/?' + sp), { countries: samo.COUNTRY_RU, now });
+    if (!query) return { status: 'bad_request' };
+    const norm = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase();
+    const scopes = [agencyScope(agencyCtx), PUBLIC].filter(Boolean);
+    for (const scope of scopes) {
+      const op = scope.ops().find(o => o.id === v.opId);
+      if (!op) continue;
+      const nk = nearKey(v.kind, op, query);
+      const t = now();
+      const hits = [];
+      lastGood.near(nk, 50).forEach(entry => {
+        if (!currentGen(entry) || t - entry.at > VERIFY_MAX_AGE) return;
+        (entry.offers || []).forEach(o => {
+          if (o.checkIn !== v.checkIn || norm(o.hotel) !== norm(v.hotel) || norm(o.room || 'std') !== norm(v.room || 'std')) return;
+          if (v.meal && norm(o.mealRaw || o.meal) !== norm(v.meal) && norm(o.meal) !== norm(v.meal)) return;
+          if (v.tour != null && v.tour !== '' && norm(o.tour) !== norm(v.tour)) return;
+          hits.push({ o, at: entry.at });
+        });
+      });
+      if (!hits.length) continue;
+      // Eng yangi natija; unda bir nechta bo'lsa — eng arzoni
+      const newest = Math.max(...hits.map(h => h.at));
+      const best = hits.filter(h => h.at === newest).sort((a, b) => a.o.price - b.o.price)[0];
+      const sold = best.o.avail === 'stop' || best.o.seats === 'none';
+      return { status: sold ? 'sold_out' : 'ok', price: best.o.price, at: best.at };
+    }
+    return { status: 'not_found' };
+  }
+
   return {
-    handle, search, searchOne, authStatus, OPERATORS: enabledOperators, allOperators, stats: () => limiter.stats(),
+    handle, search, searchOne, authStatus, OPERATORS: enabledOperators, allOperators, stats: () => limiter.stats(), verifyOffer,
     refreshTick, refreshMs, forgetAgency,
     // Owner panel → Operatorlar: so'rovlar soni (1 soat / 24 soat), limit, CAPTCHA'lar, pauza
     budgetStats: () => ({

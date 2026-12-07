@@ -175,7 +175,38 @@ const MIGRATIONS = [
    ALTER TABLE payments ADD COLUMN receipt_at INTEGER;
    ALTER TABLE payments ADD COLUMN amount_uzs INTEGER;
    ALTER TABLE payments ADD COLUMN reject_reason TEXT;
-   ALTER TABLE payments ADD COLUMN decided_by TEXT;`
+   ALTER TABLE payments ADD COLUMN decided_by TEXT;`,
+  // 8: bron — har firmaniki alohida (2026-12-06 audit). Oldin taklif kaliti butun sayt bo'yicha yagona edi: bir firma bron
+  //    qilsa, boshqa firmalarda tur yashirilardi (TezBooking'dagi yozuv operatordagi joyni band qilmaydi), takroriy bron
+  //    javobida esa boshqa firma yozuvi qaytardi; bekor qilingan bron qayta bron qilinganda eski yozuv (tarixi bilan) qayta
+  //    ishlatilardi. Endi: bitta firmada bitta taklifning bitta faol yozuvi; bekor qilingandan keyingi bron — yangi yozuv.
+  //    Yangi yozuvlar holati 'requested' (bron so'rovi) — operator tasdiqlaganda owner 'confirmed' qiladi.
+  //    price_checked: narx serverning o'z qidiruv natijasidan olingan (1) yoki brauzer yuborgan (0, eski yozuvlar).
+  //    Jadval qayta quriladi (UNIQUE(key) olib tashlanadi) — tashqi kalitlar o'chiq holda (runner: fk: false).
+  { fk: false, sql: `CREATE TABLE bookings_new (
+     id          TEXT PRIMARY KEY,
+     key         TEXT NOT NULL,
+     product     TEXT NOT NULL,
+     title       TEXT NOT NULL,
+     op          TEXT NOT NULL DEFAULT '',
+     price       REAL,
+     date_from   TEXT,
+     date_to     TEXT,
+     status      TEXT NOT NULL DEFAULT 'requested',
+     supplier_ref TEXT,
+     created_at  INTEGER NOT NULL,
+     updated_at  INTEGER NOT NULL,
+     agency_id   TEXT REFERENCES agencies(id),
+     price_checked INTEGER NOT NULL DEFAULT 0
+   );
+   INSERT INTO bookings_new (id, key, product, title, op, price, date_from, date_to, status, supplier_ref, created_at, updated_at, agency_id)
+     SELECT id, key, product, title, op, price, date_from, date_to, status, supplier_ref, created_at, updated_at, agency_id FROM bookings;
+   DROP TABLE bookings;
+   ALTER TABLE bookings_new RENAME TO bookings;
+   CREATE INDEX bookings_status ON bookings(status);
+   CREATE INDEX bookings_dates  ON bookings(date_from, date_to);
+   CREATE INDEX bookings_key    ON bookings(key);
+   CREATE UNIQUE INDEX bookings_active_agency_key ON bookings(agency_id, key) WHERE status != 'cancelled';` }
 ];
 
 const PRODUCTS = ['tour', 'hotel', 'flight'];
@@ -213,21 +244,30 @@ function open(file) {
   const row = db.prepare("SELECT v FROM meta WHERE k = 'schema'").get();
   let version = row ? Number(row.v) : 0;
   while (version < MIGRATIONS.length) {
+    const m = MIGRATIONS[version];
+    const sql = typeof m === 'string' ? m : m.sql;
+    // Jadvalni qayta qurish (SQLite'da cheklovni olib tashlashning yagona yo'li) tashqi kalitlar o'chiq holda bajariladi;
+    // tugagach bog'lanishlar tekshiriladi (buzilgan bo'lsa — hammasi qaytariladi)
+    const fkOff = typeof m === 'object' && m.fk === false;
+    if (fkOff) db.exec('PRAGMA foreign_keys = OFF');
     db.exec('BEGIN');
     try {
-      db.exec(MIGRATIONS[version]);
+      db.exec(sql);
+      if (fkOff && db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('migration ' + (version + 1) + ': foreign key check failed');
       version++;
       db.prepare("INSERT INTO meta (k, v) VALUES ('schema', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").run(String(version));
       db.exec('COMMIT');
-    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    } catch (e) { db.exec('ROLLBACK'); if (fkOff) db.exec('PRAGMA foreign_keys = ON'); throw e; }
+    if (fkOff) db.exec('PRAGMA foreign_keys = ON');
   }
 
   const q = {
     active: db.prepare("SELECT * FROM bookings WHERE status != 'cancelled' ORDER BY created_at"),
-    byKey: db.prepare('SELECT * FROM bookings WHERE key = ?'),
-    insert: db.prepare(`INSERT INTO bookings (id, key, product, title, op, price, date_from, date_to, status, created_at, updated_at, agency_id)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?)`),
-    restore: db.prepare(`UPDATE bookings SET product = ?, title = ?, op = ?, price = ?, status = 'confirmed', updated_at = ?, agency_id = ? WHERE id = ?`),
+    activeOf: db.prepare("SELECT * FROM bookings WHERE status != 'cancelled' AND agency_id IS ? ORDER BY created_at"),
+    activeByAgencyKey: db.prepare("SELECT * FROM bookings WHERE agency_id IS ? AND key = ? AND status != 'cancelled'"),
+    byId: db.prepare('SELECT * FROM bookings WHERE id = ?'),
+    insert: db.prepare(`INSERT INTO bookings (id, key, product, title, op, price, date_from, date_to, status, created_at, updated_at, agency_id, price_checked)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'requested', ?, ?, ?, ?)`),
     setStatus: db.prepare('UPDATE bookings SET status = ?, updated_at = ? WHERE id = ?'),
     event: db.prepare('INSERT INTO booking_events (booking_id, type, payload, at) VALUES (?, ?, ?, ?)'),
     history: db.prepare('SELECT type, payload, at FROM booking_events WHERE booking_id = ? ORDER BY id')
@@ -244,58 +284,68 @@ function open(file) {
   const view = (b) => ({
     id: b.id, key: b.key, product: b.product, title: b.title, op: b.op, price: b.price,
     from: b.date_from, to: b.date_to, status: b.status, ref: b.supplier_ref, at: b.created_at, updated: b.updated_at,
-    agencyId: b.agency_id || null
+    agencyId: b.agency_id || null, priceChecked: !!b.price_checked
   });
 
   return {
     file,
     raw: db,                 // boshqa modullar (server/accounts.js) uchun
     tx,
-    listActive: () => q.active.all().map(view),
+    // Faol bronlar: agencyId berilsa — faqat shu firmaniki (boshqa firma bronlari unga ko'rsatilmaydi)
+    listActive: (agencyId) => (agencyId === undefined ? q.active.all() : q.activeOf.all(agencyId || null)).map(view),
+    activeOf: (agencyId, key) => { const b = q.activeByAgencyKey.get(agencyId || null, key); return b ? view(b) : null; },
+    bookingById: (id) => { const b = q.byId.get(String(id || '')); return b ? view(b) : null; },
 
-    // Yangi bron. Natija: { booking, created: true } yoki { booking, created: false } (allaqachon bron qilingan)
+    // Yangi bron so'rovi (firma bo'yicha). Natija: { booking, created: true } yoki { booking, created: false } —
+    // shu firmada shu taklifning faol yozuvi bor (boshqa firmaning yozuvi hech qachon qaytarilmaydi).
+    // Bekor qilingandan keyin qayta bron — yangi yozuv (oldingisining tarixi o'zida qoladi).
     createBooking(input) {
       return tx(() => {
         const now = Date.now();
-        const existing = q.byKey.get(input.key);
+        const agencyId = input.agencyId || null;
+        const existing = q.activeByAgencyKey.get(agencyId, input.key);
+        if (existing) return { booking: view(existing), created: false };
         const d = datesFromKey(input.key);
-        if (existing && existing.status !== 'cancelled') return { booking: view(existing), created: false };
-        if (existing) {
-          q.restore.run(input.product, input.title, input.op, input.price, now, input.agencyId || null, existing.id);
-          log(existing.id, 'restored', null, now);
-          return { booking: view(q.byKey.get(input.key)), created: true };
-        }
         const id = crypto.randomUUID();
         const at = input.at && input.at < now && input.at > now - 400 * 86400000 ? Math.floor(input.at) : now;
-        q.insert.run(id, input.key, input.product, input.title, input.op, input.price, d.from, d.to, at, now, input.agencyId || null);
-        log(id, 'created', { price: input.price, source: input.source || 'site', agency: input.agencyName || undefined }, now);
-        return { booking: view(q.byKey.get(input.key)), created: true };
+        q.insert.run(id, input.key, input.product, input.title, input.op, input.price, d.from, d.to, at, now, agencyId, input.priceChecked ? 1 : 0);
+        log(id, 'created', { price: input.price, source: input.source || 'site', agency: input.agencyName || undefined,
+          priceChecked: !!input.priceChecked, clientPrice: input.clientPrice != null && input.clientPrice !== input.price ? input.clientPrice : undefined }, now);
+        return { booking: view(q.byId.get(id)), created: true };
       });
     },
 
     // Bekor qilish (o'chirilmaydi — tarix saqlanadi). by: 'site' | 'admin'
-    // agencyId berilsa — faqat o'sha firmaning broni bekor qilinadi (aks holda 'forbidden')
+    // Sayt: firmaning shu kalitdagi faol yozuvi. Admin: yozuv id si bo'yicha (bitta kalit bir nechta firmada bo'lishi mumkin).
     cancelBooking(key, by, agencyId) {
       return tx(() => {
-        const b = q.byKey.get(key);
-        if (!b || b.status === 'cancelled') return null;
-        if (agencyId && b.agency_id !== agencyId) return 'forbidden';
+        const b = q.activeByAgencyKey.get(agencyId || null, key);
+        if (!b) return null;
         const now = Date.now();
         q.setStatus.run('cancelled', now, b.id);
         log(b.id, 'cancelled', by ? { by } : null, now);
-        return view(q.byKey.get(key));
+        return view(q.byId.get(b.id));
       });
     },
-
-    // Admin: bekor qilingan bronni qayta tiklash
-    restoreBooking(key, by) {
+    // Admin: id bo'yicha holat. 'cancel' | 'restore' (bekor qilinganini qaytarish — 'requested') | 'confirm' (operator tasdiqladi)
+    setBookingStatus(id, action, by) {
       return tx(() => {
-        const b = q.byKey.get(key);
-        if (!b || b.status !== 'cancelled') return null;
+        const b = q.byId.get(String(id || ''));
+        if (!b) return null;
         const now = Date.now();
-        q.setStatus.run('confirmed', now, b.id);
-        log(b.id, 'restored', by ? { by } : null, now);
-        return view(q.byKey.get(key));
+        if (action === 'cancel') {
+          if (b.status === 'cancelled') return null;
+          q.setStatus.run('cancelled', now, b.id);
+        } else if (action === 'restore') {
+          if (b.status !== 'cancelled') return null;
+          if (q.activeByAgencyKey.get(b.agency_id, b.key)) return 'conflict';     // firmada shu taklifning yangi yozuvi bor
+          q.setStatus.run('requested', now, b.id);
+        } else if (action === 'confirm') {
+          if (b.status !== 'requested') return null;
+          q.setStatus.run('confirmed', now, b.id);
+        } else return null;
+        log(b.id, action === 'cancel' ? 'cancelled' : action === 'restore' ? 'restored' : 'confirmed', by ? { by } : null, now);
+        return view(q.byId.get(b.id));
       });
     },
 
@@ -323,8 +373,9 @@ function open(file) {
       };
     },
 
-    history(key) {
-      const b = q.byKey.get(key);
+    // Bitta yozuvning tarixi (yozuv id si bo'yicha — bir kalitdagi boshqa firma yoki oldingi bron tarixi aralashmaydi)
+    history(id) {
+      const b = q.byId.get(String(id || ''));
       return b ? q.history.all(b.id).map(e => ({ type: e.type, at: e.at, payload: e.payload ? JSON.parse(e.payload) : null })) : null;
     },
 

@@ -266,7 +266,7 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
       q.setPaid.run(to, a.id);
       return payView(q.paymentFull.get(id));
     });
-    if (done) { notify('account'); emit('paid', done); }
+    if (done) { notify('account', q.payment.get(id).agency_id); emit('paid', done); }
     return done;
   }
   function emit(type, p) { try { Promise.resolve(onPayment(type, p)).catch(() => {}); } catch (e) { /* xabar yuborilmasa ham to'lov holati saqlangan */ } }
@@ -275,7 +275,7 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
     const p = q.payment.get(id);
     if (!p || p.status !== 'pending') return null;
     q.payCancel.run(REJECT.includes(reason) ? reason : null, by || 'panel', id);
-    notify('account');
+    notify('account', p.agency_id);
     emit('rejected', payView(q.paymentFull.get(id)));
     return true;
   }
@@ -421,7 +421,7 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
       if (r.error) return sendJson(res, 400, { error: r.error });
       const a = q.agency.get(r.agency.id);
       startSession(a);
-      notify('account');                       // admin panel yangi firmani darhol ko'rsin
+      notify('account', a.id);                 // admin panel yangi firmani darhol ko'rsin
       return sendJson(res, 201, me(a));
     }
 
@@ -472,7 +472,7 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
       const id = body && typeof body.tariff === 'string' && createPayment(a.id, body.tariff, mode);
       if (!id) return sendJson(res, 400, { error: 'bad_tariff' });
       if (mode === 'demo') confirmPayment(id);
-      notify('payment');                     // admin panel darhol ko'rsin
+      notify('payment', a.id);               // admin panel darhol ko'rsin
       return sendJson(res, 200, Object.assign(me(q.agency.get(a.id)), { payment: payView(q.payment.get(id)), mode }));
     }
     if (route === '/receipt') {
@@ -489,7 +489,7 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
       const name = receipts.save(p.id, body.image);
       if (!name) return sendJson(res, 400, { error: 'bad_image' });
       q.setReceipt.run(name, now, p.id);
-      notify('payment');
+      notify('payment', a.id);
       emit('receipt', payView(q.paymentFull.get(p.id)));
       return sendJson(res, 200, me(q.agency.get(a.id)));
     }

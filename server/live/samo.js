@@ -343,8 +343,9 @@ function parseRows(op, js) {
       dep: depM ? +depM[4] * 60 + +depM[5] : null, depDate: depM ? depM[3] + '-' + depM[2] + '-' + depM[1] : null,
       fromCode: route ? route[1] : '', toCode: route ? route[2] : '', checkIn: isoFromYmd(attr('checkin') || key('checkIn')), nights: +(attr('nights') || key('nights')),
       meal: mealCode(mealRaw), mealRaw, room, roomKey: key('roomKey'), mealKey: key('mealKey'),
-      price: Math.round(parseFloat(priceM[1])), avail: availOf(body), seats: seatsOf(body),
-      ...(cat && cat[2] !== '2' ? { opPrice: Math.round(parseFloat(cat[1])), opCurrency: CURRENCY_CODE[cat[2]] || cat[2] } : {})
+      // Narx operator yozganidek (sentlari bilan) — butun songa yaxlitlanmaydi (2026-12-06 audit)
+      price: cents(parseFloat(priceM[1])), avail: availOf(body), seats: seatsOf(body),
+      ...(cat && cat[2] !== '2' ? { opPrice: cents(parseFloat(cat[1])), opCurrency: CURRENCY_CODE[cat[2]] || cat[2] } : {})
     });
   }
   return out;
@@ -359,6 +360,7 @@ const MAX_PAGES = Math.max(1, Math.min(20, Number(process.env.LIVE_MAX_PAGES) ||
 const MORE_PAGES = Math.max(1, Math.min(20, Number(process.env.LIVE_MORE_PAGES) || 6));
 const PAGE_BATCH = 3;                 // bitta operatorga bir vaqtda ko'pi bilan shuncha sahifa so'rovi
 const BIG_PAGE = 500;                 // sahifasi shundan katta bo'lsa (FS Travel) — bir martada bitta sahifa
+const cents = (n) => Math.round(n * 100) / 100;
 const rowKey = (r) => [r.hotelKey, r.checkIn, r.nights, r.roomKey, r.mealKey, r.tour, r.price].join('|');
 // Sahifalagich: <span class="page" data-page="13"> — joriy sahifadan keyingisi bormi
 const hasNextPage = (html, page) => [...html.matchAll(/data-page="(\d+)"/g)].some(m => +m[1] > page);
@@ -390,11 +392,11 @@ async function pagesLoop(op, qs, start, count, signal, deadline, onFirst, samoPa
   // Birinchi sahifa doim yolg'iz so'raladi: sekin operatorda (Kompas BAA ~15 s/sahifa) 3 ta sahifa birdan so'ralsa,
   // birinchisi ham sekinlashib vaqt chegarasidan oshardi va butun qidiruv bekor bo'lardi. Keyingilari — PAGE_BATCH tadan
   // (sahifasi katta bo'lsa — FS Travel 1000 qator — bittadan).
-  let next = start, more = true, batch = 1;
+  let next = start, more = true, batch = 1, incomplete = false;
   const after = () => { const n = PAGE_SIZE.get(op.id); return n != null && n > BIG_PAGE ? 1 : PAGE_BATCH; };
   while (more && next < start + count) {
     if (next > start && gate) { await waitGate(gate, deadline, signal); gate = null; }
-    if (next > start && Date.now() > deadline) break;       // vaqt tugadi — bor natija qoladi, "yana yuklash" mumkin
+    if (next > start && Date.now() > deadline) { incomplete = true; break; }   // vaqt tugadi — bor natija qoladi, "yana yuklash" mumkin
     const list = [];
     for (let i = 0; i < batch && next + i < start + count; i++) list.push(next + i);
     const got = await Promise.all(list.map(p => {
@@ -421,9 +423,11 @@ async function pagesLoop(op, qs, start, count, signal, deadline, onFirst, samoPa
     }
     onFirst();
     batch = after();
-    if (halted) break;
+    if (halted) { incomplete = true; break; }
   }
-  return { rows, more, next };
+  // incomplete — rejadagi sahifalar xato/vaqt tufayli olinmay qoldi (ataylab cheklangan sahifalar emas): bunday natija bazada
+  // qisqa muddat "yangi" hisoblanadi (server/live/index.js)
+  return { rows, more, next, incomplete };
 }
 
 // Qo'shni kunlar oralig'i [from..till]: har so'rovda 1-sahifa. Sahifa to'la (operatorda davomi bor) va oraliq oxiriga
@@ -548,7 +552,7 @@ async function search(op, q) {
       && (!matchHotel || matchHotel(o.hotel))            // operator filtrni e'tiborsiz qoldirsa ham — faqat so'ralgan mehmonxona
       && (!cityByName || cityByName(o.city) || cityByName(o.hotel)));
     // more/next: tanlangan kun bo'yicha operatorda yana paketlar bor (keyingi so'rov: page = next)
-    return { offers, note: offers.length ? '' : 'empty', more: !!(dayOk && day.more), next: day.next, cityApplied: !!towns };
+    return { offers, note: offers.length ? '' : 'empty', more: !!(dayOk && day.more), next: day.next, cityApplied: !!towns, incomplete: !!day.incomplete };
   } finally {
     clearTimeout(timer);
     ctl.abort();          // xato bilan chiqilganda ortda qolgan so'rovlar (qo'shni kunlar) ham to'xtaydi

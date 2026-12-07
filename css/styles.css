@@ -545,6 +545,13 @@ html.wp-lock { overflow: hidden; }
 .live-note { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; font-size: 13px;
   background: #E9FCFD; border: 1px solid #B7F0F4; color: #0B4A55; }
 .live-note.loading { background: #EEF3FB; border-color: var(--line); color: var(--muted); }
+/* Qidiruv hisoboti: javob bermagan operatorlar bor — sariq; "Qayta tekshirish" tugmasi o'ngda */
+.live-note.has-errors { background: #FFF8E6; border-color: #F4D58D; color: #6B4A00; }
+.live-note.has-errors .live-dot { background: #E0A100; }
+.live-note > span:not(.live-dot) { flex: 1 1 auto; min-width: 0; }
+.live-note .live-recheck { flex: 0 0 auto; white-space: nowrap; }
+@media (max-width: 640px) { .live-note { flex-wrap: wrap; } .live-note .live-recheck { margin-left: 22px; } }
+:root[data-theme="dark"] .live-note.has-errors { background: #2E2510; border-color: #5C4A1A; color: #F2D79A; }
 .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #10B981; flex: 0 0 auto; box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2); }
 .live-note.loading .live-dot { background: var(--accent-2); animation: tb-pulse 1.1s ease-in-out infinite; }
 /* "Operatorlar bo'yicha" taxta: har operator — vertikal ustun, ichida paketlar arzonidan qimmatiga */
