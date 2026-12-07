@@ -262,7 +262,10 @@
       acc_err_bad_markup: "Foiz 0 dan 50 gacha bo'lsin.", acc_err_bad_name: "Firma nomini yozing.", acc_err_closed: "Ro'yxatdan o'tish yopiq — administratorga murojaat qiling.",
       n_registered: "Ro'yxatdan o'tdingiz! Ustamangiz: {m}%. Bron qilish uchun tarif tanlang.",
       acc_markup_now: "Ustamangiz (foiz)", acc_markup_save: "Saqlash", n_markup_saved: "Ustama saqlandi: {m}%",
-      acc_tg_title: "Telegram bot", acc_tg_btn: "Botni ulash kodi", acc_tg_code: "Telegram botga yuboring: /link {c} (kod 10 daqiqa amal qiladi)"
+      acc_tg_title: "Telegram bot", acc_tg_btn: "Botni ulash kodi", acc_tg_code: "Telegram botga yuboring: /link {c} (kod 10 daqiqa amal qiladi), so'ng shu yerda «Tasdiqlash»ni bosing",
+      acc_tg_pending: "Telegram'da «{n}» botni firmangizga ulamoqchi. Bu siz yoki xodimingiz bo'lsa — tasdiqlang, tanimasangiz — rad eting.",
+      acc_tg_yes: "Tasdiqlash", acc_tg_no: "Rad etish", acc_tg_linked: "Telegram bot firmangizga ulandi.", acc_tg_declined: "Ulanish rad etildi.",
+      acc_tg_expired: "Ulanish so'rovi muddati o'tgan — yangi kod oling."
     },
 
     // ======================= РУССКИЙ =======================
@@ -505,7 +508,10 @@
       acc_err_bad_markup: "Процент — от 0 до 50.", acc_err_bad_name: "Укажите название фирмы.", acc_err_closed: "Регистрация закрыта — обратитесь к администратору.",
       n_registered: "Вы зарегистрированы! Ваша наценка: {m}%. Для бронирования выберите тариф.",
       acc_markup_now: "Ваша наценка (%)", acc_markup_save: "Сохранить", n_markup_saved: "Наценка сохранена: {m}%",
-      acc_tg_title: "Telegram-бот", acc_tg_btn: "Код для подключения бота", acc_tg_code: "Отправьте боту: /link {c} (код действует 10 минут)"
+      acc_tg_title: "Telegram-бот", acc_tg_btn: "Код для подключения бота", acc_tg_code: "Отправьте боту: /link {c} (код действует 10 минут), затем нажмите здесь «Подтвердить»",
+      acc_tg_pending: "В Telegram «{n}» хочет подключить бота к вашему агентству. Если это вы или ваш сотрудник — подтвердите, если нет — отклоните.",
+      acc_tg_yes: "Подтвердить", acc_tg_no: "Отклонить", acc_tg_linked: "Telegram-бот подключён к агентству.", acc_tg_declined: "Подключение отклонено.",
+      acc_tg_expired: "Запрос на подключение истёк — получите новый код."
     },
 
     // ======================= ENGLISH =======================
@@ -742,7 +748,10 @@
       acc_err_bad_markup: "Markup must be 0 to 50%.", acc_err_bad_name: "Enter the agency name.", acc_err_closed: "Sign-up is closed — contact the administrator.",
       n_registered: "You're registered! Your markup: {m}%. Choose a plan to start booking.",
       acc_markup_now: "Your markup (%)", acc_markup_save: "Save", n_markup_saved: "Markup saved: {m}%",
-      acc_tg_title: "Telegram bot", acc_tg_btn: "Get bot link code", acc_tg_code: "Send to the Telegram bot: /link {c} (valid 10 minutes)"
+      acc_tg_title: "Telegram bot", acc_tg_btn: "Get bot link code", acc_tg_code: "Send to the Telegram bot: /link {c} (valid 10 minutes), then press «Confirm» here",
+      acc_tg_pending: "«{n}» wants to link the Telegram bot to your agency. If this is you or your staff, confirm; otherwise decline.",
+      acc_tg_yes: "Confirm", acc_tg_no: "Decline", acc_tg_linked: "Telegram bot linked to your agency.", acc_tg_declined: "Link declined.",
+      acc_tg_expired: "The link request expired — get a new code."
     }
   };
 

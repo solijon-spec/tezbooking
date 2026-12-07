@@ -13,6 +13,25 @@ const { DatabaseSync } = require('node:sqlite');
 
 const ROOT = path.resolve(__dirname, '..');
 const KEEP = 14;
+
+// Server bilan bir xil bazani zaxiralash (2026-12-06 audit): server DB_FILE/OWNER_DB_FILE'ni systemd orqali
+// /etc/tezbooking.env dan, keyin loyiha .env'idan oladi. Cron'dan ishga tushganda bu o'zgaruvchilar bo'lmasa, oldin
+// skript data/ ichidagi boshqa (bo'sh yoki eski) faylni qidirardi. Endi tartib: aniq berilgan env > ENV_FILE
+// (standart /etc/tezbooking.env, o'qib bo'lsa) > loyiha .env > data/ (lokal ishga tushirish).
+function loadEnv(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return; }
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^\s*(DB_FILE|OWNER_DB_FILE|OPERATOR_SECRET_KEY)\s*=\s*(.*?)\s*$/);
+    if (!m || process.env[m[1]] !== undefined) continue;
+    let value = m[2];
+    if (/^(['"]).*\1$/.test(value)) value = value.slice(1, -1);
+    else value = value.replace(/\s+#.*$/, '');
+    process.env[m[1]] = value;
+  }
+}
+loadEnv(process.env.ENV_FILE || '/etc/tezbooking.env');
+loadEnv(path.join(ROOT, '.env'));
 const databases = [
   { name: 'tezbooking', file: path.resolve(ROOT, process.env.DB_FILE || 'data/tezbooking.db') },
   { name: 'owner-os', file: path.resolve(ROOT, process.env.OWNER_DB_FILE || 'data/owner-os.db') }

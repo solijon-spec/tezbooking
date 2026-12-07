@@ -23,19 +23,37 @@
 
   const esc = (v) => String(v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
-  function load() {
+  // Suhbat tarixi kimniki (2026-12-06 audit: ofisdagi umumiy kompyuter). Oldin bitta umumiy kalitda turardi — keyingi
+  // xodim yoki boshqa firma oldingi suhbatni ko'rardi. Endi:
+  //   - kirgan firma — o'z logini kaliti ostida (localStorage), "Chiqish"da bu kompyuterdan o'chiriladi;
+  //   - kirmagan foydalanuvchi — faqat shu oyna yopilguncha (sessionStorage).
+  const ownerNow = () => {
+    const a = window.TezAccount && window.TezAccount.info();
+    return a && a.loggedIn && a.agency && a.agency.login ? String(a.agency.login) : '';
+  };
+  const keyOf = (who) => STORE_KEY + ':' + (who ? 'a:' + who : 'guest');
+  const storeOf = (who) => { try { return who ? window.localStorage : window.sessionStorage; } catch (e) { return null; } };
+  try { window.localStorage.removeItem(STORE_KEY); } catch (e) { /* eski umumiy tarix */ }
+
+  function load(who) {
+    const s = storeOf(who);
+    if (!s) return [];
     try {
-      const list = JSON.parse(localStorage.getItem(STORE_KEY) || '[]');
+      const list = JSON.parse(s.getItem(keyOf(who)) || '[]');
       return Array.isArray(list) ? list.filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string').slice(-30) : [];
     } catch (e) { return []; }
   }
   function save() {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(chat.messages.filter(m => !m.pending).slice(-30))); } catch (e) { /* e'tiborsiz */ }
+    const s = storeOf(chat.owner);
+    if (!s) return;
+    try { s.setItem(keyOf(chat.owner), JSON.stringify(chat.messages.filter(m => !m.pending).slice(-30))); } catch (e) { /* e'tiborsiz */ }
   }
 
+  const firstOwner = ownerNow();
   const chat = {
     open: false,
-    messages: load(),     // { role, content, error?, stopped?, refused? }
+    owner: firstOwner,    // '' — kirmagan; aks holda firma logini
+    messages: load(firstOwner),     // { role, content, error?, stopped?, refused? }
     busy: false,
     ctrl: null,
     status: 'unknown',    // unknown | checking | online | nokey | offline
@@ -331,6 +349,25 @@
   el.panel.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { e.stopPropagation(); closeChat(); }
   });
+  // Firma kirdi/chiqdi/almashdi — shu firmaning tarixi ko'rsatiladi (boshqasiniki emas)
+  function switchOwner(who) {
+    if (who === chat.owner) return;
+    if (chat.busy && chat.ctrl) chat.ctrl.abort();
+    chat.owner = who;
+    chat.messages = load(who);
+    renderLog();
+  }
+  if (window.TezAccount && window.TezAccount.onChange) window.TezAccount.onChange(() => switchOwner(ownerNow()));
+  // "Chiqish" bosildi — shu firmaning suhbati bu kompyuterdan o'chiriladi
+  document.addEventListener('tez:logout', (e) => {
+    const who = (e.detail && e.detail.login) || chat.owner;
+    if (who) { try { window.localStorage.removeItem(keyOf(String(who))); } catch (err) { /* e'tiborsiz */ } }
+    if (chat.busy && chat.ctrl) chat.ctrl.abort();
+    chat.owner = '';
+    chat.messages = load('');
+    renderLog();
+  });
+
   // Til almashganda yozuvlar yangilanadi
   document.addEventListener('tez:render', (e) => {
     if (e.detail && e.detail.lang !== chat.lang) {

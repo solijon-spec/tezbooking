@@ -2642,6 +2642,12 @@
     if (gone.length) patch.note = t('n_sold_out', { list: gone.map(x => offerView(x).title).join(', ') });
     setState(patch);
   }
+  // Firma "Chiqish" bosdi: umumiy kompyuterda keyingi odam uning bron belgilari va mijoz taklifi ro'yxatini ko'rmaydi
+  document.addEventListener('tez:logout', () => {
+    store.set('migrated', true);
+    D.setBooked([]);
+    setState({ booked: [], taken: [], offer: [] });
+  });
   // Brauzerda avval qilingan bronlar firma kirib, tarifi faol bo'lganda bazaga bir marta ko'chiriladi
   let migrating = false;
   async function migrateLocal() {

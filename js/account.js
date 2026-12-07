@@ -41,6 +41,7 @@
     acc.pending = (me && me.pending) || [];
     acc.payments = (me && me.payments) || [];
     acc.payDetails = (me && me.payDetails) || {};
+    acc.tgPending = (me && me.tgPending) || null;     // Telegram chat ulanmoqchi — firma tasdig'i kerak
     return !wasActive && acc.agency && acc.agency.active;      // hozirgina faollashdimi
   }
 
@@ -167,6 +168,11 @@
       <div class="acc-tg">
         <span class="label">${esc(t('acc_tg_title'))}</span>
         <div class="acc-tg-code">${acc.tgCode ? esc(t('acc_tg_code', { c: acc.tgCode })) : ''}</div>
+        ${acc.tgPending ? `<p class="acc-info acc-wait" role="alert">${esc(t('acc_tg_pending', { n: acc.tgPending.name || '?' }))}</p>
+        <span class="acc-markup-row">
+          <button type="button" class="btn btn-sm btn-accent" data-acc="tg-yes">${esc(t('acc_tg_yes'))}</button>
+          <button type="button" class="btn btn-sm" data-acc="tg-no">${esc(t('acc_tg_no'))}</button>
+        </span>` : ''}
         <button type="button" class="btn btn-sm" data-acc="tg-code">${esc(t('acc_tg_btn'))}</button>
       </div>`;
   }
@@ -271,8 +277,24 @@
       b.disabled = false;
       return;
     }
+    if (what === 'tg-yes' || what === 'tg-no') {
+      b.disabled = true;
+      try {
+        apply(await sync().post('/api/agency/telegram-confirm', { accept: what === 'tg-yes' }));
+        acc.tgCode = null;
+        changed(t(what === 'tg-yes' ? 'acc_tg_linked' : 'acc_tg_declined'));
+      } catch (err) {
+        changed(t(err.status === 409 ? 'acc_tg_expired' : 'acc_offline'));
+        try { apply(await sync().request('/api/agency/me')); } catch (e) { /* keyin */ }
+      }
+      if (modal && modal.kind === 'plans') drawPlans();
+      return;
+    }
     if (what === 'logout') {
+      const login = acc.agency && acc.agency.login;
       try { await sync().post('/api/agency/logout', {}); } catch (err) { /* baribir */ }
+      // Umumiy kompyuter: shu firmaning brauzerdagi izlari (AI suhbat tarixi) o'chiriladi
+      try { document.dispatchEvent(new CustomEvent('tez:logout', { detail: { login: login || '' } })); } catch (err) { /* e'tiborsiz */ }
       apply(null); close(); changed(t('n_logged_out'));
       return;
     }

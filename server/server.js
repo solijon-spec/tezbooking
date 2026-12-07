@@ -280,15 +280,15 @@ async function handleChat(req, res) {
 }
 
 // ---------- Sayt fayllarini berish ----------
+const { isPublicPath } = require('./static-files');
 function serveStatic(req, res) {
   let rel;
   try { rel = decodeURIComponent(new URL(req.url, 'http://localhost').pathname); } catch (e) { return sendJson(res, 400, { error: 'bad_path' }); }
   if (rel === '/') rel = '/index.html';
   const parts = rel.split('/').filter(Boolean);
-  // .env, server/ va yashirin fayllar hech qachon berilmaydi
-  if (parts.some(p => p.startsWith('.') || p.includes('\\')) || ['server', 'node_modules', 'data'].includes(parts[0])) {
-    return sendJson(res, 404, { error: 'not_found' });
-  }
+  // Faqat ruxsat etilgan sayt fayllari (server/static-files.js): deploy/, test/, README, package.json, arxivlar va
+  // boshqa har qanday fayl berilmaydi
+  if (!isPublicPath(parts)) return sendJson(res, 404, { error: 'not_found' });
   const file = path.join(ROOT, ...parts);
   if (!file.startsWith(ROOT + path.sep)) return sendJson(res, 404, { error: 'not_found' });
   fs.stat(file, (err, st) => {

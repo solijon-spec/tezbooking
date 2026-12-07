@@ -40,6 +40,9 @@ const TXT = {
     hello: 'Assalomu alaykum! Men <b>TezBooking</b> botiman.\n\nTur operatorlarning haqiqiy narxlaridan eng yaxshi turlarni topib, kanalingiz uchun tayyor post yozib beraman: mehmonxona, qayerdan va qachon uchish, necha kecha, narx (sizning foizingiz bilan) va rasm. O\'zbek va rus tillarida.',
     need_link: '🔗 Avval akkauntingizni ulang: saytda <b>Kirish</b> → tariflar oynasi → <b>«Botni ulash kodi»</b>, so\'ng shu yerga yuboring:\n<code>/link 123456</code>',
     linked: '✅ Ulandi: <b>{a}</b>. Ustamangiz: {m}%.\nEndi «📝 Post yaratish» ni bosing.', link_bad: '❌ Kod noto\'g\'ri yoki muddati o\'tgan. Saytdan yangi kod oling.',
+    link_wait: '🔐 Kod qabul qilindi: <b>{a}</b>.\nUlanishni yakunlash uchun saytda, kodni olgan joyingizda <b>«Tasdiqlash»</b> tugmasini bosing (10 daqiqa ichida).',
+    link_locked: '⏳ Noto\'g\'ri kod juda ko\'p yuborildi. Birozdan keyin saytdan yangi kod olib qayta urinib ko\'ring.',
+    link_declined: 'Firma bu ulanishni rad etdi.',
     unlinked: 'Akkaunt botdan uzildi.',
     need_plan: '🔒 Tarifingiz faol emas. tezbooking.uz/admin sahifasida tarif tanlang, to\'lov qiling va chekni yuboring. Tasdiqlangach post yaratish ochiladi.',
     choose_lang: 'Bot tilini tanlang:',
@@ -78,6 +81,9 @@ const TXT = {
     hello: 'Здравствуйте! Я бот <b>TezBooking</b>.\n\nНахожу лучшие туры по реальным ценам туроператоров и пишу готовый пост для вашего канала: отель, откуда и когда вылет, сколько ночей, цена (с вашей наценкой) и фото. На русском и узбекском.',
     need_link: '🔗 Сначала подключите аккаунт: на сайте <b>Войти</b> → окно тарифов → <b>«Код для подключения бота»</b>, затем отправьте сюда:\n<code>/link 123456</code>',
     linked: '✅ Подключено: <b>{a}</b>. Ваша наценка: {m}%.\nТеперь нажмите «📝 Создать пост».', link_bad: '❌ Код неверный или истёк. Получите новый код на сайте.',
+    link_wait: '🔐 Код принят: <b>{a}</b>.\nЧтобы завершить подключение, нажмите <b>«Подтвердить»</b> на сайте там, где получили код (в течение 10 минут).',
+    link_locked: '⏳ Слишком много неверных кодов. Подождите немного, получите новый код на сайте и попробуйте снова.',
+    link_declined: 'Агентство отклонило это подключение.',
     unlinked: 'Аккаунт отключён от бота.', need_plan: '🔒 Тариф не активен. На странице tezbooking.uz/admin выберите тариф, оплатите и отправьте чек. После подтверждения создание постов откроется.',
     choose_lang: 'Выберите язык бота:',
     choose_country: '🌍 В какую страну?', choose_nights: '🌙 Сколько ночей?', choose_when: '📅 Когда вылет?',
@@ -169,6 +175,17 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
   // requirePaid: narx va post faqat tarifi faol firmaga
   const planOk = (c) => !requirePaid || allowAll || accounts.isActive(agencyOf(c));
   const desk = createPaymentDesk({ api, accounts, raw, log });       // owner: to'lovni Telegramda tasdiqlash
+  // Firma saytda ulanishni tasdiqladi (agency) yoki rad etdi (null) — chatga bog'lanadi va xabar beriladi
+  if (accounts.setTelegramLinker) accounts.setTelegramLinker(async (chatId, agency) => {
+    const row = q.get.get(String(chatId));
+    if (!row) throw new Error('chat_not_found');
+    const c = chatOf({ id: row.chat_id }, null);
+    if (!agency) return send(c, tx(c, 'link_declined'));
+    c.agency_id = agency.id;
+    if (!c.phone && agency.phone) c.phone = agency.phone;
+    save(c);
+    return send(c, tx(c, 'linked', { a: escH(agency.name), m: accounts.markupOf(agency) }), menu(c));
+  });
   const nm = (c) => P.names(I18N, c.lang);
 
   // ---------- Telegram yordamchilari ----------
@@ -435,12 +452,13 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
     if (cmd === '/help' || text === TXT.uz.menu_help || text === TXT.ru.menu_help) return send(c, tx(c, 'help'), menu(c));
     if (cmd === '/link') {
       const code = text.split(/\s+/)[1] || '';
-      const a = /^\d{6}$/.test(code) ? accounts.useTelegramCode(code) : null;
-      if (!a) return send(c, tx(c, 'link_bad'));
-      c.agency_id = a.id;
-      if (!c.phone && a.phone) c.phone = a.phone;
-      save(c);
-      return send(c, tx(c, 'linked', { a: escH(a.name), m: accounts.markupOf(a) }), menu(c));
+      const u = msg.from || {};
+      const who = [u.first_name, u.last_name].filter(Boolean).join(' ').slice(0, 60) + (u.username ? ' @' + u.username : '');
+      const r = /^\d{6}$/.test(code) ? accounts.useTelegramCode(code, { chatId: c.chat_id, name: who.trim() || ('id ' + c.chat_id) }) : { error: 'bad' };
+      if (r.error === 'locked') return send(c, tx(c, 'link_locked'));
+      if (!r.pending) return send(c, tx(c, 'link_bad'));
+      // Ulanish faqat firma saytda tasdiqlagach (accounts.setTelegramLinker orqali pastda)
+      return send(c, tx(c, 'link_wait', { a: escH(r.agency.name) }));
     }
     if (cmd === '/owner') return desk.link(msg, text.split(/\s+/)[1]);
     if (cmd === '/unlink') { c.agency_id = null; save(c); return send(c, tx(c, 'unlinked'), menu(c)); }

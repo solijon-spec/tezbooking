@@ -93,6 +93,10 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
   const accountFails = new Map();        // login -> [xato vaqtlari]
   const registrations = new Map();       // ip -> [vaqtlar]
   const tgCodes = new Map();             // kod -> { agencyId, exp }
+  const tgPending = new Map();           // firma -> { chatId, name, exp }: bot kodni qabul qildi, saytda tasdiq kutilmoqda
+  const tgFails = new Map();             // chat -> noto'g'ri kod vaqtlari (oxirgi soat)
+  let tgFailsAll = [];                   // hamma chatlardan noto'g'ri kodlar (oxirgi 10 daqiqa)
+  let telegramLinker = null;             // bot ulaydi: (chatId, agency | null) — null: firma rad etdi
   const report = (req, kind, detail) => { if (shield) shield.report(clientIp(req), kind, detail); };
 
   const q = {
@@ -218,14 +222,38 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
     tgCodes.set(code, { agencyId, exp: Date.now() + 10 * 60000, tries: 0 });
     return code;
   }
-  // Kod to'g'ri bo'lsa — firma (kod bir marta ishlaydi)
-  function useTelegramCode(code) {
-    const c = tgCodes.get(String(code || '').trim());
-    if (!c) return null;
-    tgCodes.delete(String(code).trim());
-    if (c.exp < Date.now()) return null;
-    const a = q.agency.get(c.agencyId);
-    return a && a.status === 'active' ? a : null;
+  // Botga /link KOD yuborildi (2026-12-06 audit). Oldin to'g'ri kod darhol ulardi va urinishlar cheklanmagan edi:
+  // 6 xonali kodni taxmin qilib boshqa firmaning botiga ulanish mumkin edi. Endi:
+  //   - noto'g'ri kod: bitta chatdan soatiga TG_FAILS_PER_CHAT ta, hamma chatlardan 10 daqiqada TG_FAILS_ALL ta —
+  //     keyin /link vaqtincha yopiladi ({ error: 'locked' });
+  //   - to'g'ri kod faqat so'rov yaratadi: firma saytda (kabinet) "Tasdiqlash" bosgandagina bot ulanadi.
+  // Natija: { error: 'bad' | 'locked' } yoki { pending: true, agency }
+  const TG_FAILS_PER_CHAT = 5, TG_FAILS_ALL = 60;
+  function useTelegramCode(code, who) {
+    who = who || {};
+    const now = Date.now();
+    const chatKey = String(who.chatId || '');
+    const fails = (tgFails.get(chatKey) || []).filter(ts => now - ts < 3600000);
+    tgFailsAll = tgFailsAll.filter(ts => now - ts < 600000);
+    if (fails.length >= TG_FAILS_PER_CHAT || tgFailsAll.length >= TG_FAILS_ALL) return { error: 'locked' };
+    const key = String(code || '').trim();
+    const c = tgCodes.get(key);
+    const a = c && c.exp >= now ? q.agency.get(c.agencyId) : null;
+    if (!a || a.status !== 'active') {
+      if (c && c.exp < now) tgCodes.delete(key);
+      fails.push(now); tgFails.set(chatKey, fails); tgFailsAll.push(now);
+      return { error: 'bad' };
+    }
+    tgCodes.delete(key);                                  // kod bir marta ishlaydi
+    tgFails.delete(chatKey);
+    tgPending.set(a.id, { chatId: who.chatId, name: String(who.name || '').slice(0, 80), exp: now + 10 * 60000 });
+    notify('account', a.id);                              // ochiq kabinet darhol "Tasdiqlash"ni ko'rsatsin
+    return { pending: true, agency: a };
+  }
+  function telegramPending(agencyId) {
+    const p = tgPending.get(agencyId);
+    if (p && p.exp < Date.now()) { tgPending.delete(agencyId); return null; }
+    return p ? { name: p.name } : null;
   }
   // Owner firmaga parol beradi: o'zi yozgan (kamida 8 belgi) yoki bo'sh — avtomatik. Firma sukut bo'yicha saytdan chiqarilmaydi
   // (kirgan qurilmalari kirgan holda qoladi); signOut: true — hamma qurilmalardan chiqariladi (parol begona qo'lga tushgan bo'lsa).
@@ -388,7 +416,8 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
       agency: { name: a.name, login: a.login, paidUntil: a.paid_until || null, active: isActive(a), markup: markupOf(a), phone: a.phone || '' },
       pending: q.pendingOf.all(a.id).map(payView),
       payments: q.paymentsOf.all(a.id).map(payView),
-      payDetails: payDetails()
+      payDetails: payDetails(),
+      tgPending: telegramPending(a.id)       // { name } — Telegram chat ulanmoqchi, firma tasdig'i kerak
     };
   }
 
@@ -516,6 +545,21 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
       if (req.method !== 'POST') return sendJson(res, 405, { error: 'method' });
       return sendJson(res, 200, { code: telegramCode(a.id), ttl: 600 });
     }
+    // Firma bot ulanishini saytda tasdiqlaydi yoki rad etadi: { accept: true | false }
+    if (route === '/telegram-confirm') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: 'method' });
+      const body = await jsonBody(req);
+      const p = tgPending.get(a.id);
+      tgPending.delete(a.id);
+      if (!p || p.exp < Date.now()) return sendJson(res, 409, { error: 'no_pending' });
+      const accept = !!(body && body.accept === true);
+      if (accept && !telegramLinker) return sendJson(res, 503, { error: 'bot_off' });
+      if (telegramLinker) {
+        try { await telegramLinker(p.chatId, accept ? q.agency.get(a.id) : null); }
+        catch (e) { if (accept) return sendJson(res, 502, { error: 'bot_error' }); }
+      }
+      return sendJson(res, 200, Object.assign(me(q.agency.get(a.id)), { tgLinked: accept }));
+    }
     return sendJson(res, 404, { error: 'not_found' });
   }
 
@@ -528,12 +572,16 @@ function createAccounts({ db, sendJson, readBody, paymentMode, shield, selfRegis
     registrations.forEach((list, ip) => { if (!list.some(ts => now - ts < 3600000)) registrations.delete(ip); });
     accountFails.forEach((list, k) => { if (!list.some(ts => now - ts < ACCOUNT_LOCK_MS)) accountFails.delete(k); });
     tgCodes.forEach((v, k) => { if (v.exp < now) tgCodes.delete(k); });
+    tgPending.forEach((v, k) => { if (v.exp < now) tgPending.delete(k); });
+    tgFails.forEach((list, k) => { if (!list.some(ts => now - ts < 3600000)) tgFails.delete(k); });
   }, 120000).unref();
 
   return {
     mode, handle, agencyOf, isActive, markupOf, setMarkup, useTelegramCode,
     agency: (id) => q.agency.get(id) || null,
     setNotify: (fn) => { notify = fn; },
+    setTelegramLinker: (fn) => { telegramLinker = fn; },
+    telegramPending,
     setFx: (f) => { fx = f; }, rate: rateOf, setOnPayment: (fn) => { onPayment = fn; },
     priceGate, paymentById, receiptOf, payDetails, setPayDetails, ownerCode, useOwnerCode, ownerChats, removeOwnerChat,
     tariffs, setTariff,

@@ -53,7 +53,7 @@ function fakeApi({ botAdmin = true, userAdmin = true } = {}) {
   };
 }
 
-const msg = (text, extra) => ({ message: Object.assign({ chat: { id: 42, type: 'private' }, from: { id: 7, language_code: 'uz' }, text }, extra || {}) });
+const msg = (text, extra) => ({ message: Object.assign({ chat: { id: 42, type: 'private' }, from: { id: 7, language_code: 'uz', first_name: 'Ali' }, text }, extra || {}) });
 const cbq = (data) => ({ callback_query: { id: 'cb', data, from: { id: 7 }, message: { chat: { id: 42, type: 'private' } } } });
 
 test('post text: Uzbek and Russian with departure city, date, time, nights, markup price and phone', () => {
@@ -94,10 +94,42 @@ test('agency self-registration asks markup; markup can be changed; telegram code
   await bot.handle(msg('/post'));
   assert.match(api.last().params.text, /\/link/, 'ulanmagan — /link so\'raladi');
   await bot.handle(msg('/link ' + codeRes.obj.code));
+  assert.match(api.last().params.text, /Tasdiqlash/, 'to\'g\'ri kod darhol ulamaydi — saytda tasdiq so\'raladi');
+  await bot.handle(msg('/post'));
+  assert.match(api.last().params.text, /\/link/, 'tasdiqlanmaguncha ulanmagan');
+  const meRes = await call('/api/agency/me', {}, reg.cookie);
+  assert.match(meRes.obj.tgPending.name, /Ali/);
+  const conf = await call('/api/agency/telegram-confirm', { accept: true }, reg.cookie);
+  assert.strictEqual(conf.status, 200);
+  assert.strictEqual(conf.obj.tgPending, null);
   assert.match(api.last().params.text, /Sayyoh Travel/);
   assert.match(api.last().params.text, /15%/);
+  assert.strictEqual((await call('/api/agency/telegram-confirm', { accept: true }, reg.cookie)).status, 409, 'ikkinchi marta — so\'rov yo\'q');
   await bot.handle(msg('/link ' + codeRes.obj.code));
   assert.match(api.last().params.text, /noto'g'ri/, 'kod bir marta ishlaydi');
+  db.close();
+});
+
+test('telegram link: wrong codes are limited per chat; agency can decline a pending link', async () => {
+  const db = tempDb();
+  const { accounts, call } = accountsHarness(db);
+  const reg = await call('/api/agency/register', { name: 'Yo\'lchi', login: 'yolchi', password: 'Parol12345', phone: '+998901234568', markup: 10 }, '', '10.0.0.3');
+  const api = fakeApi();
+  const bot = createTelegramBot({ token: 'x', db, accounts, live: null, root: ROOT, apiImpl: api, log: quiet });
+  const other = (text) => msg(text, { chat: { id: 77, type: 'private' }, from: { id: 8, language_code: 'uz' } });
+  for (let i = 0; i < 5; i++) await bot.handle(other('/link ' + String(100000 + i)));
+  const code = (await call('/api/agency/telegram-code', {}, reg.cookie)).obj.code;
+  await bot.handle(other('/link ' + code));
+  assert.match(api.last().params.text, /juda ko'p/, '5 ta xatodan keyin bu chatdan /link yopiq (to\'g\'ri kod ham)');
+  // Boshqa chat — ishlaydi; firma rad etadi
+  await bot.handle(msg('/link ' + code));
+  assert.match(api.last().params.text, /Tasdiqlash/);
+  const no = await call('/api/agency/telegram-confirm', { accept: false }, reg.cookie);
+  assert.strictEqual(no.status, 200);
+  assert.strictEqual(no.obj.tgLinked, false);
+  assert.match(api.last().params.text, /rad etdi/);
+  await bot.handle(msg('/post'));
+  assert.match(api.last().params.text, /\/link/, 'rad etilgan — ulanmagan');
   db.close();
 });
 

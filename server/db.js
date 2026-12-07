@@ -206,7 +206,18 @@ const MIGRATIONS = [
    CREATE INDEX bookings_status ON bookings(status);
    CREATE INDEX bookings_dates  ON bookings(date_from, date_to);
    CREATE INDEX bookings_key    ON bookings(key);
-   CREATE UNIQUE INDEX bookings_active_agency_key ON bookings(agency_id, key) WHERE status != 'cancelled';` }
+   CREATE UNIQUE INDEX bookings_active_agency_key ON bookings(agency_id, key) WHERE status != 'cancelled';` },
+  // 9: owner panel amallari jurnali (2026-12-06 audit): kim (IP), qachon, qaysi amal, qaysi yozuvga — kirish/chiqish,
+  // noto'g'ri parol, to'lov tasdig'i, firma bloki, bron holati va hokazo. Parol va maxfiy qiymatlar yozilmaydi.
+  `CREATE TABLE IF NOT EXISTS admin_log (
+     id     INTEGER PRIMARY KEY AUTOINCREMENT,
+     at     INTEGER NOT NULL,
+     ip     TEXT NOT NULL DEFAULT '',
+     action TEXT NOT NULL,
+     target TEXT NOT NULL DEFAULT '',
+     ok     INTEGER NOT NULL DEFAULT 1
+   );
+   CREATE INDEX IF NOT EXISTS admin_log_at ON admin_log(at);`
 ];
 
 const PRODUCTS = ['tour', 'hotel', 'flight'];
@@ -378,6 +389,16 @@ function open(file) {
       const b = q.byId.get(String(id || ''));
       return b ? q.history.all(b.id).map(e => ({ type: e.type, at: e.at, payload: e.payload ? JSON.parse(e.payload) : null })) : null;
     },
+
+    // Owner panel jurnali: yozish (180 kundan eskisi tozalanadi) va oxirgi yozuvlar
+    adminLog({ ip = '', action, target = '', ok = true }) {
+      const now = Date.now();
+      db.prepare('INSERT INTO admin_log (at, ip, action, target, ok) VALUES (?, ?, ?, ?, ?)')
+        .run(now, String(ip).slice(0, 64), String(action).slice(0, 80), String(target || '').slice(0, 160), ok ? 1 : 0);
+      if (Math.random() < 0.02) db.prepare('DELETE FROM admin_log WHERE at < ?').run(now - 180 * 86400000);
+    },
+    adminLogList: (limit = 200) => db.prepare('SELECT at, ip, action, target, ok FROM admin_log ORDER BY id DESC LIMIT ?')
+      .all(Math.max(1, Math.min(1000, limit | 0))).map(r => ({ at: r.at, ip: r.ip, action: r.action, target: r.target, ok: !!r.ok })),
 
     close: () => db.close()
   };

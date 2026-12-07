@@ -567,6 +567,7 @@ ${viewBot(s.bot)}
     rate_limited: 'Limitga urildi', register_flood: 'Ko\'p ro\'yxatdan o\'tish', honeypot: 'Bot tuzog\'i', not_found: '404', bad_method: 'Noto\'g\'ri metod',
     bad_request: 'Buzuq so\'rov', too_large: 'Juda katta so\'rov', flood: 'So\'rovlar oqimi', ban: 'BLOKLANDI', unban: 'Blokdan chiqarildi', tg_abuse: 'Telegram'
   };
+  const AUDIT_ACT = { login: 'Kirish', logout: 'Chiqish' };
   function viewSecurity() {
     const s = state.sec;
     if (!s) return '<section class="card tbx-table-card"><p class="muted">Yuklanmoqda…</p></section>';
@@ -616,6 +617,18 @@ ${(s.watch || []).length ? `
   <tbody>${s.watch.map(w => `<tr><td data-th="IP"><code>${esc(w.ip)}</code></td><td data-th="Ball" class="num">${esc(w.score)}</td>
     <td class="tbx-actions"><button type="button" class="btn btn-sm tbx-danger" data-do="banIp" data-id="${esc(w.ip)}">Bloklash</button></td></tr>`).join('')}</tbody></table></div>
 </section>` : ''}
+<section class="card tbx-table-card" aria-labelledby="h-audit">
+  <h2 id="h-audit" class="h2">Owner panel jurnali</h2>
+  <p class="hint">Kim (IP) qachon kirdi, noto'g'ri parol yozdi va qaysi amalni bajardi (to'lov, firma, bron, tarif…). 180 kun saqlanadi; parollar yozilmaydi.</p>
+  ${!(s.audit || []).length ? '<p class="tbx-empty muted">Yozuvlar yo\'q.</p>' : `
+  <div class="tbx-scroll"><table class="tbx-table">
+    <thead><tr><th>Vaqt</th><th>IP</th><th>Amal</th><th>Yozuv</th><th>Natija</th></tr></thead>
+    <tbody>${s.audit.slice(0, 200).map(e => `
+      <tr class="${e.ok ? '' : 'is-off'}"><td data-th="Vaqt" class="nowrap">${esc(stamp(e.at))}</td><td data-th="IP"><code>${esc(e.ip)}</code></td>
+      <td data-th="Amal">${esc(AUDIT_ACT[e.action] || e.action)}</td><td data-th="Yozuv" class="hint">${esc(e.target || '—')}</td>
+      <td data-th="Natija">${e.ok ? 'bajarildi' : '<b>rad etildi</b>'}</td></tr>`).join('')}</tbody>
+  </table></div>`}
+</section>
 <section class="card tbx-table-card" aria-labelledby="h-ev">
   <h2 id="h-ev" class="h2">Oxirgi hodisalar</h2>
   ${!(s.events || []).length ? '<p class="tbx-empty muted">Hodisalar yo\'q.</p>' : `

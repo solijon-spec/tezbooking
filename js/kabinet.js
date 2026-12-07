@@ -24,6 +24,8 @@
     key_lost: 'Saqlangan parolni ochib bo\'lmadi — parolni qayta kiriting.'
   };
   const ERR = {
+    no_pending: 'Ulanish so\'rovi muddati o\'tgan — yangi kod olib, botga qayta yuboring.', bot_off: 'Telegram bot hozir o\'chiq.',
+    bot_error: 'Botga xabar yuborib bo\'lmadi — birozdan keyin qayta urinib ko\'ring.',
     bad_login: 'Login yoki parol noto\'g\'ri.', blocked: 'Firma bloklangan. TezBooking bilan bog\'laning.',
     rate_limited: 'Juda ko\'p urinish. Birozdan keyin qayta urinib ko\'ring.', bad_operator: 'Operatorni tanlang.',
     bad_password: 'Parolni kiriting.', too_many_checks: 'Tekshirishlar soni ko\'p bo\'ldi — 10 daqiqadan keyin qayta tekshiring.',
@@ -173,6 +175,7 @@
         <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(p.status === 'pending' ? (p.receipt ? 'Tekshirilmoqda' : 'Chek kutilmoqda') : st[1])}</span>${REASON[p.reason] ? `<span class="hint tbx-sub">${esc(REASON[p.reason])}</span>` : ''}</td><td data-th="Davr">${p.from ? esc(dateOf(p.from) + ' – ' + dateOf(p.to)) : '—'}</td></tr>`;
     }).join('');
     return `
+${tgPendingBox()}
 <section aria-labelledby="h-home">
   <h1 id="h-home" class="h2">${esc(a.name)}</h1>
   <div class="tbx-stats">
@@ -234,6 +237,20 @@ ${payBox((me.pending || [])[0])}
 </section>`;
   }
 
+  // Botga to'g'ri kod yuborildi — ulanish faqat firma shu yerda tasdiqlasa (begona odam kodni taxmin qilsa ham ulanmaydi)
+  function tgPendingBox() {
+    const p = state.me && state.me.tgPending;
+    if (!p) return '';
+    return `
+<div class="card tbx-notice" role="alert">
+  Telegram'da <b>${esc(p.name || 'nomaʼlum')}</b> botni firmangizga ulamoqchi. Bu siz yoki xodimingiz bo'lsa — tasdiqlang; tanimasangiz — rad eting.
+  <div class="btn-row">
+    <button type="button" class="btn btn-dark btn-sm" data-do="tgConfirm" data-id="1">Tasdiqlash</button>
+    <button type="button" class="btn btn-ghost btn-sm" data-do="tgConfirm" data-id="0">Rad etish</button>
+  </div>
+</div>`;
+  }
+
   // ---- Telegram bot ----
   function viewTelegram() {
     const bot = state.panel.bot;
@@ -242,9 +259,11 @@ ${payBox((me.pending || [])[0])}
 <section class="card tbx-table-card" aria-labelledby="h-tg">
   <h1 id="h-tg" class="h2">Telegram bot — kanalingizga tur postlari</h1>
   ${bot ? '' : '<div class="card tbx-notice">Telegram bot hozir serverda o\'chiq. TezBooking bilan bog\'laning.</div>'}
+  ${tgPendingBox()}
   <ol class="tbx-list">
     <li>Telegram'da ${bot ? `<a href="https://t.me/${esc(bot)}" target="_blank" rel="noopener noreferrer"><b>@${esc(bot)}</b></a>` : 'TezBooking botini'} oching va <b>Start</b> bosing.</li>
-    <li>Pastdagi tugma bilan <b>ulash kodini</b> oling va botga <code>/link KOD</code> deb yuboring (kod 10 daqiqa, bir marta ishlaydi).</li>
+    <li>Pastdagi tugma bilan <b>ulash kodini</b> oling va botga <code>/link KOD</code> deb yuboring (kod 10 daqiqa, bir marta ishlaydi),
+      so'ng shu sahifada <b>«Tasdiqlash»</b>ni bosing.</li>
     <li>Kanalingizda botni <b>admin</b> qiling («Post yozish» huquqi) va botga <code>@kanal</code> nomini yuboring (⚙️ Sozlamalar).</li>
     <li>Botda <b>📝 Post yaratish</b> → davlat → tunlar → qachon → bot operatorlarning haqiqiy narxlaridan eng arzon turlarni ko'rsatadi →
       birini yoki «Top-5»ni tanlang → <b>📤 Kanalga joylash</b>. Narxga ustamangiz (${esc(state.me.agency.markup)}%) qo'shiladi.</li>
@@ -308,7 +327,15 @@ ${payBox((me.pending || [])[0])}
       btn.disabled = true;
       const r = await act(() => api('/api/agency/telegram-code', {}));
       btn.disabled = false;
-      if (r) { state.tgCode = { code: r.code, exp: Date.now() + (r.ttl || 600) * 1000 }; draw(); }
+      if (r) { state.tgCode = { code: r.code, exp: Date.now() + (r.ttl || 600) * 1000 }; draw(); watchTg(); }
+    }
+    if (what === 'tgConfirm') {
+      const accept = id === '1';
+      btn.disabled = true;
+      const r = await act(() => api('/api/agency/telegram-confirm', { accept }));
+      if (r) { state.me = r; state.tgCode = null; toast(accept ? 'Telegram bot firmangizga ulandi ✓' : 'Ulanish rad etildi.'); }
+      else { try { state.me = await api('/api/agency/me'); } catch (err) { /* keyin */ } }
+      draw();
     }
   });
   function checkText(c) {
@@ -367,6 +394,22 @@ ${payBox((me.pending || [])[0])}
     if (document.getElementById('view')) draw();
   }
   window.addEventListener('hashchange', route);
+
+  // Kod olingach botga yuboriladi: 10 daqiqa davomida har 5 soniyada so'rov keldimi — tekshiramiz
+  let tgWatch = 0;
+  function watchTg() {
+    clearInterval(tgWatch);
+    tgWatch = setInterval(async () => {
+      if (!state.tgCode || state.tgCode.exp < Date.now() || !state.me) { clearInterval(tgWatch); return; }
+      if (document.hidden) return;
+      try {
+        const me = await api('/api/agency/me');
+        const had = !!(state.me && state.me.tgPending);
+        state.me = me;
+        if (!!me.tgPending !== had && (!document.activeElement || !document.activeElement.closest('form'))) draw();
+      } catch (e) { /* keyingi safar */ }
+    }, 5000);
+  }
 
   async function start() {
     const [tar, panel] = await Promise.all([api('/api/tariffs').catch(() => ({ tariffs: [] })), api('/api/agency/panel').catch(() => ({}))]);

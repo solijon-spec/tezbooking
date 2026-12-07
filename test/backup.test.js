@@ -37,3 +37,25 @@ test('backup utility creates consistent snapshots for both production databases'
     db.close();
   }
 });
+
+test('backup utility reads database paths from the server env file when cron passes none', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tezbooking-backup-env-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const mainFile = path.join(root, 'main.db');
+  const ownerFile = path.join(root, 'owner.db');
+  for (const file of [mainFile, ownerFile]) {
+    const db = new DatabaseSync(file);
+    db.exec('CREATE TABLE sample (value TEXT)');
+    db.close();
+  }
+  const envFile = path.join(root, 'tezbooking.env');
+  fs.writeFileSync(envFile, '# server env\nDB_FILE=' + mainFile + '\nOWNER_DB_FILE="' + ownerFile + '"\nOTHER=1\n');
+  const env = Object.assign({}, process.env, { ENV_FILE: envFile });
+  delete env.DB_FILE;
+  delete env.OWNER_DB_FILE;
+  const result = spawnSync(process.execPath, [path.join(__dirname, '..', 'server', 'backup.js')], { encoding: 'utf8', env });
+  assert.strictEqual(result.status, 0, result.stderr);
+  const date = new Date().toISOString().slice(0, 10);
+  assert.ok(fs.existsSync(path.join(root, 'backups', 'tezbooking-' + date + '.db')));
+  assert.ok(fs.existsSync(path.join(root, 'backups', 'owner-os-' + date + '.db')));
+});

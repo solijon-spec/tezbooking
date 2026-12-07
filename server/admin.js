@@ -111,7 +111,21 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
   async function jsonBody(req) {
     // CSRF'dan himoya: faqat JSON so'rovlar (oddiy forma bilan yuborib bo'lmaydi)
     if (!/^application\/json/i.test(req.headers['content-type'] || '')) return null;
-    try { return JSON.parse(await readBody(req)); } catch (e) { return null; }
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch (e) { return null; }
+    // Jurnal uchun: amal qaysi yozuvga (faqat identifikatorlar — parol, karta va boshqa qiymatlar yozilmaydi)
+    if (body && typeof body === 'object') {
+      req.auditTarget = ['id', 'agencyId', 'operatorId', 'login', 'ip', 'tariff', 'key']
+        .filter(k => typeof body[k] === 'string' || typeof body[k] === 'number')
+        .map(k => k + '=' + String(body[k]).slice(0, 60)).join(' ');
+    }
+    return body;
+  }
+  // Owner panel jurnali (server/db.js → admin_log): kirish, chiqish, noto'g'ri parol va har bir o'zgartiruvchi amal
+  function audit(req, action, ok, target) {
+    if (!db || typeof db.adminLog !== 'function') return;
+    try { db.adminLog({ ip: clientIp(req), action, target: target != null ? target : (req.auditTarget || ''), ok }); }
+    catch (e) { console.error('[admin] jurnalga yozilmadi:', e.message); }
   }
   const keyOf = (body) => (body && typeof body.key === 'string' && body.key.length <= 300 ? body.key : '');
 
@@ -129,15 +143,18 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
       if (!ok) {
         tries.get(ip).push(Date.now());
         if (shield) shield.report(ip, 'auth_fail', 'admin');
+        audit(req, 'login', false, '');
         return sendJson(res, 401, { error: 'bad_password' });
       }
       const tok = crypto.randomBytes(32).toString('hex');
       sessions.set(tok, Date.now() + SESSION_MS);
       res.setHeader('Set-Cookie', cookie(tok, SESSION_MS / 1000));
+      audit(req, 'login', true, '');
       return sendJson(res, 200, { ok: true });
     }
     if (route === '/logout') {
       const tok = tokenOf(req);
+      if (tok && sessions.has(tok)) audit(req, 'logout', true, '');
       if (tok) sessions.delete(tok);
       res.setHeader('Set-Cookie', cookie('', 0));
       return sendJson(res, 200, { ok: true });
@@ -149,6 +166,10 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
     }
 
     if (!authed(req)) return sendJson(res, 401, { error: 'unauthorized' });
+    // Har bir o'zgartiruvchi amal jurnalga: natija kodi bilan (javob yuborilgandan keyin)
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.on('finish', () => audit(req, req.method + ' ' + route.slice(0, 70), res.statusCode < 400));
+    }
 
     if (req.method === 'GET') {
       if (route === '/stats') {
@@ -192,7 +213,10 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
       }
       if (route === '/tariffs') return sendJson(res, 200, { tariffs: accounts.tariffs(false) });
       if (route === '/bookings') return sendJson(res, 200, { bookings: db.listAll(), today: today() });
-      if (route === '/security') return sendJson(res, 200, shield ? Object.assign(shield.view(), { you: clientIp(req) }) : { enabled: false, bans: [], events: [], watch: [] });
+      if (route === '/security') {
+        const journal = db && typeof db.adminLogList === 'function' ? db.adminLogList(200) : [];
+        return sendJson(res, 200, Object.assign(shield ? shield.view() : { enabled: false, bans: [], events: [], watch: [] }, { you: clientIp(req), audit: journal }));
+      }
       if (route === '/history') {
         const h = db.history(url.searchParams.get('id') || '');
         return h ? sendJson(res, 200, { events: h }) : sendJson(res, 404, { error: 'not_found' });

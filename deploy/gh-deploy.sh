@@ -103,6 +103,15 @@ if [ "$ok" != 1 ]; then
   exit 1
 fi
 
+# Kunlik baza zaxirasi (cron): baza manzillari aniq beriladi. Eski o'rnatishlarda bu qator env'siz edi va backup.js
+# server bazasini emas, $APP/data ichidagi faylni qidirardi — har deployda to'g'ri qator borligi tekshiriladi.
+CRON_FILE=${CRON_FILE:-/etc/cron.d/tezbooking-backup}
+cron_line="17 3 * * * tezbooking DB_FILE=$DATA/tezbooking.db OWNER_DB_FILE=$DATA/owner-os.db /usr/bin/node $APP/server/backup.js >> $DATA/backups/backup.log 2>&1"
+if [ -w "$(dirname "$CRON_FILE")" ] && ! grep -qxF "$cron_line" "$CRON_FILE" 2>/dev/null; then
+  { printf '%s\n' "$cron_line" > "$CRON_FILE" && chmod 644 "$CRON_FILE" && log "cron: kunlik zaxira qatori yangilandi ($CRON_FILE)"; } \
+    || log "DIQQAT: $CRON_FILE yozilmadi"
+fi
+
 # Eski gh-deploy zaxiralaridan faqat oxirgi KEEP_BACKUPS tasini qoldiramiz (boshqa zaxiralarga tegilmaydi).
 ls -1d "$BKROOT"/gh-deploy-* 2>/dev/null | sort | head -n -"$KEEP_BACKUPS" | xargs -r rm -rf
 
