@@ -311,7 +311,11 @@ function parseRows(op, js) {
     const cat = body.match(/data-cat-price="([\d.]+)"[\s\S]*?data-cat-currency="(\d+)"/);
     const conv = body.match(/data-converted-price-number="([\d.]+)"/);
     if (!hotelTd || (!cat && !conv)) continue;
-    const priceM = cat && cat[2] === '2' ? cat : conv;
+    // Operator ekranda ko'rsatgan narx (data-converted-price-number, so'ralgan valyutada) birinchi: agent operator saytida
+    // aynan shu raqamni ko'radi (2026-12-08: FlyKhiva data-cat-price=2491.7, ekranda va bizda bo'lishi kerak — 2 492 USD).
+    // data-cat-price faqat ko'rsatilgan narx bo'lmasa (eski sahifa).
+    const convCur = body.match(/data-converted-price-number="[\d.]+"[\s\S]*?data-currency="(\d+)"/);
+    const priceM = conv && (!convCur || convCur[1] === '2') ? conv : cat && cat[2] === '2' ? cat : null;
     if (!priceM) continue;
     // "Consul Hotel *** (Баку)", "Rixos 5* (Antalya)", "SAN MARINO HOTEL ** (Dubai (Deira))" — oxirgi qavs (ichma-ich ham) shahar
     let rest = text(hotelTd.html), city = '';
@@ -343,7 +347,7 @@ function parseRows(op, js) {
       dep: depM ? +depM[4] * 60 + +depM[5] : null, depDate: depM ? depM[3] + '-' + depM[2] + '-' + depM[1] : null,
       fromCode: route ? route[1] : '', toCode: route ? route[2] : '', checkIn: isoFromYmd(attr('checkin') || key('checkIn')), nights: +(attr('nights') || key('nights')),
       meal: mealCode(mealRaw), mealRaw, room, roomKey: key('roomKey'), mealKey: key('mealKey'),
-      // Narx operator yozganidek (sentlari bilan) — butun songa yaxlitlanmaydi (2026-12-06 audit)
+      // Narx operator ekranda ko'rsatganidek (2026-12-08; 2026-12-06..08 data-cat-price sentlari bilan olinardi)
       price: cents(parseFloat(priceM[1])), avail: availOf(body), seats: seatsOf(body),
       ...(cat && cat[2] !== '2' ? { opPrice: cents(parseFloat(cat[1])), opCurrency: CURRENCY_CODE[cat[2]] || cat[2] } : {})
     });

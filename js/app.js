@@ -34,7 +34,7 @@
   const BOARD_PAGE = 50;                               // "Operatorlar bo'yicha": ustunda dastlab nechta paket
   // Qidiruv yoki filtr o'zgarsa — turlar ro'yxati yana boshidan (birinchi sahifa) ko'rsatiladi
   const LIST_KEYS = ['tab', 'dests', 'date', 'nights', 'city', 'from', 'adults', 'childAges', 'rooms', 'ops', 'stars', 'meals', 'cities',
-    'onlyAvail', 'instant', 'withTicket', 'gdsOnly', 'noGds', 'maxPrice', 'hotelQuery', 'sort', 'groupBy'];
+    'onlyAvail', 'showSold', 'instant', 'withTicket', 'gdsOnly', 'noGds', 'maxPrice', 'hotelQuery', 'sort', 'groupBy'];
   const ALL_IDS = D.COUNTRIES.map(c => c.id);
   const today = dt.localToday();
 
@@ -92,12 +92,16 @@
     adults: 2, childAges: [], rooms: 1,
     ops: {}, stars: {}, meals: {}, cities: {},   // filtrlar: false = o'chirilgan
     onlyAvail: false, instant: false, maxPrice: null, hotelQuery: '',
+    // showSold — joyi qolmagan (stop-sale yoki reysda joy yo'q) paketlar ham ko'rinsin. Sukutda yashirin, operator saytidagi
+    // "no stop-sale" kabi (2026-12-08, owner qarori: 18-dek FlyKhiva'da tepada bron qilib bo'lmaydigan $2 650 turardi).
+    showSold: false,
     // Mehmonxona maydoni (yozib qidirish): yozilgan matn, ro'yxat ochiqmi, klaviaturada belgilangan qator
     hotelPick: '', hotelPickOpen: false, hotelPickIdx: 0,
     // paket filtrlari: chipta narxi ko'rsatilgan; gdsOnly — GDS'siz (charter) turlar yashirin; noGds — GDS paketlar yashirin.
-    // Saytga kirganda faqat GDS'siz (charter) paketlar (2026-12-05, owner qarori; 2026-12-02..05 hammasi ko'rinardi).
-    // GDS yashirilgani natijalar tepasida son bilan aytiladi; "GDS paketlar" belgilansa — ular ham chiqadi.
-    withTicket: false, gdsOnly: false, noGds: true,
+    // Saytga kirganda sotuvdagi hamma paketlar — charter ham, GDS ham, narx bo'yicha (2026-12-08, owner qarori: operator
+    // saytidagidek. 2026-12-05..08 GDS sukutda yashirin edi: charter joyi tugagan kunlarda eng arzon sotuvdagi tur ko'rinmasdi).
+    // "GDS paketlar" belgisi olinsa — GDS yashiriladi va bu natijalar tepasida son bilan aytiladi.
+    withTicket: false, gdsOnly: false, noGds: false,
     // Qayerdan uchish: oxirgi tanlangan shahar saqlanadi
     from: (D.FROM.some(f => f.id === store.get('from', 'tas')) ? store.get('from', 'tas') : 'tas'),
     booked: loadBooked(),         // shu firmaning bronlari: [{ key, title, at }] — qidiruvda ko'rinmaydi, sanalari qizil
@@ -327,6 +331,7 @@
   function passOffer(o, cap, ignoreNoGds) {
     if (state.ops[o.op.id] === false) return false;
     if (state.meals[o.meal] === false) return false;
+    if (!state.showSold && !bookable(o)) return false;          // joyi qolmaganlar — faqat "Joyi qolmaganlarni ham ko'rsatish" bilan
     if (state.onlyAvail && (!(o.avail === 'ok' || o.avail === 'few') || o.seats === 'none')) return false;
     if (state.instant && !o.instant) return false;
     // Paket filtrlari (faqat Turlar bo'limida): chipta narxi ko'rsatilgan / faqat GDS (muntazam reys) paketlar
@@ -1052,7 +1057,7 @@
       let cnt = 0, mn = Infinity;
       rows.forEach(r => {
         if (!hotelVisible(r.h)) return;
-        r.offers.forEach(x => { if (x.op.id !== o.id || (!isHotels() && state.noGds && x.gds)) return; cnt++; if (bookable(x)) mn = Math.min(mn, x.price); });
+        r.offers.forEach(x => { if (x.op.id !== o.id || (!isHotels() && state.noGds && x.gds) || (!state.showSold && !bookable(x))) return; cnt++; if (bookable(x)) mn = Math.min(mn, x.price); });
       });
       return { id: o.id, name: o.name, color: o.color, site: o.site, sys: o.sys, live: o.live || !!liveOps[o.id], cnt, on: state.ops[o.id] !== false,
         sub: staleOps[o.id] ? t('op_stale', { time: staleTime(staleOps[o.id]) }) + ' · ' + t('offers_n', { n: cnt })
@@ -1073,7 +1078,8 @@
     if (state.onlyAvail) active++;
     if (!isHotels() && state.withTicket) active++;
     if (!isHotels() && state.gdsOnly) active++;
-    if (!isHotels() && !state.noGds) active++;                 // sukut — GDS'siz; GDS paketlar qo'shilsa — faol filtr
+    if (!isHotels() && state.noGds) active++;                  // sukut — hammasi; GDS paketlar olib tashlansa — faol filtr
+    if (state.showSold) active++;
     if (state.instant) active++;
     if (state.maxPrice != null && cap < capMax) active++;
     if (hotelQuery) active++;
@@ -1604,6 +1610,7 @@
   <fieldset>
     <legend>${esc(t('f_more'))}</legend>
     ${check('onlyAvail', null, state.onlyAvail, esc(t('only_avail')), 'onlyAvail')}
+    ${check('showSold', null, state.showSold, esc(t('show_sold')), 'showSold')}
     ${check('instant', null, state.instant, esc(t('instant_only')), 'instant')}  </fieldset>
 </aside>`;
   }
@@ -2278,7 +2285,7 @@
       setState({ ops, maxPrice: null });
     },
     opsMore: () => setState({ opsMore: !state.opsMore }),
-    reset: () => setState({ ops: {}, stars: {}, meals: {}, cities: {}, onlyAvail: false, instant: false, withTicket: false, gdsOnly: false, noGds: true, maxPrice: null, hotelQuery: '', hotelFocus: '' }),
+    reset: () => setState({ ops: {}, stars: {}, meals: {}, cities: {}, onlyAvail: false, showSold: false, instant: false, withTicket: false, gdsOnly: false, noGds: false, maxPrice: null, hotelQuery: '', hotelFocus: '' }),
     showGds: () => setState({ noGds: false, maxPrice: null }),
     // Mehmonxona bo'yicha qidiruv: barcha operatorlarga shu mehmonxona nomi bilan yangi so'rov
     hotelFocus: (name) => {
@@ -2509,6 +2516,7 @@
     meal: (el) => setState({ meals: Object.assign({}, state.meals, { [el.dataset.arg]: el.checked }) }),
     city: (el) => setState({ cities: Object.assign({}, state.cities, { [el.dataset.arg]: el.checked }) }),
     onlyAvail: (el) => setState({ onlyAvail: el.checked }),
+    showSold: (el) => setState({ showSold: el.checked }),
     withTicket: (el) => setState({ withTicket: el.checked, maxPrice: null }),
     gdsOnly: (el) => setState({ gdsOnly: el.checked, noGds: false, maxPrice: null }),
     // Paket turi: sukut bo'yicha faqat "Charter" (GDS'siz) belgilangan; "GDS paketlar" belgilansa — GDS'lilar ham. Birini olib tashlasa — faqat ikkinchisi qoladi;

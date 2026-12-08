@@ -61,7 +61,7 @@
       filters: "Filtrlar", reset: "Tozalash", f_hotel_search: "Mehmonxona qidirish", hotel_search_ph: "Nomi, shahar yoki davlat…",
       f_ops: "Turoperatorlar", f_price: "Narx chegarasi", upto: "{p} gacha",
       f_stars: "Mehmonxona yulduzi", f_meals: "Ovqatlanish", f_city: "Shahar / kurort", f_more: "Qo'shimcha",
-      only_avail: "Faqat joy borlari", instant_only: "Darhol tasdiqlanadiganlar", hide_stop: "Sotuvi to'xtaganlarni yashirish",
+      only_avail: "Faqat joy borlari", show_sold: "Joyi qolmaganlarni ham ko'rsatish",instant_only: "Darhol tasdiqlanadiganlar", hide_stop: "Sotuvi to'xtaganlarni yashirish",
       filters_btn: "Filtrlar",
 
       countries_n: "{n} ta davlat", hotels_n: "{n} ta mehmonxona", offers_n: "{n} ta taklif", ops_from: "{n} ta operatordan",
@@ -305,7 +305,7 @@
       filters: "Фильтры", reset: "Сбросить", f_hotel_search: "Поиск отеля", hotel_search_ph: "Название, город или страна…",
       f_ops: "Туроператоры", f_price: "Цена до", upto: "до {p}",
       f_stars: "Звёздность отеля", f_meals: "Питание", f_city: "Город / курорт", f_more: "Дополнительно",
-      only_avail: "Только с местами", instant_only: "С мгновенным подтверждением", hide_stop: "Скрыть стоп-продажи",
+      only_avail: "Только с местами", show_sold: "Показывать и без мест",instant_only: "С мгновенным подтверждением", hide_stop: "Скрыть стоп-продажи",
       filters_btn: "Фильтры",
 
       countries_n: ["{n} страна", "{n} страны", "{n} стран"],
@@ -549,7 +549,7 @@
       filters: "Filters", reset: "Reset", f_hotel_search: "Search hotels", hotel_search_ph: "Name, city or country…",
       f_ops: "Tour operators", f_price: "Max price", upto: "up to {p}",
       f_stars: "Hotel stars", f_meals: "Meals", f_city: "City / resort", f_more: "More",
-      only_avail: "Available only", instant_only: "Instant confirmation only", hide_stop: "Hide stop-sale",
+      only_avail: "Available only", show_sold: "Show sold-out too",instant_only: "Instant confirmation only", hide_stop: "Hide stop-sale",
       filters_btn: "Filters",
 
       countries_n: ["{n} country", "{n} countries"], hotels_n: ["{n} hotel", "{n} hotels"],
