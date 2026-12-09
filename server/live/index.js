@@ -31,7 +31,9 @@ const { runBackground } = require('./bg');
 // javob bermasa — "eski natija" sifatida baribir ko'rsatiladi.
 // 2: ±3 kun oynasi qo'shni kunlar bo'yicha alohida (2026-12-06). Oldingi natijalarda tanlangan kundan keyingi kunlar
 //    yo'q edi (BAA 13-dek: FUN&SUN, Kazunion — 14–16-dek; FUN&SUN saytida 14-dek $1 132), ular esa 1–6 soat bazadan berilardi.
-const DATA_V = 2;
+// 3: aniq narx (kasr bilan), tarif/"6+1"/jo'nash sanasi bo'yicha alohida paketlar, narxsiz qatorlar (2026-12-09). 2-avlod
+//    natijalarida narx yaxlitlangan va tariflar bitta kalitga tushardi — deploy'dan keyin ular bazadan yangi deb berilardi.
+const DATA_V = 3;
 const INCOMPLETE_FRESH_MS = 10 * 60000;
 const currentGen = (g) => !!g && g.v === DATA_V;
 
