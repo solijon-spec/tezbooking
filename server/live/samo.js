@@ -310,13 +310,12 @@ function parseRows(op, js) {
     // Oldin bunday qatorlar tashlab yuborilardi va shu operatorlarning butun Turkiyasi ko'rinmasdi.
     const cat = body.match(/data-cat-price="([\d.]+)"[\s\S]*?data-cat-currency="(\d+)"/);
     const conv = body.match(/data-converted-price-number="([\d.]+)"/);
-    if (!hotelTd || (!cat && !conv)) continue;
-    // Operator ekranda ko'rsatgan narx (data-converted-price-number, so'ralgan valyutada) birinchi: agent operator saytida
-    // aynan shu raqamni ko'radi (2026-12-08: FlyKhiva data-cat-price=2491.7, ekranda va bizda bo'lishi kerak — 2 492 USD).
-    // data-cat-price faqat ko'rsatilgan narx bo'lmasa (eski sahifa).
-    const convCur = body.match(/data-converted-price-number="[\d.]+"[\s\S]*?data-currency="(\d+)"/);
-    const priceM = conv && (!convCur || convCur[1] === '2') ? conv : cat && cat[2] === '2' ? cat : null;
-    if (!priceM) continue;
+    if (!hotelTd) continue;
+    // Narx — operator qaytargan jami summa aynan (kasri bilan): data-cat-price. USD bo'lmasa (EUR) — saralash va mijoz narxi uchun
+    // operatorning o'zi o'girgan USD (data-converted-price-number), asl summa va valyuta opPrice/opCurrency da saqlanadi.
+    // (2026-12-08: bir kun ekrandagi yaxlit raqam olingan edi — 2491.7 o'rniga 2492; endi yana aynan summa.)
+    // Narx umuman bo'lmasa — qator tashlanmaydi: price null ("Narx mavjud emas"), boshqa paket narxi qo'yilmaydi.
+    const priceM = cat && cat[2] === '2' ? cat : conv;
     // "Consul Hotel *** (Баку)", "Rixos 5* (Antalya)", "SAN MARINO HOTEL ** (Dubai (Deira))" — oxirgi qavs (ichma-ich ham) shahar
     let rest = text(hotelTd.html), city = '';
     if (rest.endsWith(')')) {
@@ -346,10 +345,14 @@ function parseRows(op, js) {
       tour, gds: /\bfreight-external\b/.test(cls) || GDS_RE.test(tour) || /\bGDS\b/.test(info),
       dep: depM ? +depM[4] * 60 + +depM[5] : null, depDate: depM ? depM[3] + '-' + depM[2] + '-' + depM[1] : null,
       fromCode: route ? route[1] : '', toCode: route ? route[2] : '', checkIn: isoFromYmd(attr('checkin') || key('checkIn')), nights: +(attr('nights') || key('nights')),
+      // Mehmonxonadagi tunlar (SAMO hnights): "6+1" paketda nights 7, hnights 6 — 7 kechalik paket bilan aralashmasin
+      hotelNights: +(attr('hnights') || key('hnights')) || null,
+      // Operatorning tarif (SPO) va tur dasturi ID'lari, yo'lovchi tarkibi — paketni ajratish uchun
+      // (2026-12-08 da FlyKhiva qatorida ko'rilgan: "tourKey-231 spoKey-175433 ... adult-2 child-0"). Alohida taklif ID'si SAMO'da yo'q.
+      tariff: key('spoKey'), tourKey: key('tourKey'), pax: key('adult') ? key('adult') + '+' + (key('child') || '0') : '',
       meal: mealCode(mealRaw), mealRaw, room, roomKey: key('roomKey'), mealKey: key('mealKey'),
-      // Narx operator ekranda ko'rsatganidek (2026-12-08; 2026-12-06..08 data-cat-price sentlari bilan olinardi)
-      price: cents(parseFloat(priceM[1])), avail: availOf(body), seats: seatsOf(body),
-      ...(cat && cat[2] !== '2' ? { opPrice: cents(parseFloat(cat[1])), opCurrency: CURRENCY_CODE[cat[2]] || cat[2] } : {})
+      price: priceM ? cents(parseFloat(priceM[1])) : null, avail: availOf(body), seats: seatsOf(body),
+      ...(priceM && cat && cat[2] !== '2' ? { opPrice: cents(parseFloat(cat[1])), opCurrency: CURRENCY_CODE[cat[2]] || cat[2] } : {})
     });
   }
   return out;
@@ -365,7 +368,7 @@ const MORE_PAGES = Math.max(1, Math.min(20, Number(process.env.LIVE_MORE_PAGES) 
 const PAGE_BATCH = 3;                 // bitta operatorga bir vaqtda ko'pi bilan shuncha sahifa so'rovi
 const BIG_PAGE = 500;                 // sahifasi shundan katta bo'lsa (FS Travel) — bir martada bitta sahifa
 const cents = (n) => Math.round(n * 100) / 100;
-const rowKey = (r) => [r.hotelKey, r.checkIn, r.nights, r.roomKey, r.mealKey, r.tour, r.price].join('|');
+const rowKey = (r) => [r.hotelKey, r.checkIn, r.nights, r.hotelNights, r.roomKey, r.mealKey, r.tour, r.tourKey, r.tariff, r.pax, r.depDate, r.dep, r.price].join('|');
 // Sahifalagich: <span class="page" data-page="13"> — joriy sahifadan keyingisi bormi
 const hasNextPage = (html, page) => [...html.matchAll(/data-page="(\d+)"/g)].some(m => +m[1] > page);
 const PAGE_SIZE = new Map();
@@ -512,6 +515,21 @@ async function search(op, q) {
     };
     const deadline = started + TIMEOUT - 12000;
     const page = Math.max(1, q.page || 1);
+    // Jo'nash oralig'i (q.dateTo): SAMO filtri mehmonxonaga KIRISH sanasi (CHECKIN), jo'nash emas — tunda uchadigan reysda
+    // kirish ertasi kuni bo'ladi. Shuning uchun kirish [date .. dateTo+1] so'raladi va paket jo'nash sanasi (reys sanasi;
+    // yo'q bo'lsa kirish sanasi) bo'yicha [date .. dateTo] ga filtrlanadi. Sahifalar vaqtida kelmasa — natija qisman.
+    if (q.dateTo) {
+      const res = await pages(op, qsFor(q.date < tomorrow ? tomorrow : q.date, shift(q.dateTo, 1)), page,
+        pageCount(op.id, page > 1 ? MORE_PAGES : MAX_PAGES), ctl.signal, deadline);
+      if (res.closed) return { offers: [], note: 'closed' };
+      const offers = res.rows.filter(o => {
+        const day = o.depDate || o.checkIn;
+        return day >= q.date && day <= q.dateTo && o.nights === q.nights
+          && (!matchHotel || matchHotel(o.hotel)) && (!cityByName || cityByName(o.city) || cityByName(o.hotel));
+      });
+      return { offers, note: offers.length ? '' : 'empty', more: !!res.more, next: res.next, cityApplied: !!towns,
+        incomplete: !!res.incomplete };   // more — "Operatordan yana yuklash" (page = next, o'sha oraliq bilan)
+    }
     // Tanlangan kun — alohida so'rov va to'liq (eng arzonidan boshlab sahifalar). Oldin ±3 kun bitta so'rovda edi:
     // narx bo'yicha saralangan 5 sahifaning faqat ~1/7 qismi tanlangan kunga tushardi (Easybooking: 2370 tadan 19 tasi).
     const dayOk = q.date >= tomorrow;

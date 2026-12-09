@@ -108,6 +108,11 @@ function toAgentOffer(o, parameters, sourceUrl) {
     nights: o.nights,
     adults: parameters.adults,
     children: (parameters.childrenAges || []).length,
+    childAges: (parameters.childrenAges || []).slice(),
+    // Paket kimligi: tarif (SAMO spoKey), operator taklif/paket ID'si, mehmonxona tunlari ("6+1")
+    tariff: o.tariff || undefined,
+    packageId: o.offerId || o.tourKey || undefined,
+    hotelNights: Number.isInteger(o.hotelNights) ? o.hotelNights : undefined,
     availability: soldOut(o) ? 'sold_out' : AVAILABILITY[o.avail] || 'unknown',
     seatAvailability: SEAT_AVAILABILITY[o.seats] || 'unknown',
     flightIncluded: true,               // tur paket qidiruvi (search_tour): parvoz paket ichida
@@ -208,6 +213,10 @@ function registerLiveWorkers({ live, service, workers, maxOffers = MAX_OFFERS, u
         let result = await live.searchOne('tours', liveId, searchParams);
         reportAuth(siteId, liveId);
         if (context.signal.aborted) throw workerError('worker_aborted');
+        // Operator CAPTCHA / inson tekshiruvini so'radi (yoki shu tekshiruv sabab pauzada): faqat shu operatorning ishi to'xtaydi,
+        // xodimga topshiriladi (scheduler -> service.requireManualAction). Eski (stale) paketlar "topildi" deb berilmaydi,
+        // "tur topilmadi" ham deyilmaydi; avtomatik qayta urinish yo'q.
+        if (result.error === 'verification_required') throw workerError('verification_required');
         if (result.status === 'error' || result.status === 'busy') throw workerError(result.error || 'upstream_unavailable');
         // Operator hozir bloklagan / javob bermagan — oxirgi olingan paketlar (24 soat ichida) beriladi, jurnalda belgilanadi
         if (result.stale) context.log('stale_data', { ageMin: Math.round((now() - (result.staleAt || now())) / 60000), reason: String(result.error || '').slice(0, 40) });

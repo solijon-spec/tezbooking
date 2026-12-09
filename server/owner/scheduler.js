@@ -51,6 +51,12 @@ function createScheduler({ service, workers, pollMs = 500, timeoutMs = null }) {
         return;
       }
       if (result.kind === 'error') {
+        // CAPTCHA / inson tekshiruvi: qayta urinish navbatiga qo'yilmaydi — xodimga topshiriladi (faqat shu operator)
+        if (!entry.timedOut && !entry.controller.signal.aborted && safeErrorCode(result.error) === 'verification_required'
+          && typeof service.requireManualAction === 'function') {
+          service.requireManualAction(executionId, 'verification_required');
+          return;
+        }
         service.failExecution(executionId,
           entry.timedOut ? 'worker_timeout' : entry.controller.signal.aborted ? 'worker_aborted' : safeErrorCode(result.error), true);
         return;

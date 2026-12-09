@@ -164,7 +164,10 @@ function parseItems(op, j) {
   for (const item of j.Items || []) {
     const hs = (item.HotelServices || []).find(h => h.IsMainHotel) || (item.HotelServices || [])[0];
     const currency = currencies[item.CurrencyId];
-    if (!hs || !currency || currency.co !== 'USD' || !(item.Price > 0)) continue;
+    // So'rov USD da (PaymentCurrencyId=37). Boshqa valyutadagi qator — shu paketning nusxasi (so'mda), olinmaydi.
+    // Narxi yo'q qator tashlanmaydi: price null — saytda "Narx mavjud emas"
+    const priced = Number(item.Price) > 0;
+    if (!hs || (priced && (!currency || currency.co !== 'USD'))) continue;
     const name = names[hs.HotelId];
     if (!name) continue;
     const hotel = hotels[hs.HotelId] || {};
@@ -183,11 +186,14 @@ function parseItems(op, j) {
       depDate: first ? String(first.DepartureDateTime).slice(0, 10) : null,
       fromCode: first && airports[first.DepartureAirportId] ? airports[first.DepartureAirportId].Code : '',
       toCode: last && airports[last.ArrivalAirportId] ? airports[last.ArrivalAirportId].Code : '',
-      checkIn: String(hs.CheckInDate || '').slice(0, 10), nights: hs.DurationInNights || item.Duration,
+      // Paket tunlari (Duration) va mehmonxona tunlari (DurationInNights) alohida: "6+1" paket 7 kechalik bilan birlashmasin
+      checkIn: String(hs.CheckInDate || '').slice(0, 10), nights: item.Duration || hs.DurationInNights,
+      hotelNights: hs.DurationInNights || null, tourKey: item.PackageId != null ? String(item.PackageId) : '',
       meal: mealCode(meal.Code || names[hs.MealId] || ''), mealRaw: meal.Code || names[hs.MealId] || '',
       room: [names[hs.RoomCategoryId], hs.Accommodation].filter(Boolean).join(' / '),
       roomKey: String(hs.RoomCategoryId || ''), mealKey: String(hs.MealId || ''),
-      price: Math.round(item.Price), avail: HOTEL_AVAIL[hs.Availability] || 'req', seats: seatsOf(flights)
+      // Narx — operator qaytargan jami summa aynan (sentgacha; 2026-12-08 gacha butun songa yaxlitlanardi: 1510.26 -> 1510)
+      price: priced ? Math.round(Number(item.Price) * 100) / 100 : null, avail: HOTEL_AVAIL[hs.Availability] || 'req', seats: seatsOf(flights)
     });
   }
   return out;
@@ -209,8 +215,10 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
     if (!direction) return { offers: [], note: 'no_country' };
     const tomorrow = shiftIso(new Date().toISOString().slice(0, 10), 1);
     const w = q.window || 0;
-    const beg = shiftIso(q.date, -w) < tomorrow ? tomorrow : shiftIso(q.date, -w);
-    const end = shiftIso(q.date, w);
+    // Jo'nash oralig'i (q.dateTo) — oraliqning har kuni to'liq (qo'shni kun emas); aks holda tanlangan kun ± window.
+    // Pegas DepartureDates — REYS (jo'nash) sanasi, shuning uchun filtr ham jo'nash sanasi bo'yicha (pastda).
+    const beg = q.dateTo ? (q.date < tomorrow ? tomorrow : q.date) : (shiftIso(q.date, -w) < tomorrow ? tomorrow : shiftIso(q.date, -w));
+    const end = q.dateTo || shiftIso(q.date, w);
     const dates = [];
     for (let d = beg; d <= end; d = shiftIso(d, 1)) dates.push(d + 'T00:00:00');
     const matchHotel = q.hotel ? hotelMatcher(q.hotel) : null;
@@ -259,16 +267,23 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
     //    boshlanmaydi (Pegas sekin javob bergan kunlarda butun qidiruv vaqtga sig'may qolmasin — tanlangan kun natijasi muhimroq).
     await oneDay(selected, Infinity);
     let next = 0;
+    // Oraliq qidiruvida oraliqning har kuni asosiy natija — kesilmaydi (NEIGHBOR_MAX faqat "yaqin kunlar" uchun)
+    const neighborLimit = q.dateTo ? Infinity : NEIGHBOR_MAX;
     await Promise.all(Array.from({ length: Math.min(NEIGHBOR_PARALLEL, neighbors.length) }, async () => {
-      while (next < neighbors.length && Date.now() - started < DAYS_BUDGET_MS) await oneDay(neighbors[next++], NEIGHBOR_MAX);
+      while (next < neighbors.length && Date.now() - started < DAYS_BUDGET_MS) await oneDay(neighbors[next++], neighborLimit);
     }));
+    // Vaqt yetmay so'ralmagan oraliq kunlari — natija qisman (hammasi deb ko'rsatilmaydi)
+    const skipped = q.dateTo && next < neighbors.length;
     // Xato bergan kunlar — eski usulda bitta so'rov (faqat charter, bir nechta kun bilan ishlaydi)
     if (failed.length) {
       try { offers.push(...parseItems(op, await call(op, '/PackageSearch/Search', body(failed, false), signal, fetchImpl))); }
       catch (error) { if (!offers.length) throw error; }
     }
-    const result = offers.filter(o => o.checkIn >= beg && o.checkIn <= end && o.nights === q.nights && (!matchHotel || matchHotel(o.hotel)));
-    return { offers: result, note: result.length ? '' : 'empty', cityApplied: !!place };
+    // Jo'nash (reys) sanasi bo'yicha; reys ma'lumoti yo'q bo'lsa — mehmonxonaga kirish sanasi. Oldin faqat kirish sanasi
+    // bo'yicha edi: tungi reysda (jo'nash 18, kirish 19) tanlangan kunning paketi tashlab yuborilardi.
+    const result = offers.filter(o => { const day = o.depDate || o.checkIn;
+      return day >= beg && day <= end && o.nights === q.nights && (!matchHotel || matchHotel(o.hotel)); });
+    return { offers: result, note: result.length ? '' : 'empty', cityApplied: !!place, incomplete: !!skipped || failed.length > 0 };   // xato bergan kunlar faqat charter bilan — qisman
   } finally { clearTimeout(timer); }
 }
 

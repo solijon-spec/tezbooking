@@ -3,6 +3,11 @@
 const { createRateLimiter } = require('../live/limits');
 
 const PREFIX = '/api/owner';
+// Nazorat va qo'lda tasdiqlash amallari: faqat vakolatli xodim. Owner (owner paroli) va admin sessiyasi — vakolatli;
+// boshqa rol (masalan, faqat ko'ruvchi) — 403. Rol berilmagan sessiya — owner (createOwnerAuth).
+const STAFF_ROLES = new Set(['owner', 'admin']);
+const canManage = (owner) => !!owner && STAFF_ROLES.has(owner.role || 'owner');
+const actorOf = (owner) => String((owner && (owner.email || owner.role)) || 'unknown');
 
 function sameOrigin(req) {
   const origin = req.headers.origin;
@@ -130,7 +135,25 @@ function createOwnerApi({ service, auth, sendJson, readBody, clientIp, agent = n
       if (route === '/logs') return jsonResponse(res, 200, { logs: service.listLogs(url.searchParams.get('limit')) });
       if (route === '/settings') return jsonResponse(res, 200, { settings: service.settings() });
 
-      let match = route.match(/^\/searches\/([a-f0-9-]+)$/i);
+      // Qidiruv bo'yicha operatorlar nazorati va qo'lda tekshiruv topshiriqlari — faqat vakolatli xodim
+      if (route === '/manual-checks' || /^\/searches\/[a-f0-9-]+\/(operators|audit)$/i.test(route) || route === '/audit') {
+        if (!canManage(owner)) return jsonResponse(res, 403, { error: 'forbidden' });
+      }
+      if (route === '/manual-checks') {
+        const status = url.searchParams.get('status');
+        return jsonResponse(res, 200, { checks: service.listManualChecks({
+          status: ['pending', 'resuming', 'manual_check', 'cancelled', 'superseded'].includes(status) ? status : null,
+          limit: url.searchParams.get('limit') }) });
+      }
+      if (route === '/audit') return jsonResponse(res, 200, { audit: service.listAudit(null, url.searchParams.get('limit')) });
+      let match = route.match(/^\/searches\/([a-f0-9-]+)\/operators$/i);
+      if (match) {
+        const view = service.taskOperators(match[1]);
+        return view ? jsonResponse(res, 200, view) : jsonResponse(res, 404, { error: 'not_found' });
+      }
+      match = route.match(/^\/searches\/([a-f0-9-]+)\/audit$/i);
+      if (match) return jsonResponse(res, 200, { audit: service.listAudit(match[1], url.searchParams.get('limit')) });
+      match = route.match(/^\/searches\/([a-f0-9-]+)$/i);
       if (match) {
         const task = service.getTask(match[1]);
         return task ? jsonResponse(res, 200, { task }) : jsonResponse(res, 404, { error: 'not_found' });
@@ -176,6 +199,27 @@ function createOwnerApi({ service, auth, sendJson, readBody, clientIp, agent = n
       const task = scheduler ? scheduler.cancelTask(match[1]) : service.cancelTask(match[1]);
       return task ? jsonResponse(res, 200, { task }) : jsonResponse(res, 409, { error: 'invalid_task_transition' });
     }
+    // Qo'lda tekshiruv: ochish (faqat operatorning rasmiy sahifa manzili qaytadi), tasdiqlash, bekor qilish
+    match = route.match(/^\/manual-checks\/([a-f0-9-]+)\/(open|confirm|cancel)$/i);
+    if (match && method === 'POST') {
+      if (!canManage(owner)) return jsonResponse(res, 403, { error: 'forbidden' });
+      const actor = actorOf(owner);
+      const action = match[2].toLowerCase();
+      const result = action === 'open' ? service.openManualCheck(match[1], actor)
+        : action === 'confirm' ? service.confirmManualCheck(match[1], actor)
+          : service.cancelManualCheck(match[1], actor);
+      if (!result) return jsonResponse(res, 404, { error: 'not_found' });
+      if (result.error) return jsonResponse(res, 409, result);
+      if (action === 'confirm' && result.resumed && scheduler && typeof scheduler.wake === 'function') scheduler.wake();
+      return jsonResponse(res, 200, result);
+    }
+    // Narx tasdig'i: operatorning aynan shu paket uchun javobi (summa, valyuta, sana, xona, tunlar, tarif, yo'lovchilar)
+    match = route.match(/^\/offers\/([a-f0-9-]+)\/price-check$/i);
+    if (match && method === 'POST') {
+      if (!canManage(owner)) return jsonResponse(res, 403, { error: 'forbidden' });
+      const result = service.confirmOfferPrice(match[1], body.quote, actorOf(owner));
+      return result ? jsonResponse(res, 200, result) : jsonResponse(res, 404, { error: 'not_found' });
+    }
     match = route.match(/^\/alerts\/([a-f0-9-]+)\/resolve$/i);
     if (match && method === 'POST') {
       return service.resolveAlert(match[1]) ? jsonResponse(res, 200, { ok: true }) : jsonResponse(res, 404, { error: 'not_found' });
@@ -208,4 +252,4 @@ function createOwnerApi({ service, auth, sendJson, readBody, clientIp, agent = n
   };
 }
 
-module.exports = { createOwnerApi, sameOrigin };
+module.exports = { createOwnerApi, sameOrigin, canManage };

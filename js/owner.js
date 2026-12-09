@@ -65,7 +65,10 @@
         llm_key_missing: 'The configured Main Agent provider needs an API key in server environment settings.',
         llm_provider_invalid: 'The configured Main Agent provider is not supported.',
         llm_provider_error: 'The configured language provider could not complete the request.',
-        llm_timeout: 'The configured language provider timed out.'
+        llm_timeout: 'The configured language provider timed out.',
+        forbidden: 'Only authorised staff can do this.',
+        check_stale: 'This check is out of date (a newer attempt or a cancelled search); nothing was resumed.',
+        check_not_pending: 'This check is already resolved.'
       };
       throw new Error(messages[result.error] || 'The request could not be completed.');
     }
@@ -217,7 +220,47 @@
         <article class="card"><div class="card-head"><div><h2>Results comparison</h2><p>${state.selectedTask ? 'Recorded offers for the selected task' : 'Select a task to inspect its results'}</p></div></div>
           ${renderComparison(data.comparison)}
         </article>
-      </div>`;
+      </div>
+      ${state.selectedTask ? renderTaskOperators(data.taskOperators) : ''}`;
+  }
+  // Shu qidiruvdagi operatorlar (boshqa qidiruvlarning holati aralashtirilmaydi) va qo'lda tekshiruv topshiriqlari
+  const OP_STATES = {
+    queued: ['Queued', 'pending'], searching: ['Searching', 'blue'], found: ['Packages found', 'ready'],
+    no_tours: ['No tours found', 'pending'], timeout: ['Timed out', 'error'], error: ['Error', 'error'],
+    manual_required: ['Manual verification needed', 'error'], manual_check: ['Checked manually', 'pending'],
+    manual_cancelled: ['Manual check cancelled', 'pending'], cancelled: ['Cancelled', 'pending']
+  };
+  function stateTag(code) {
+    const [label, kind] = OP_STATES[code] || [code, 'pending'];
+    return `<span class="tag tag-${kind}">${escapeHtml(label)}</span>`;
+  }
+  function duration(ms) {
+    if (!Number.isFinite(ms) || ms < 0) return '—';
+    return ms < 1000 ? ms + ' ms' : ms < 60000 ? (ms / 1000).toFixed(1) + ' s' : Math.floor(ms / 60000) + ' min ' + Math.round((ms % 60000) / 1000) + ' s';
+  }
+  function renderTaskOperators(view) {
+    if (view && view.error === 'forbidden') return `<article class="card" style="margin-top:14px">${empty('Operator monitor', 'Only authorised staff can see operator states and manual checks.')}</article>`;
+    const ops = (view && view.operators) || [];
+    return `<article class="card" style="margin-top:14px"><div class="card-head"><div><h2>Operators in this search</h2><p>Search ${escapeHtml(String(state.selectedTask).slice(0, 8))} · states of this search only. "Packages found" is not a price confirmation.</p></div></div>
+      ${ops.length ? `<div class="table-wrap"><table><thead><tr><th>Operator</th><th>State</th><th>Duration</th><th>Last attempt</th><th>Packages / prices verified</th><th>Reason</th><th>Action</th></tr></thead><tbody>${ops.map(op => {
+        const check = op.manualCheck;
+        const actions = check && check.status === 'pending'
+          ? `${op.officialUrl ? `<a class="button button-small" href="${escapeHtml(op.officialUrl)}" target="_blank" rel="noopener noreferrer" data-open-check="${escapeHtml(check.id)}">Open operator page</a>` : ''}
+             <button type="button" class="button button-small" data-confirm-check="${escapeHtml(check.id)}">Check done</button>
+             <button type="button" class="button button-small" data-cancel-check="${escapeHtml(check.id)}">Cancel</button>
+             <small>${check.resumeAllowed ? 'Operator permits resume: this operator is searched once more after confirmation.' : 'No operator permission to resume: stays for manual checking.'}</small>`
+          : check && check.status === 'manual_check'
+            ? `<button type="button" class="button button-small" data-cancel-check="${escapeHtml(check.id)}">Cancel</button>`
+            : '—';
+        return `<tr><td><strong>${escapeHtml(op.name)}</strong><small>attempts: ${escapeHtml(op.attempts)}</small></td><td>${stateTag(op.state)}</td><td>${escapeHtml(duration(op.durationMs))}</td><td>${escapeHtml(formatDate(op.lastAttemptAt))}</td><td>${escapeHtml(op.offersFound)} / ${escapeHtml(op.pricesVerified)}</td><td>${escapeHtml(op.error || '—')}</td><td>${actions}</td></tr>`;
+      }).join('')}</tbody></table></div>` : empty('No operators', 'This search has no operator executions.')}
+      <p class="form-hint">The system never solves a CAPTCHA, bypasses protection, or copies cookies or tokens. Staff complete the check on the operator's official page themselves.</p>
+    </article>`;
+  }
+  async function loadTaskOperators() {
+    if (!state.selectedTask || !state.data) return;
+    try { state.data.taskOperators = await request(`/searches/${encodeURIComponent(state.selectedTask)}/operators`); }
+    catch (error) { state.data.taskOperators = { error: /authorised|forbidden/i.test(error.message) ? 'forbidden' : 'error' }; }
   }
   function renderComparison(comparison) {
     if (!state.selectedTask) return empty('Select a search task', 'Verified offer groups will appear here when available.');
@@ -285,6 +328,7 @@
       if (state.selectedTask && state.view === 'history') {
         try { state.data.comparison = await request(`/searches/${encodeURIComponent(state.selectedTask)}/offers`); }
         catch (error) { state.data.comparison = { comparison: [] }; }
+        await loadTaskOperators();
       }
       render();
       if (!quiet) showNotice('Dashboard data refreshed.');
@@ -327,7 +371,30 @@
       state.selectedTask = task.dataset.task;
       try { state.data.comparison = await request(`/searches/${encodeURIComponent(state.selectedTask)}/offers`); }
       catch (error) { showNotice(error.message, true); }
+      await loadTaskOperators();
       setView('history');
+      return;
+    }
+    // Qo'lda tekshiruv: havola operatorning rasmiy sahifasini yangi oynada ochadi (brauzerning o'zi); server faqat auditga yozadi
+    const openCheck = event.target.closest('[data-open-check]');
+    if (openCheck) {
+      request(`/manual-checks/${encodeURIComponent(openCheck.dataset.openCheck)}/open`, { method: 'POST', body: '{}', keepalive: true })
+        .catch(error => showNotice(error.message, true));
+      return;
+    }
+    const checkAction = event.target.closest('[data-confirm-check], [data-cancel-check]');
+    if (checkAction) {
+      const confirmId = checkAction.dataset.confirmCheck;
+      const id = confirmId || checkAction.dataset.cancelCheck;
+      if (!confirmId && !window.confirm('Cancel this manual operator check?')) return;
+      checkAction.disabled = true;          // ikki marta bosish — server ham faqat bitta tasdiqni qabul qiladi
+      try {
+        const result = await request(`/manual-checks/${encodeURIComponent(id)}/${confirmId ? 'confirm' : 'cancel'}`, { method: 'POST', body: '{}' });
+        await loadData(true);
+        showNotice(result.duplicate ? 'Already handled; nothing new was started.'
+          : confirmId ? (result.resumed ? 'Confirmed: this operator search was queued once more.' : 'Confirmed: the operator stays in manual checking.')
+            : 'Manual check cancelled.');
+      } catch (error) { checkAction.disabled = false; showNotice(error.message, true); }
       return;
     }
     const resolve = event.target.closest('[data-resolve-alert]');

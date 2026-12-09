@@ -7,6 +7,7 @@ const { COUNTRY_RU } = require('../live/samo');
 const { validDate, FROM_IDS } = require('../live/validation');
 const { INITIAL_SETTINGS, initialSites } = require('./registry');
 const { normalizeOffer, compareOffers } = require('./normalize');
+const { matchQuote } = require('./price-check');
 const { TASK_TRANSITIONS, EXECUTION_TRANSITIONS, canTransition } = require('./state');
 
 const CURRENCIES = new Set(['USD', 'EUR', 'UZS']);
@@ -86,7 +87,9 @@ function validateSearchParameters(input, now = Date.now()) {
   };
 }
 
-function createOwnerService({ db, now = Date.now, emit = () => {} }) {
+// resumeAllowed(websiteId) — operator qo'lda tekshiruvdan keyin avtomatik qidiruvni davom ettirishga RUXSAT bergan integratsiyami
+// (sukutda hech biri: ish "Qo'lda tekshiriladi" holatida qoladi). Server: OWNER_MANUAL_RESUME_OPS (vergul bilan id'lar).
+function createOwnerService({ db, now = Date.now, emit = () => {}, resumeAllowed = () => false }) {
   const raw = db.raw;
   const run = (sql, ...args) => raw.prepare(sql).run(...args);
   const get = (sql, ...args) => raw.prepare(sql).get(...args);
@@ -674,6 +677,7 @@ function createOwnerService({ db, now = Date.now, emit = () => {} }) {
     transaction(() => {
       const activeExecutions = all("SELECT id, task_id, website_id, attempts FROM worker_executions WHERE task_id = ? AND status IN ('blocked', 'queued', 'running')", id);
       run("UPDATE search_tasks SET status = 'cancelled', error_code = NULL, finished_at = ? WHERE id = ?", now(), id);
+      run("UPDATE manual_checks SET status = 'cancelled', resolved_at = ?, resolved_by = 'task_cancel' WHERE task_id = ? AND status IN ('pending', 'manual_check')", now(), id);
       run("UPDATE worker_executions SET status = 'cancelled', error_code = NULL, lease_until = NULL, finished_at = ? WHERE task_id = ? AND status IN ('blocked', 'queued', 'running')", now(), id);
       activeExecutions.forEach(execution => {
         executionEvent(execution.id, execution.task_id, execution.attempts, 'cancelled', 'Worker execution cancelled by Owner.');
@@ -812,7 +816,209 @@ function createOwnerService({ db, now = Date.now, emit = () => {} }) {
     return offer;
   }
 
+  // ---------- Nazorat va qo'lda tekshiruv (CAPTCHA) ----------
+  // Audit: faqat id'lar, amal, holat, xodim (email yoki 'admin') va vaqt. Parol/token/cookie/mijoz ma'lumoti yozilmaydi.
+  const safeId = (v) => (typeof v === 'string' && /^[a-z0-9-]{1,64}$/i.test(v) ? v : null);
+  const safeActor = (v) => String(v || 'unknown').replace(/[^\w.@+-]/g, '').slice(0, 120) || 'unknown';
+  function audit({ taskId = null, websiteId = null, checkId = null, offerId = null, action, status = null, actor = null }) {
+    run(`INSERT INTO owner_audit (task_id, website_id, check_id, offer_id, action, status, actor, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, taskId, websiteId, checkId, offerId, action, status, actor ? safeActor(actor) : null, now());
+  }
+  function listAudit(taskId, limit = 200) {
+    const safeLimit = Math.max(1, Math.min(500, Number(limit) || 200));
+    const rows = taskId
+      ? all('SELECT * FROM owner_audit WHERE task_id = ? ORDER BY created_at DESC, id DESC LIMIT ?', taskId, safeLimit)
+      : all('SELECT * FROM owner_audit ORDER BY created_at DESC, id DESC LIMIT ?', safeLimit);
+    return rows.map(r => ({ id: r.id, taskId: r.task_id, websiteId: r.website_id, checkId: r.check_id, offerId: r.offer_id,
+      action: r.action, status: r.status, actor: r.actor, at: r.created_at }));
+  }
+
+  function manualView(row) {
+    return {
+      id: row.id, taskId: row.task_id, executionId: row.execution_id, websiteId: row.website_id,
+      websiteName: row.website_name || null, attempt: row.attempt, status: row.status, reason: row.reason,
+      createdAt: row.created_at, openedAt: row.opened_at, openedBy: row.opened_by,
+      resolvedAt: row.resolved_at, resolvedBy: row.resolved_by,
+      resumeAllowed: !!resumeAllowed(row.website_id)
+    };
+  }
+  const manualById = (id) => get(`SELECT m.*, w.name AS website_name FROM manual_checks m
+    JOIN websites w ON w.id = m.website_id WHERE m.id = ?`, id);
+
+  // Ishchi CAPTCHA / inson tekshiruviga duch keldi: faqat SHU ijro to'xtaydi ('blocked', verification_required),
+  // qayta urinish navbatiga qo'yilmaydi, xodim uchun topshiriq ochiladi. Qolgan operatorlar ishlashda davom etadi.
+  function requireManualAction(executionId, reason = 'verification_required') {
+    const code = /^[a-z0-9_-]{1,60}$/i.test(String(reason)) ? String(reason) : 'verification_required';
+    const result = transaction(() => {
+      const current = get("SELECT * FROM worker_executions WHERE id = ? AND status = 'running'", executionId);
+      if (!current) return null;
+      const time = now();
+      run(`UPDATE worker_executions SET status = 'blocked', error_code = 'verification_required', lease_until = NULL,
+        finished_at = ? WHERE id = ?`, time, executionId);
+      run("UPDATE manual_checks SET status = 'superseded', resolved_at = ? WHERE execution_id = ? AND status = 'pending'", time, executionId);
+      const id = crypto.randomUUID();
+      run(`INSERT INTO manual_checks (id, task_id, execution_id, website_id, attempt, status, reason, created_at)
+        VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`, id, current.task_id, executionId, current.website_id, current.attempts, code, time);
+      run('UPDATE websites SET last_error = ? WHERE id = ?', code, current.website_id);
+      setWebsiteWorkerStatus(current.website_id, 'idle');
+      executionEvent(executionId, current.task_id, current.attempts, 'manual_required',
+        'Operator asked for a human verification; this operator is paused for staff. No automatic retry.', code, { checkId: id });
+      audit({ taskId: current.task_id, websiteId: current.website_id, checkId: id, action: 'manual_required', status: 'pending' });
+      activity('manual_check_required', 'Operator requires manual verification; handed to staff.', 'warning',
+        { taskId: current.task_id, executionId, websiteId: current.website_id, checkId: id });
+      refreshTask(current.task_id);
+      return manualView(manualById(id));
+    });
+    if (result) emit({ type: 'task_progress', taskId: result.taskId });
+    return result;
+  }
+
+  function listManualChecks({ status = null, taskId = null, limit = 100 } = {}) {
+    const safeLimit = Math.max(1, Math.min(500, Number(limit) || 100));
+    const where = [], args = [];
+    if (status) { where.push('m.status = ?'); args.push(String(status)); }
+    if (taskId) { where.push('m.task_id = ?'); args.push(String(taskId)); }
+    return all(`SELECT m.*, w.name AS website_name FROM manual_checks m JOIN websites w ON w.id = m.website_id
+      ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY m.created_at DESC LIMIT ?`, ...args, safeLimit).map(manualView);
+  }
+
+  // Ijro holati — shu qidiruvning o'zidan (operatorning umumiy/boshqa qidiruvdagi holati aralashtirilmaydi)
+  function operatorState(row) {
+    if (row.status === 'queued') return 'queued';
+    if (row.status === 'running') return 'searching';
+    if (row.status === 'completed') return row.offers_found > 0 ? 'found' : 'no_tours';
+    if (row.status === 'cancelled') return 'cancelled';
+    if (row.status === 'failed') return /timeout/.test(row.error_code || '') ? 'timeout' : 'error';
+    if (row.status === 'blocked') {
+      if (row.error_code === 'verification_required') return 'manual_required';
+      if (row.error_code === 'manual_check') return 'manual_check';
+      if (row.error_code === 'manual_cancelled') return 'manual_cancelled';
+      return 'error';
+    }
+    return 'error';
+  }
+  function taskOperators(taskId) {
+    const task = get('SELECT id, status FROM search_tasks WHERE id = ?', taskId);
+    if (!task) return null;
+    const time = now();
+    const rows = all(`SELECT e.*, w.name AS website_name, w.url AS website_url, w.search_url AS website_search_url,
+      (SELECT COUNT(*) FROM hotel_offers o WHERE o.execution_id = e.id AND o.verification_status = 'verified') AS verified_offers,
+      (SELECT MAX(created_at) FROM worker_execution_events ev WHERE ev.execution_id = e.id AND ev.event_type = 'started') AS last_attempt
+      FROM worker_executions e JOIN websites w ON w.id = e.website_id WHERE e.task_id = ? ORDER BY w.name COLLATE NOCASE`, taskId);
+    const checks = listManualChecks({ taskId, limit: 500 });
+    return {
+      taskId, taskStatus: task.status,
+      operators: rows.map(row => {
+        const check = checks.find(c => c.executionId === row.id && ['pending', 'manual_check', 'resuming'].includes(c.status)) || null;
+        return {
+          executionId: row.id, websiteId: row.website_id, name: row.website_name, state: operatorState(row),
+          attempts: row.attempts, offersFound: row.offers_found, pricesVerified: row.verified_offers || 0,
+          durationMs: row.started_at ? (row.finished_at || time) - row.started_at : null,
+          lastAttemptAt: row.last_attempt || row.started_at || null,
+          error: row.status === 'failed' || (row.status === 'blocked' && row.error_code) ? String(row.error_code || '').slice(0, 60) : null,
+          manualCheck: check,
+          // Operatorning rasmiy sahifasi (xodim tekshiruvni shu yerda o'zi bajaradi); faqat https manzil
+          officialUrl: check ? parseWebsiteUrl(row.website_search_url) || parseWebsiteUrl(row.website_url) || null : null
+        };
+      })
+    };
+  }
+
+  // Xodim operatorning rasmiy sahifasini ochadi (tizim CAPTCHA'ni yechmaydi, cookie/token ko'chirmaydi): faqat manzil qaytadi
+  function openManualCheck(checkId, actor) {
+    const row = manualById(checkId);
+    if (!row) return null;
+    if (row.status !== 'pending') return { error: 'check_not_pending', check: manualView(row) };
+    const site = get('SELECT url, search_url FROM websites WHERE id = ?', row.website_id);
+    run('UPDATE manual_checks SET opened_at = ?, opened_by = ? WHERE id = ?', now(), safeActor(actor), checkId);
+    audit({ taskId: row.task_id, websiteId: row.website_id, checkId, action: 'manual_opened', status: 'pending', actor });
+    return { url: parseWebsiteUrl(site.search_url) || parseWebsiteUrl(site.url) || null, check: manualView(manualById(checkId)) };
+  }
+
+  // Xodim tekshiruvni operator sahifasida o'zi bajardi va tasdiqladi.
+  // Faqat bitta (oxirgi, ochiq) topshiriq tasdiqlanadi: eski yoki ikki marta bosilgan tasdiq yangi ish ochmaydi.
+  // Operator ruxsat bergan integratsiyada — o'sha operatorning ijrosi BIR marta navbatga qaytadi; aks holda "Qo'lda tekshiriladi".
+  function confirmManualCheck(checkId, actor) {
+    const row = manualById(checkId);
+    if (!row) return null;
+    const latest = get('SELECT id FROM manual_checks WHERE execution_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1', row.execution_id);
+    const execution = get('SELECT status, error_code FROM worker_executions WHERE id = ?', row.execution_id);
+    const task = get('SELECT status FROM search_tasks WHERE id = ?', row.task_id);
+    if (row.status !== 'pending') {
+      audit({ taskId: row.task_id, websiteId: row.website_id, checkId, action: 'manual_confirm_ignored', status: row.status, actor });
+      return { duplicate: true, check: manualView(row) };
+    }
+    if (!latest || latest.id !== checkId || !execution || execution.status !== 'blocked'
+      || execution.error_code !== 'verification_required' || !task || task.status === 'cancelled') {
+      run("UPDATE manual_checks SET status = 'superseded', resolved_at = ? WHERE id = ? AND status = 'pending'", now(), checkId);
+      audit({ taskId: row.task_id, websiteId: row.website_id, checkId, action: 'manual_confirm_stale', status: 'superseded', actor });
+      return { error: 'check_stale', check: manualView(manualById(checkId)) };
+    }
+    const allowed = !!resumeAllowed(row.website_id);
+    const next = allowed ? 'resuming' : 'manual_check';
+    // Tasdiq atomik: faqat 'pending' dan bir marta o'tadi (ikkinchi bosish 0 qatorni o'zgartiradi)
+    const changed = run(`UPDATE manual_checks SET status = ?, resolved_at = ?, resolved_by = ? WHERE id = ? AND status = 'pending'`,
+      next, now(), safeActor(actor), checkId).changes;
+    if (!changed) return { duplicate: true, check: manualView(manualById(checkId)) };
+    if (allowed) {
+      const resumed = transitionExecution(row.execution_id, 'queued', null);
+      if (!resumed) {
+        run("UPDATE manual_checks SET status = 'manual_check' WHERE id = ?", checkId);
+        run("UPDATE worker_executions SET error_code = 'manual_check' WHERE id = ? AND status = 'blocked'", row.execution_id);
+        audit({ taskId: row.task_id, websiteId: row.website_id, checkId, action: 'manual_resume_failed', status: 'manual_check', actor });
+        return { resumed: false, check: manualView(manualById(checkId)) };
+      }
+      executionEvent(row.execution_id, row.task_id, row.attempt, 'manual_resumed',
+        'Staff confirmed the operator check; this operator search was queued once again.', null, { checkId });
+    } else {
+      run("UPDATE worker_executions SET error_code = 'manual_check' WHERE id = ? AND status = 'blocked'", row.execution_id);
+      executionEvent(row.execution_id, row.task_id, row.attempt, 'manual_check',
+        'Staff confirmed; the operator has not permitted automatic resume, the search stays for manual checking.', 'manual_check', { checkId });
+      refreshTask(row.task_id);
+    }
+    audit({ taskId: row.task_id, websiteId: row.website_id, checkId, action: allowed ? 'manual_confirmed_resume' : 'manual_confirmed_manual', status: next, actor });
+    activity('manual_check_confirmed', allowed ? 'Staff confirmed; operator search resumed once.' : 'Staff confirmed; operator stays in manual checking.',
+      'info', { taskId: row.task_id, websiteId: row.website_id, checkId });
+    emit({ type: 'task_progress', taskId: row.task_id });
+    return { resumed: allowed, check: manualView(manualById(checkId)) };
+  }
+
+  function cancelManualCheck(checkId, actor) {
+    const row = manualById(checkId);
+    if (!row) return null;
+    const changed = run(`UPDATE manual_checks SET status = 'cancelled', resolved_at = ?, resolved_by = ?
+      WHERE id = ? AND status IN ('pending', 'manual_check')`, now(), safeActor(actor), checkId).changes;
+    if (!changed) return { duplicate: true, check: manualView(row) };
+    run(`UPDATE worker_executions SET error_code = 'manual_cancelled' WHERE id = ? AND status = 'blocked'
+      AND error_code IN ('verification_required', 'manual_check')`, row.execution_id);
+    executionEvent(row.execution_id, row.task_id, row.attempt, 'manual_cancelled', 'Staff cancelled the manual operator check.', 'manual_cancelled', { checkId });
+    audit({ taskId: row.task_id, websiteId: row.website_id, checkId, action: 'manual_cancelled', status: 'cancelled', actor });
+    refreshTask(row.task_id);
+    emit({ type: 'task_progress', taskId: row.task_id });
+    return { cancelled: true, check: manualView(manualById(checkId)) };
+  }
+
+  // "Narx tasdiqlandi": operatorning aynan shu paket uchun jami summasi va valyutasi mos kelsa (price-check.js).
+  // Mos kelmasa — taklif "tasdiqlanmagan" qoladi (paket topilgani tasdiq emas).
+  function confirmOfferPrice(offerId, quote, actor) {
+    const row = get('SELECT * FROM hotel_offers WHERE id = ?', offerId);
+    if (!row) return null;
+    const offer = Object.assign(json(row.offer_json, {}), { totalPrice: row.total_price, currency: row.currency });
+    const result = matchQuote(offer, quote);
+    const check = { at: now(), by: safeActor(actor), ok: result.ok, mismatches: result.ok ? [] : result.mismatches,
+      amount: Number(quote && quote.totalPrice) || null, currency: quote && typeof quote.currency === 'string' ? quote.currency.slice(0, 3) : null };
+    run('UPDATE hotel_offers SET verification_status = ?, price_check_json = ? WHERE id = ?',
+      result.ok ? 'verified' : row.verification_status === 'verified' ? 'verified' : 'unverified', JSON.stringify(check), offerId);
+    const exec = get('SELECT website_id FROM worker_executions WHERE id = ?', row.execution_id);
+    audit({ taskId: row.task_id, websiteId: exec && exec.website_id, offerId, action: result.ok ? 'price_verified' : 'price_mismatch',
+      status: result.ok ? 'verified' : 'unverified', actor });
+    emit({ type: 'task_progress', taskId: row.task_id });
+    return { verified: result.ok, mismatches: check.mismatches };
+  }
+
   return {
+    requireManualAction, listManualChecks, taskOperators, openManualCheck, confirmManualCheck, cancelManualCheck,
+    confirmOfferPrice, listAudit,
     listWebsites, createWebsite, updateWebsite, markWorkerConnected, markAuthStatus, settings, updateSettings, createSearch, getTask, listTasks,
     transitionTask, transitionExecution, executionContext, listQueuedExecutions, claimExecution,
     heartbeatExecution, logWorkerEvent, completeExecution, failExecution, blockExecution, recoverInterruptedExecutions,

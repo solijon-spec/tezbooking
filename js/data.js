@@ -446,7 +446,9 @@
   // Mehmonxona bo'yicha qidiruv (q.hotel) alohida kesh: umumiy natija bilan aralashmasin
   // Shahar (kurort) — faqat o'z davlati natijasi uchun alohida kesh (js/cities.js)
   const cityCountry = (id) => { const c = id && window.TB_CITIES ? window.TB_CITIES.byId(id) : null; return c ? c.country : ''; };
+  // q.dateTo — jo'nash oralig'i oxiri (oraliq qidiruvi alohida natija: bitta kun qidiruvi bilan aralashmaydi)
   const liveSig = (country, q, dateIso) => [country, dateIso, q.nights, q.adults, (q.childAges || []).join('.'), tailOf(q)].join('|')
+    + (q.dateTo && q.dateTo > dateIso ? '|to:' + q.dateTo : '')
     + (q.hotel ? '|h:' + String(q.hotel).toLowerCase().replace(/\s+/g, ' ').trim() : '')
     + (q.city && cityCountry(q.city) === country ? '|c:' + q.city : '');
   const slug = (s) => String(s).toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, '');
@@ -472,19 +474,29 @@
     if (old) (data.operators || []).forEach(x => { const i = old.ops.findIndex(o => o.id === x.id); if (i >= 0) old.ops[i] = Object.assign({}, old.ops[i], x, { more: x.more, next: x.next }); });
     const seen = new Set();      // shu javobda yozilgan kalitlar
     (data.offers || []).forEach(r => {
-      if (!OP_BY_ID[r.opId] || !r.hotel || !(r.price > 0)) return;
+      if (!OP_BY_ID[r.opId] || !r.hotel) return;
+      // Narxsiz qator (operator narx bermagan) tashlanmaydi: "Narx mavjud emas", bron qilib bo'lmaydi
+      const noPrice = !(typeof r.price === 'number' && isFinite(r.price) && r.price > 0);
       const hid = 'L' + hash36(country + '|' + slug(r.hotel) + '|' + slug(r.city));
       if (!HOTEL_BY_ID[hid]) HOTEL_BY_ID[hid] = { id: hid, name: r.hotel, country, city: r.city || '', stars: r.stars || 0, rating: 0, live: true };
       else if (r.stars && !HOTEL_BY_ID[hid].stars) HOTEL_BY_ID[hid].stars = r.stars;
       const list = entry.offers[hid] || (entry.offers[hid] = []);
       if (!list.length) entry.hotelIds.push(hid);
       // Kalit formati demo bilan bir xil: mehmonxona|operator|sana|tunlar|kattalar|bolalar|xonalar|jo'nash
-      // Tur dasturi va reys ham kalitda: operator saytidagidek bir xil xona/ovqat, lekin boshqa tur (GDS/charter, Promo, boshqa reys) —
-      // alohida paket (oldin eng arzoniga qo'shilib ketardi)
-      const key = [hid, r.opId + '.' + (r.roomKey || hash36(r.room)) + '.' + (r.mealKey || r.meal) + '.' + hash36((r.tour || '') + '/' + (r.dep == null ? '' : r.dep)), dateIso, q.nights, q.adults, (q.childAges || []).join('.'), 1, tailOf(q)].join('|');
+      // Paket kimligi (js/price.js): operatorning taklif ID'si va tarifi (spoKey); yo'q bo'lsa — tur dasturi, jo'nash sanasi/vaqti,
+      // kirish sanasi, xona, ovqat, tunlar va mehmonxona tunlari. 2026-12-08 gacha kalitda tarif va "6+1" (mehmonxona tunlari)
+      // yo'q edi: bir kunda ikki tarif yoki 6+1 va 7 kecha bitta kalitga tushib, ulardan eng arzoni boshqasining o'rnida ko'rinardi.
+      const ident = window.TB_PRICE ? window.TB_PRICE.packageIdentity(Object.assign({}, r, { checkIn: r.checkIn || r.searchDate || dateIso }))
+        : (r.tour || '') + '/' + (r.dep == null ? '' : r.dep);
+      const key = [hid, r.opId + '.' + (r.roomKey || hash36(r.room)) + '.' + (r.mealKey || r.meal) + '.' + hash36(ident), dateIso, q.nights, q.adults, (q.childAges || []).join('.'), 1, tailOf(q)].join('|');
       liveKeys.add(key);
       const prev = list.find(o => o.key === key);
-      const offer = { key, op: OP_BY_ID[r.opId], meal: r.meal, mealRaw: r.mealRaw, room: r.room || 'std', price: r.price, checkIn: dateIso,
+      // price: operator summasi aynan (USD yoki operatorning o'zi o'girgan USD). Narx yo'q — Infinity (saralashda oxirida), noPrice.
+      const offer = { key, op: OP_BY_ID[r.opId], meal: r.meal, mealRaw: r.mealRaw, room: r.room || 'std', price: noPrice ? Infinity : r.price, noPrice,
+        // Sanalar operator javobidan alohida: mehmonxonaga kirish (checkIn), reys jo'nashi (depDate, pastda), so'ralgan sana
+        // (searchDate — faqat operator aniq sana bilan qidirsa, masalan Asialuxe). Noma'lum sana qidiruv sanasi bilan to'ldirilmaydi.
+        checkIn: r.checkIn || null, searchDate: r.searchDate || null,
+        nights: r.nights || q.nights, hotelNights: r.hotelNights > 0 ? r.hotelNights : null, tariff: r.tariff || '', offerId: r.offerId || '',
         // 'stop' (sotuv to'xtagan) va seats 'none' (reysda joy yo'q) o'zgartirilmaydi — sayt "Joy qolmadi" stikeri qo'yadi
         avail: r.avail === 'ok' || r.avail === 'few' || r.avail === 'stop' ? r.avail : 'req', seats: r.seats, instant: r.avail === 'ok', tour: r.tour, live: true,
         // Paket tarkibi (server/live): reys va chipta narxi, mehmonxona ≈ paket − chipta; GDS paket; tur paket ichidan olingan mehmonxona
@@ -498,7 +510,7 @@
         opPrice: r.opPrice > 0 ? r.opPrice : null, opCurrency: r.opCurrency || '' };
       // Bir xil kalitli bir necha qator (2026-12-05: Kompasda "NEST By Hawks Hotels," va "NEST By Hawks Hotels" — operatorda
       // ikki yozuv, $2394 va $2418): sotiladiganlari ichidan eng arzoni qoladi. Oldin oxirgisi, ya'ni qimmati ko'rinardi.
-      const unsellable = (o) => o.avail === 'stop' || o.seats === 'none';
+      const unsellable = (o) => o.noPrice || o.avail === 'stop' || o.seats === 'none';
       const better = () => (unsellable(offer) !== unsellable(prev) ? !unsellable(offer) : offer.price < prev.price);
       if (!prev) list.push(offer);
       else if ((merge !== 'more' && !seen.has(key)) || better()) list[list.indexOf(prev)] = offer;

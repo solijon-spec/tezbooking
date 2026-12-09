@@ -61,6 +61,12 @@ function normalizeOffer(input, now = Date.now) {
     nights: Number.isInteger(input.nights) && input.nights > 0 && input.nights <= 60 ? input.nights : null,
     adults: Number.isInteger(input.adults) && input.adults > 0 && input.adults <= 8 ? input.adults : null,
     children: Number.isInteger(input.children) && input.children >= 0 && input.children <= 4 ? input.children : null,
+    childAges: Array.isArray(input.childAges) && input.childAges.length <= 4 && input.childAges.every(a => Number.isInteger(a) && a >= 0 && a <= 17)
+      ? input.childAges.slice() : [],
+    // Paketni ajratuvchi belgilar (narx tasdig'i aynan shu paket bilan solishtiriladi: price-check.js)
+    tariff: optionalText(input.tariff, 80),
+    packageId: optionalText(input.packageId, 120),
+    hotelNights: Number.isInteger(input.hotelNights) && input.hotelNights > 0 && input.hotelNights <= 60 ? input.hotelNights : null,
     totalPrice,
     currency,
     availability,

@@ -380,7 +380,13 @@ const ownerAuth = require('./owner/auth').createOwnerAuth({
 let ownerApi, adminAgentsApi;
 const ownerService = require('./owner/service').createOwnerService({
   db: ownerDb,
-  emit: event => { if (ownerApi) ownerApi.emit(event); if (adminAgentsApi) adminAgentsApi.emit(event); }
+  emit: event => { if (ownerApi) ownerApi.emit(event); if (adminAgentsApi) adminAgentsApi.emit(event); },
+  // CAPTCHA'dan keyin xodim tasdiqlasa, qidiruvni avtomatik davom ettirishga operator RUXSAT bergan integratsiyalar
+  // (vergul bilan Owner id'lari). Sukutda bo'sh: ish "Qo'lda tekshiriladi" holatida qoladi.
+  resumeAllowed: (() => {
+    const allowed = new Set(String(process.env.OWNER_MANUAL_RESUME_OPS || '').split(',').map(s => s.trim()).filter(Boolean));
+    return (websiteId) => allowed.has(websiteId);
+  })()
 });
 const ownerWorkers = require('./owner/worker-registry').createWorkerRegistry();
 let agentWorkersInfo = process.env.TEZ_DEMO_AGENTS === '1' ? 'demo (taqlidiy ishchi)' : "ishchilar o'chiq (AGENT_LIVE_WORKERS=0)";
@@ -415,7 +421,7 @@ ownerApi = require('./owner').createOwnerApi({
 // Agentlarni admin paneldan boshqarish: xuddi shu Owner API, lekin kirish — admin paroli (admin sessiyasi)
 adminAgentsApi = require('./owner').createOwnerApi({
   service: ownerService,
-  auth: { enabled: adminApi.enabled, ownerOf: req => (adminApi.authed(req) ? { email: 'admin' } : null) },
+  auth: { enabled: adminApi.enabled, ownerOf: req => (adminApi.authed(req) ? { email: 'admin', role: 'admin' } : null) },
   sendJson, readBody, clientIp, agent: mainAgent, scheduler: ownerScheduler,
   prefix: '/api/admin/agents', manageSession: false
 });

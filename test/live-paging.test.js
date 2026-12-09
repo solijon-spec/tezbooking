@@ -9,22 +9,18 @@ const row = (cat, cur, conv) => `<tr class="price_info hotel_availability_Y" dat
   `<td class="tour">Отдых в Турции</td><td class="link-hotel">Rixos 5* (Antalya)</td><td>x</td><td>AI</td><td>Standard / 2Adl</td>` +
   `<td><span data-cat-price="${cat}" data-cat-currency="${cur}"></span><span data-converted-price-number="${conv}"></span></td></tr>`;
 
-test('SAMO: price is the one the operator shows (converted USD); EUR row keeps the original', () => {
+test('SAMO: USD total exactly to the cent; EUR row keeps the operator EUR amount (+ operator USD conversion for sorting)', () => {
   const op = { id: 'flykhiva' };
   const [eur] = parseRows(op, row('987.19', '3', '1083'));
-  assert.strictEqual(eur.price, 1083);
   assert.strictEqual(eur.opPrice, 987.19);
   assert.strictEqual(eur.opCurrency, 'EUR');
+  assert.strictEqual(eur.price, 1083, 'operator\'s own USD conversion, used only for sorting / client price');
   const [usd] = parseRows(op, row('1060.83', '2', '1061'));
-  assert.strictEqual(usd.price, 1061, 'the operator shows 1 061 USD, the agent compares with that');
+  assert.strictEqual(usd.price, 1060.83, 'the operator total, not the rounded 1 061 shown on its screen');
   assert.strictEqual(usd.opCurrency, undefined);
-  // Without the shown price — the catalogue USD price as before
-  const noConv = `<tr class="price_info" data-checkin="20261206" data-nights="7" data-hotel="11"><td class="tour">T</td>` +
-    `<td class="link-hotel">Rixos 5* (Antalya)</td><td>x</td><td>AI</td><td>Standard / 2Adl</td><td><span data-cat-price="1060.83" data-cat-currency="2"></span></td></tr>`;
-  assert.strictEqual(parseRows(op, noConv)[0].price, 1060.83);
 });
 
-test('SAMO: FlyKhiva row markup (2026-12-08) — 2491.7 in the catalogue, 2 492 USD on screen and on TezBooking', () => {
+test('SAMO: FlyKhiva row markup (2026-12-08) — operator total 2491.7 kept exactly (its screen rounds to 2 492)', () => {
   const html = `<tr class="even price_info white_row stats freight-external checkIn-20261218 nights-7 hotelKey-6171 roomKey-6454 mealKey-4">` +
     `<td class="tour">Мальдивы из Ташкента (GDS)</td><td class="link-hotel">Sky Beach Maldives Guest House (DIFFUSHI IALAND)</td><td>7</td><td>BB</td>` +
     `<td>Sky Room (Without Window) / 2Adl</td><td class="td_price">
@@ -35,7 +31,7 @@ test('SAMO: FlyKhiva row markup (2026-12-08) — 2491.7 in the catalogue, 2 492 
             data-currency_title="USD" class="price   bron price_button">2&#8239;492&nbsp;USD</span></td>` +
     `<td data-head="Инфо" class="type_price"><span class="toggle-text">856+ GDS</span></td></tr>`;
   const [r] = parseRows({ id: 'flykhiva' }, html);
-  assert.strictEqual(r.price, 2492);
+  assert.strictEqual(r.price, 2491.7);
   assert.strictEqual(r.gds, true);
   assert.strictEqual(r.checkIn, '2026-12-18');
 });

@@ -32,8 +32,9 @@
   const DEFAULT_CHILD_AGE = 7;
   const TOUR_PAGE = 30;                                // "Turlar bo'yicha": bir sahifada nechta tur
   const BOARD_PAGE = 50;                               // "Operatorlar bo'yicha": ustunda dastlab nechta paket
+  const NEAR_LIMIT = 12;                               // "Yaqin sanalar" bo'limida nechta paket
   // Qidiruv yoki filtr o'zgarsa — turlar ro'yxati yana boshidan (birinchi sahifa) ko'rsatiladi
-  const LIST_KEYS = ['tab', 'dests', 'date', 'nights', 'city', 'from', 'adults', 'childAges', 'rooms', 'ops', 'stars', 'meals', 'cities',
+  const LIST_KEYS = ['tab', 'dests', 'date', 'dateTo', 'nights', 'city', 'from', 'adults', 'childAges', 'rooms', 'ops', 'stars', 'meals', 'cities',
     'onlyAvail', 'showSold', 'instant', 'withTicket', 'gdsOnly', 'noGds', 'maxPrice', 'hotelQuery', 'sort', 'groupBy'];
   const ALL_IDS = D.COUNTRIES.map(c => c.id);
   const today = dt.localToday();
@@ -88,7 +89,10 @@
     my: loadMy(),                 // agentlik ishlaydigan davlatlar
     dests: null,                  // qidiruvdagi davlatlar (null = birinchisi)
     date: dt.addDays(today, 7), nights: 7,
-    city: '',                     // qidiruvdagi shahar (js/cities.js id'si), '' — butun davlat
+    // Jo'nash oralig'i oxiri ('' — faqat tanlangan kun). Masalan 18–25-dek: 19-dek jo'naydigan paket ham asosiy natijada.
+    // Qaytish sanasi oraliq oxiri emas (u — jo'nash + tunlar).
+    dateTo: '',
+    city: '',                    // qidiruvdagi shahar (js/cities.js id'si), '' — butun davlat
     adults: 2, childAges: [], rooms: 1,
     ops: {}, stars: {}, meals: {}, cities: {},   // filtrlar: false = o'chirilgan
     onlyAvail: false, instant: false, maxPrice: null, hotelQuery: '',
@@ -184,6 +188,7 @@
     return frac ? whole + (state.lang === 'en' ? '.' : ',') + String(frac).padStart(2, '0') : whole;
   }
   function money(v) {
+    if (typeof v !== 'number' || !isFinite(v)) return t('no_price');       // operator narx bermagan — 0 yoki boshqa narx emas
     if (state.cur === 'UZS') return group(Math.round(v * D.UZS_RATE / 1000) * 1000) + ' ' + t('uzs');
     return '$' + group(v);
   }
@@ -192,6 +197,28 @@
   const esc = (v) => String(v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const clientP = (v) => Math.round(v * (1 + markup() / 100) / 5) * 5;
   const shown = (v) => (state.mode === 'client' ? clientP(v) : v);
+  // Paket narxi (js/price.js): "Operator narxi" — operator summasi aynan (kasri va valyutasi bilan, ustamasiz, konvertatsiyasiz);
+  // "Mijoz narxi" — ustama faqat shu yerda. Narx yo'q — "Narx mavjud emas".
+  const P = window.TB_PRICE;
+  const CUR_SIGN = { USD: '$', EUR: '€' };
+  // Operator summasi — o'z valyutasida, aynan (so'mga ham o'girilmaydi); mijoz summasi — sayt valyutasida (money)
+  function fmtAmount(a, client) {
+    if (!a) return t('no_price');
+    if (client) return money(a.amount);
+    return (CUR_SIGN[a.currency] || a.currency + ' ') + group(a.amount);
+  }
+  const priceText = (o) => (state.mode === 'client' ? fmtAmount(P.clientAmount(o, markup()), true) : fmtAmount(P.operatorAmount(o), false));
+  // Kishi boshiga — summadan bo'linadi (sentgacha); narx yo'q bo'lsa ko'rsatilmaydi
+  function perPersonText(o) {
+    const client = state.mode === 'client';
+    const a = client ? P.clientAmount(o, markup()) : P.operatorAmount(o);
+    return a ? fmtAmount({ amount: Math.round(a.amount / state.adults * 100) / 100, currency: a.currency }, client) : '';
+  }
+  // Tunlar: "7 tun" yoki operatordagidek "6+1 tun" (mehmonxonada 6 tun)
+  function nightsText(o) {
+    const s = P.nightsSplit(o, state.nights);
+    return s ? t('nights_split', { h: s.hotel, x: s.extra }) : t('nights_n', { n: (o && o.nights) || state.nights });
+  }
   const mPct = () => String(markup()).replace('.', state.lang === 'en' ? '.' : ',');
   // Netto rejimda narx ostida: mijozga qancha (firma foizi bilan). Mijoz rejimida — ko'rsatilmaydi (ekranni mijozga ko'rsatish mumkin)
   const clientLine = (v) => (state.mode === 'net' ? t('client_line', { p: money(clientP(v)), m: mPct() }) : '');
@@ -213,7 +240,8 @@
       hotel: tk && o.hotelPrice > 0 ? t('pk_hotel', { p: money(shown(o.hotelPrice)) }) : '',
       withFlight: fromTour && !!o.withFlight ? t('pk_with_flight') : '',
       fromTourHint: o.withFlight ? t('pk_with_flight_hint') : o.fromTour && o.packagePrice ? t('pk_from_tour_hint', { p: money(shown(o.packagePrice)) }) : t('pk_from_tour'),
-      dep: !isHotels() ? depLabel(state.from, o.depDate || o.checkIn || state.date, depOf(o)) : ''
+      // Jo'nash sanasi faqat operator bergan reys sanasi (mehmonxonaga kirish yoki qidiruv sanasi jo'nash deb yozilmaydi)
+      dep: !isHotels() ? depLabel(state.from, o.depDate, o.depDate ? depOf(o) : null) : ''
     };
   }
   const myList = () => ALL_IDS.filter(id => state.my.indexOf(id) >= 0);
@@ -322,7 +350,8 @@
   const durLabel = (m) => t('dur', { h: Math.floor(m / 60), m: pad2(m % 60) });
   const airportLabel = (to) => cityName(D.AIRPORTS[to].city) + ' (' + D.AIRPORTS[to].code + ')';
   const fromAirport = (id) => fromName(id) + ' (' + (D.FROM.find(f => f.id === id) || D.FROM[0]).code + ')';
-  const bookable = (o) => o.avail !== 'stop' && o.seats !== 'none';
+  // Bron qilsa bo'ladimi: narx bor, sotuv ochiq, reysda joy bor. Narx bunga bog'liq emas — joyi yo'q paketning ham o'z narxi ko'rinadi.
+  const bookable = (o) => !o.noPrice && o.avail !== 'stop' && o.seats !== 'none';
   // Kartadagi stiker: sotuv to'xtagan yoki reysda joy yo'q bo'lsa — ikkalasi ham "Joy qolmadi"
   const availCodeOf = (o) => (bookable(o) ? o.avail : 'stop');
   const actionLabel = (o, small) => (o.avail === 'req' ? t(small ? 'request_sm' : 'request') : t(small ? 'book_sm' : 'book'));
@@ -338,6 +367,7 @@
     if (!isHotels() && state.withTicket && !(o.ticket && o.ticket.price > 0)) return false;
     if (!isHotels() && state.gdsOnly && !o.gds) return false;
     if (!isHotels() && state.noGds && o.gds && !ignoreNoGds) return false;      // "GDS paketlar" belgisi olib tashlangan — faqat GDS'siz turlar
+    if (o.noPrice) return state.maxPrice == null;                // narxsiz paket — narx chegarasi qo'yilmagan bo'lsa
     if (o.price > cap) return false;
     return true;
   }
@@ -389,8 +419,14 @@
     const c = !isHotels() && state.city ? cityById(state.city) : null;
     return c && destList().indexOf(c.country) >= 0 ? c : null;
   };
+  // Jo'nash oralig'i oxiri: faqat Turlar bo'limida, tanlangan kundan keyin va 14 kunlik oyna ichida (server ham shuni tekshiradi)
+  const RANGE_MAX_DAYS = 14;
+  const rangeTo = () => (!isHotels() && state.dateTo && dt.isValid(state.dateTo) && state.dateTo > state.date
+    && state.dateTo <= dt.addDays(state.date, RANGE_MAX_DAYS - 1) ? state.dateTo : '');
+  // Jo'nash kuni o'zgarsa: oraliq oxiri yangi kundan keyin va oyna ichida bo'lsa saqlanadi, aks holda olib tashlanadi
+  const keepTo = (iso) => (state.dateTo && state.dateTo > iso && state.dateTo <= dt.addDays(iso, RANGE_MAX_DAYS - 1) ? state.dateTo : '');
   const query = () => ({ from: state.from, nights: state.nights, adults: state.adults, childAges: state.childAges, rooms: state.rooms, noFlight: isHotels(),
-    hotel: isHotels() ? '' : state.hotelFocus, city: activeCity() ? activeCity().id : '' });
+    hotel: isHotels() ? '' : state.hotelFocus, city: activeCity() ? activeCity().id : '', dateTo: rangeTo() });
   // Mehmonxona nomi mosligi (serverdagi hotel-match.js bilan bir xil qoida): muhim so'zlarning har biri nomda so'z boshi sifatida
   const HOTEL_GENERIC = ['hotel', 'hotels', 'otel', 'отель', 'resort', 'resorts', 'spa', 'the', 'and', 'by'];
   const hotelWords = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
@@ -436,14 +472,16 @@
       };
     }
     const h = D.HOTEL_BY_ID[x.hotelId], op = D.OPS.find(o => o.id === x.opId);
-    const dates = fmtDay(x.date) + ' – ' + fmtDay(dt.addDays(x.date, x.nights)) + ' · ' + t('nights_n', { n: x.nights });
-    const depLine = kind === 'tour' && x.from ? depLabel(x.from, x.date, x.dep) : null;
+    const split = P.nightsSplit({ nights: x.nights, hotelNights: x.hotelNights }, x.nights);
+    const dates = fmtDay(x.date) + ' – ' + fmtDay(dt.addDays(x.date, x.nights)) + ' · ' + (split ? t('nights_split', { h: split.hotel, x: split.extra }) : t('nights_n', { n: x.nights }));
+    // Jo'nash — operator bergan reys sanasi (tunda uchsa kirish kunidan farq qiladi); boshqa kun qo'yilmaydi
+    const depLine = kind === 'tour' && x.from ? depLabel(x.from, x.depDate || x.date, x.dep) : null;
     return {
       kind, title: h.name, stars: '★'.repeat(h.stars), photo: hotelPhoto(h),
       lines: [cityName(h.city) + ', ' + countryName(h.country), dates + (kind === 'hotel' ? ' · ' + t('hotel_only') : '')]
         .concat(depLine ? ['✈ ' + depLine] : [])
         .concat([mealLong(x.meal) + ' · ' + roomName(x.room) + ' · ' + guests]),
-      price: money(clientP(x.price)), net: money(x.price), op: op.name, priceNote: kind === 'hotel' ? 'ot_price_h' : 'ot_price'
+      price: fmtAmount(P.clientAmount(x, markup()), true), net: fmtAmount(P.operatorAmount(x), false), op: op.name, priceNote: kind === 'hotel' ? 'ot_price_h' : 'ot_price'
     };
   }
 
@@ -619,6 +657,7 @@
     // paket yo'q > xato. Bir nechta davlat qidirilsa, operator bitta deb sanaladi.
     const rank = { ok: 3, stale: 2, empty: 1, error: 0 };
     const per = {};
+    const partialIds = {};
     dests.forEach(c => {
       const sig = D.live.sig(c, q, state.date);
       const e = D.live.entry(c, q, state.date);
@@ -627,6 +666,7 @@
         done++; e.ops.forEach(o => {
           if ((o.error === 'timeout' || o.error === 'busy') && !o.stale && o.ms > 0) waiting[o.id] = true;
           if (o.status === 'ok') ops[o.id] = (ops[o.id] || 0) + o.count;
+          if (o.incomplete && o.status !== 'error' && o.status !== 'busy') partialIds[o.id] = true;   // operator natijasi qisman
           const kind = o.status === 'ok' ? (o.stale ? 'stale' : o.count > 0 ? 'ok' : 'empty') : o.status === 'error' || o.status === 'busy' ? 'error' : 'empty';
           if (!(o.id in per) || rank[kind] > rank[per[o.id]]) per[o.id] = kind;
         });
@@ -645,6 +685,8 @@
     const report = ids.length ? {
       total: ids.length, ok: count('ok'), stale: count('stale'), empty: count('empty'), err: failedIds.length,
       failedNames: failedIds.map(id => (D.OPS.find(o => o.id === id) || { name: id }).name),
+      // Qisman natija (sahifalarning bir qismi kelmadi, oraliqning bir qismi so'raldi) — "hammasi" deb ko'rsatilmaydi
+      partialNames: Object.keys(partialIds).filter(id => per[id] !== 'error').map(id => (D.OPS.find(o => o.id === id) || { name: id }).name),
       ageMin: at ? Math.max(0, Math.round((Date.now() - at) / 60000)) : null
     } : null;
     return { loading, done, failed, ops: Object.keys(ops).length, waiting: Object.keys(waiting).length, time, report, failedIds };
@@ -658,6 +700,7 @@
     if (r.stale) parts.push(t('rep_stale', { n: r.stale }));
     if (r.empty) parts.push(t('rep_empty', { n: r.empty }));
     if (r.err) parts.push(t('rep_err', { n: r.err }) + ' (' + r.failedNames.join(', ') + ')');
+    if (r.partialNames && r.partialNames.length) parts.push(t('rep_partial', { n: r.partialNames.length }) + ' (' + r.partialNames.join(', ') + ')');
     const ago = r.ageMin == null ? '' : r.ageMin < 1 ? t('rep_now') : r.ageMin < 60 ? t('rep_min', { n: r.ageMin }) : t('rep_hour', { n: Math.floor(r.ageMin / 60) });
     return t('rep_head', { n: r.total }) + ' ' + parts.join(' · ') + '.' + (live.time ? ' ' + t('rep_time', { time: live.time, ago }) : '') + ' ' + t('rep_check');
   }
@@ -706,6 +749,7 @@
       if (!hotelsOnly) params.set('from', q.from);
       if (!hotelsOnly && q.hotel) params.set('hotel', q.hotel);     // har bir operator o'zida faqat shu mehmonxonani qidiradi
       if (!hotelsOnly && q.city && (cityById(q.city) || {}).country === c) params.set('city', q.city);   // operatorning o'z shahar filtri
+      if (q.dateTo) params.set('dateTo', q.dateTo);                 // jo'nash oralig'i (operatorlar o'zida shu oraliq bo'yicha)
       if (fresh || stale) params.set('fresh', '1');
       const base = state.date;
       requests.push(trackLiveRequest(sync.request('/api/live/' + (hotelsOnly ? 'hotels' : 'tours') + '?' + params, {}, 60000).then(data => {
@@ -713,7 +757,9 @@
           if (D.live.entry(c, q, d) && d !== base) return;
           // Qo'shni kunlar — faqat eng arzonlari (server tanlangan kunni to'liq, qolganlarini 1-sahifa bilan oladi)
           D.live.set(c, q, d, { operators: d === base ? data.operators : (data.operators || []).map(x => Object.assign({}, x, { more: false })),
-            offers: (data.offers || []).filter(o => o.checkIn === d), partial: d !== base && !hotelsOnly,
+            // Paketlar sanasi bo'yicha kesilmaydi: tanlangan kun/oraliqqa tushmaganlari (masalan 17-dek kechqurun uchib,
+            // 18-dek mehmonxonaga kiradigan) "Yaqin sanalar" bo'limida ko'rsatiladi (computeTours, P.inDepartureRange)
+            offers: d === base ? (data.offers || []) : (data.offers || []).filter(o => P.dayOf(o) === d), partial: d !== base && !hotelsOnly,
             at: typeof data.age === 'number' ? Date.now() - data.age : data.at });
         });
       }).catch(err => {
@@ -748,7 +794,13 @@
 
     // Demo (soxta) mehmonxonalar hech qachon ko'rsatilmaydi: server bo'lmasa — "narx olib bo'lmadi" xabari
     const hotelsAll = liveMode ? D.live.hotels(dests, q, state.date) : [];
-    const rows = hotelsAll.map(h => ({ h, offers: D.offersFor(h, q, state.date) }));
+    // Asosiy natija — tanlangan jo'nash kuni yoki oralig'i [date .. dateTo] (P.dayOf: reys sanasi; yo'q bo'lsa kirish sanasi).
+    // Operator jo'nash/kirish sanasini bermagan paket ham asosiyda qoladi (operator o'zi shu sana bo'yicha bergan), sanasi yozilmaydi.
+    // Qolganlari (masalan 17-dek uchib, 18-dek mehmonxonaga kiradigan; yoki 19-dek, faqat 18-dek tanlanganda) — "Yaqin sanalar".
+    const inMain = (o) => !o.live || !P.dayOf(o) || P.inDepartureRange(o, state.date, q.dateTo);
+    const rowsAll = hotelsAll.map(h => ({ h, offers: D.offersFor(h, q, state.date) }));
+    const rows = rowsAll.map(r => ({ h: r.h, offers: r.offers.filter(inMain) }));
+    const nearRows = rowsAll.map(r => ({ h: r.h, offers: r.offers.filter(o => !inMain(o)) })).filter(r => r.offers.length);
     const selectedCity = activeCity();
     const cityMatcher = !liveMode && selectedCity && window.TB_CITIES
       ? window.TB_CITIES.cityMatcher(selectedCity.id, selectedCity.country) : null;
@@ -770,6 +822,7 @@
     const offersByHotel = {};
     offerIndex = {};
     rows.forEach(r => { offersByHotel[r.h.id] = r.offers; r.offers.forEach(o => { offerIndex[o.key] = { h: r.h, o }; }); });
+    nearRows.forEach(r => r.offers.forEach(o => { offerIndex[o.key] = { h: r.h, o }; }));   // "Yaqin sanalar" kartalaridan ham bron/taklif
     const hotelQuery = state.hotelQuery.trim().toLowerCase();
     const hotelVisible = (h) => {
       if (!starOn(h.stars) || !cityOn(cityKey(h))) return false;
@@ -783,7 +836,7 @@
     let lo = Infinity, hi = 0;
     rows.forEach(r => {
       if (!hotelVisible(r.h)) return;
-      r.offers.forEach(o => { if (passOffer(o, Infinity)) { lo = Math.min(lo, o.price); hi = Math.max(hi, o.price); } });
+      r.offers.forEach(o => { if (!o.noPrice && passOffer(o, Infinity)) { lo = Math.min(lo, o.price); hi = Math.max(hi, o.price); } });
     });
     if (!isFinite(lo)) { lo = 0; hi = 1000; }
     const capMin = Math.ceil(lo / 10) * 10;
@@ -802,8 +855,21 @@
     else list.sort((a, b) => rank(a) - rank(b) || (a.best.price - b.best.price));
 
     const inOffer = (k) => state.offer.some(x => x.key === k);
-    const datesLabel = fmtDay(state.date) + ' – ' + fmtDay(dt.addDays(state.date, state.nights));
-    const datesOf = (o) => { const d = (o && o.checkIn) || state.date; return fmtDay(d) + ' – ' + fmtDay(dt.addDays(d, state.nights)); };
+    // Xulosa: jo'nash sanasi yoki jo'nash oralig'i (qaytish sanasi oraliq oxiri sifatida ishlatilmaydi)
+    const datesLabel = q.dateTo ? t('dep_range', { a: fmtDay(state.date), b: fmtDay(q.dateTo) })
+      : fmtDay(state.date) + ' – ' + fmtDay(dt.addDays(state.date, state.nights));
+    // Kartadagi sanalar: faqat operator bergan sanalar. Mehmonxona: kirish + mehmonxona tunlari ("6+1" da 6), jo'nash: reys sanasi.
+    // Ikkalasi ham noma'lum bo'lsa — qidiruv sanasi yozilmaydi (bo'sh).
+    const datesOf = (o) => {
+      if (!o || !o.live) { const d = (o && o.checkIn) || state.date; return fmtDay(d) + ' – ' + fmtDay(dt.addDays(d, state.nights)); }
+      const parts = [];
+      if (o.depDate && o.depDate !== o.checkIn) parts.push(t('date_dep', { d: fmtDay(o.depDate) }));
+      if (o.checkIn) {
+        const hn = Number(o.hotelNights) || Number(o.nights) || state.nights;
+        parts.push(t('date_hotel', { a: fmtDay(o.checkIn), b: fmtDay(dt.addDays(o.checkIn, hn)) }));
+      } else if (o.depDate) parts.push(fmtDay(o.depDate) + ' – ' + fmtDay(dt.addDays(o.depDate, Number(o.nights) || state.nights)));
+      return parts.join(' · ') || t('date_unknown');
+    };
     let offerTotal = 0;
     const opSet = {};
 
@@ -817,24 +883,24 @@
       const ordered = r.live.concat(r.pass.filter(o => !bookable(o)));
       return {
         id: h.id, name: h.name, tint: c.tint, photo: hotelPhoto(h), country: countryName(h.country), stars: h.stars,
-        place: cityName(h.city) + ', ' + countryName(h.country), dates: datesOf(best) + ' · ' + t('nights_n', { n: state.nights }),
+        place: cityName(h.city) + ', ' + countryName(h.country), dates: datesOf(best) + ' · ' + nightsText(best),
         rating: h.rating ? h.rating.toFixed(1) : '', ratingWord: h.rating ? ratingWord(h.rating) : '',
         live: !!h.live, tour: best.tour || '',
         meal: mealLong(best.meal), room: roomName(best.room), availCode: availCodeOf(best), avail: t('avail_' + availCodeOf(best)), instant: best.instant,
-        bestKey: best.key, bestOp: best.op.name, bestPrice: money(shown(best.price)), canBook: bookable(best),
-        bookLabel: bookable(best) ? actionLabel(best) : t('stop_btn'),
-        perPerson: children() ? guests + ' · ' + t('group_total') : guests + ' · ' + t('per_person', { p: money(Math.round(shown(best.price) / state.adults)) }),
+        bestKey: best.key, bestOp: best.op.name, bestPrice: priceText(best), canBook: bookable(best),
+        bookLabel: bookable(best) ? actionLabel(best) : best.noPrice ? t('no_price') : t('stop_btn'),
+        perPerson: children() || best.noPrice ? guests + ' · ' + t('group_total') : guests + ' · ' + t('per_person', { p: perPersonText(best) }),
         hasSave: same.length > 1 && dearLive.price > cheapLive.price,
         save: same.length > 1 ? money(shown(dearLive.price) - shown(cheapLive.price)) : '',
         added: inOffer(best.key), open: !!state.open[h.id], facts: hotelFacts(h), photos: hotelGallery(h).length,
         pk: packageView(best), client: clientLine(best.price),
-        pills: r.live.slice(0, 3).map((o, i) => ({ op: o.op.name, color: o.op.color, price: money(shown(o.price)), best: i === 0 })),
+        pills: r.live.slice(0, 3).map((o, i) => ({ op: o.op.name, color: o.op.color, price: priceText(o), best: i === 0 })),
         more: r.live.length > 3 ? t('more_ops', { n: r.live.length - 3 }) : '',
         count: r.pass.length,
         offers: ordered.map((o, i) => ({
           key: o.key, op: o.op.name, color: o.op.color, site: o.op.site, meal: mealShort(o.meal) + ' (' + o.meal + ')', room: roomName(o.room),
           availCode: availCodeOf(o), avail: t('avail_' + availCodeOf(o)), seats: t('seats_' + o.seats),
-          confirm: o.instant ? t('conf_instant') : t('conf_hours'), price: money(shown(o.price)) + (o.withFlight && isHotels() ? ' ✈' : ''),
+          confirm: o.instant ? t('conf_instant') : t('conf_hours'), price: priceText(o) + (o.withFlight && isHotels() ? ' ✈' : ''),
           best: i === 0 && bookable(o), canBook: bookable(o), bookLabel: actionLabel(o, true), added: inOffer(o.key)
         }))
       };
@@ -850,18 +916,25 @@
     if (state.sort === 'rating') allTours.sort((a, b) => tRank(a) - tRank(b) || (b.h.rating - a.h.rating) || (a.o.price - b.o.price));
     else if (state.sort === 'stars') allTours.sort((a, b) => tRank(a) - tRank(b) || (b.h.stars - a.h.stars) || (a.o.price - b.o.price));
     else allTours.sort((a, b) => tRank(a) - tRank(b) || a.o.price - b.o.price);
-    const tours = state.groupBy !== 'tour' ? [] : allTours.slice(0, state.tourLimit).map(({ h, o }) => ({
+    const tourCard = ({ h, o }) => ({
       key: o.key, name: h.name, stars: h.stars, tint: D.byId[h.country].tint, photo: hotelPhoto(h), country: countryName(h.country),
-      place: cityName(h.city) + ', ' + countryName(h.country), dates: datesOf(o) + ' · ' + t('nights_n', { n: state.nights }),
+      place: cityName(h.city) + ', ' + countryName(h.country), dates: datesOf(o) + ' · ' + nightsText(o),
       rating: h.rating ? h.rating.toFixed(1) : '', ratingWord: h.rating ? ratingWord(h.rating) : '', live: !!h.live, tour: o.tour || '',
       op: o.op.name, color: o.op.color, site: o.op.site,
       meal: mealLong(o.meal), room: roomName(o.room), availCode: availCodeOf(o), avail: t('avail_' + availCodeOf(o)),
       seatsCode: o.seats, seats: t('th_seats') + ': ' + t('seats_' + o.seats), instant: o.instant,
-      price: money(shown(o.price)),
-      perPerson: children() ? guests + ' · ' + t('group_total') : guests + ' · ' + t('per_person', { p: money(Math.round(shown(o.price) / state.adults)) }),
-      canBook: bookable(o), bookLabel: bookable(o) ? actionLabel(o) : t('stop_btn'), added: inOffer(o.key), facts: hotelFacts(h),
+      price: priceText(o),
+      perPerson: children() || o.noPrice ? guests + ' · ' + t('group_total') : guests + ' · ' + t('per_person', { p: perPersonText(o) }),
+      canBook: bookable(o), bookLabel: bookable(o) ? actionLabel(o) : o.noPrice ? t('no_price') : t('stop_btn'), added: inOffer(o.key), facts: hotelFacts(h),
       photos: hotelGallery(h).length, pk: packageView(o), client: clientLine(o.price)
-    }));
+    });
+    const tours = state.groupBy !== 'tour' ? [] : allTours.slice(0, state.tourLimit).map(tourCard);
+    // "Yaqin sanalar": tanlangan kun/oraliqqa tushmagan paketlar — asosiy natijaga qo'shilmaydi, sana bo'yicha alohida
+    // (har bir ko'rinishda: turlar, mehmonxonalar, taxta). Shu filtrlar bilan; jo'nash kuni, keyin narx bo'yicha.
+    const nearAll = [];
+    nearRows.forEach(r => { if (hotelVisible(r.h)) r.offers.forEach(o => { if (passOffer(o, cap)) nearAll.push({ h: r.h, o }); }); });
+    nearAll.sort((a, b) => String(P.dayOf(a.o)).localeCompare(String(P.dayOf(b.o))) || tRank(a) - tRank(b) || a.o.price - b.o.price);
+    const nearby = nearAll.slice(0, NEAR_LIMIT).map(x => Object.assign(tourCard(x), { day: wd(P.dayOf(x.o)) + ', ' + fmtDay(P.dayOf(x.o)) }));
 
     // "Operatorlar bo'yicha" (taxta): har operator — alohida ustun; ichida shu filtr bo'yicha uning barcha paketlari,
     // operator saytidagidek eng arzonidan qimmatiga. Ustunlar — sotiladigan eng arzon paketi bo'yicha.
@@ -878,13 +951,13 @@
         const cheapest = rows.find(x => bookable(x.o)) || rows[0];
         return {
           id, name: op.name, color: op.color, site: op.site, count: rows.length, cheapest: cheapest.o.price, soldOut: !bookable(cheapest.o),
-          from: money(shown(cheapest.o.price)), more: Math.max(0, rows.length - limit),
+          from: priceText(cheapest.o), more: Math.max(0, rows.length - limit),
           opMore: !!opMoreOn[id], opLoading: !!opLoading[id], opFailed: !!opLoadFailed[id] && !opLoading[id] && Date.now() - opLoadFailed[id] < 60000,
           rows: rows.slice(0, limit).map(({ h, o }) => ({
             key: o.key, name: h.name, stars: h.stars, place: cityName(h.city), meal: o.meal, mealLong: mealLong(o.meal), room: roomName(o.room),
             gds: !!o.gds, dep: packageView(o).dep, seatsCode: o.seats, seats: t('th_seats') + ': ' + t('seats_' + o.seats), availCode: availCodeOf(o), avail: t('avail_' + availCodeOf(o)),
-            price: money(shown(o.price)), perPerson: children() ? t('group_total') : t('per_person', { p: money(Math.round(shown(o.price) / state.adults)) }),
-            canBook: bookable(o), added: inOffer(o.key), tour: o.tour || ''
+            price: priceText(o), perPerson: children() || o.noPrice ? t('group_total') : t('per_person', { p: perPersonText(o) }),
+            canBook: bookable(o), added: inOffer(o.key), tour: o.tour || '', nights: nightsText(o), split: !!P.nightsSplit(o, state.nights)
           }))
         };
       }).sort((a, b) => a.soldOut - b.soldOut || a.cheapest - b.cheapest);
@@ -954,13 +1027,13 @@
           return rows;
         })(),
         sel: sel ? { key: sel.key, op: sel.op.name, color: sel.op.color, site: sel.op.site, meal: mealLong(sel.meal), room: roomName(sel.room),
-          availCode: availCodeOf(sel), avail: t('avail_' + availCodeOf(sel)), price: money(shown(sel.price)), canBook: bookable(sel), bookLabel: bookable(sel) ? actionLabel(sel) : t('stop_btn'),
+          availCode: availCodeOf(sel), avail: t('avail_' + availCodeOf(sel)), price: priceText(sel), canBook: bookable(sel), bookLabel: bookable(sel) ? actionLabel(sel) : sel.noPrice ? t('no_price') : t('stop_btn'),
           added: inOffer(sel.key), tour: sel.tour || '', pk: packageView(sel), client: clientLine(sel.price),
-          perPerson: children() ? guests + ' · ' + t('group_total') : guests + ' · ' + t('per_person', { p: money(Math.round(shown(sel.price) / state.adults)) }) } : null,
+          perPerson: children() || sel.noPrice ? guests + ' · ' + t('group_total') : guests + ' · ' + t('per_person', { p: perPersonText(sel) }) } : null,
         offers: dOffers.map((o, i) => ({
           key: o.key, op: o.op.name, color: o.op.color, site: o.op.site, meal: mealShort(o.meal) + ' (' + o.meal + ')', room: roomName(o.room),
           availCode: availCodeOf(o), avail: t('avail_' + availCodeOf(o)), seats: t('seats_' + o.seats),
-          confirm: o.instant ? t('conf_instant') : t('conf_hours'), price: money(shown(o.price)) + (o.withFlight && isHotels() ? ' ✈' : ''),
+          confirm: o.instant ? t('conf_instant') : t('conf_hours'), price: priceText(o) + (o.withFlight && isHotels() ? ' ✈' : ''),
           best: i === 0 && bookable(o), canBook: bookable(o), bookLabel: actionLabel(o, true), added: inOffer(o.key), selected: sel && o.key === sel.key
         }))
       };
@@ -1016,9 +1089,12 @@
       const past = d < today;
       let m = Infinity;
       if (!past) {
-        hotelsAll.forEach(h => {
-          if (!hotelVisible(h)) return;
-          D.offersFor(h, q, d).forEach(o => { if (bookable(o) && passOffer(o, cap)) m = Math.min(m, o.price); });
+        // Kun narxi — shu kuni JO'NAYDIGAN paketlar: o'sha kun qidiruvidan va joriy qidiruvdagi shu kunga tushadiganlardan
+        const onDay = (o) => (P.dayOf(o) ? P.dayOf(o) === d : d === state.date);
+        rowsAll.forEach(r => {
+          if (!hotelVisible(r.h)) return;
+          const own = d === state.date ? [] : D.offersFor(r.h, q, d);
+          own.concat(r.offers).forEach(o => { if (onDay(o) && bookable(o) && passOffer(o, cap)) m = Math.min(m, o.price); });
         });
       }
       return { d, off, m, past };
@@ -1062,6 +1138,8 @@
       return { id: o.id, name: o.name, color: o.color, site: o.site, sys: o.sys, live: o.live || !!liveOps[o.id], cnt, on: state.ops[o.id] !== false,
         sub: staleOps[o.id] ? t('op_stale', { time: staleTime(staleOps[o.id]) }) + ' · ' + t('offers_n', { n: cnt })
           : liveErrors[o.id] === 'verification_required' ? t('op_verification_required')
+          // Login, timeout, operator xatosi — "0 ta taklif" (ya'ni "tur yo'q") deb ko'rsatilmaydi
+          : liveErrors[o.id] && !cnt ? t(/auth|login/.test(liveErrors[o.id]) ? 'op_err_auth' : 'op_err')
           : (o.own ? t('op_own') + ' · ' : '') + t('offers_n', { n: cnt }) + (isFinite(mn) ? ' · ' + t('from_price', { p: money(shown(mn)) }) : '') };
     }).sort((a, b) => b.cnt - a.cnt);    // ko'p taklif berganlari tepada
 
@@ -1094,6 +1172,7 @@
     return {
       my, dests, multi, destChips, allDestsOn: dests.length === my.length,
       regions, hot, days, ops, cityChecks, hotelChoices, capMin, capMax, cap, active, hotels, tours, tourTotal: allTours.length, board, detail,
+      nearby, nearTotal: nearAll.length,
       // "Chipta narxi ko'rsatilgan" filtri — faqat natijalarda chipta narxi bor takliflar bo'lsa (operatorlar odatda bermaydi)
       hasTickets: rows.some(r => r.offers.some(o => o.ticket && o.ticket.price > 0)),
       // Sukut bo'yicha GDS paketlar yashirin: natija bo'sh bo'lsa-yu GDS paketlar topilgan bo'lsa — buni ochiq aytamiz
@@ -1330,6 +1409,16 @@
     ${hOnly ? '' : viewCityField(vm)}
     ${hOnly ? '' : viewHotelChoiceField(vm)}
     ${dateButton('f-date', 'date', state.date, t(hOnly ? 'f_checkin' : 'f_date'))}
+    ${hOnly ? '' : `
+    <div class="field f-date" data-key="dto">
+      <label for="f-dto" class="label">${esc(t('f_date_to'))}</label>
+      <div class="row" style="gap:6px">
+        <button type="button" id="f-dto" class="input date-btn" data-action="pickDate" data-arg="dTo" aria-haspopup="dialog">
+          ${I.cal}<span class="grow ellipsis">${esc(rangeTo() ? fmtLong(rangeTo()) : t('f_date_to_none'))}</span>
+        </button>
+        ${rangeTo() ? `<button type="button" class="btn btn-sm" data-action="clearDateTo" aria-label="${esc(t('f_date_to_clear'))}">${I.close}</button>` : ''}
+      </div>
+    </div>`}
     ${dateButton('f-tret', 'tRet', dt.addDays(state.date, state.nights), t(hOnly ? 'f_checkout' : 'f_ret_tour'))}
     <div class="field f-nights">
       <label for="f-nights" class="label">${esc(t('f_nights'))}</label>
@@ -1462,6 +1551,8 @@
   }
   const serverDown = () => !!sync && sync.publicSite() && !sync.online();
   const liveFailedText = () => t(serverDown() ? 'acc_offline' : 'live_failed');
+  // Javob bergan operatorlarning hammasi xato bergan (paket ham, "paket yo'q" ham yo'q) — bu "tur yo'q" emas, qidiruv xatosi
+  const liveErrOnly = (live) => !!(live && live.report && live.report.err > 0 && !live.report.ok && !live.report.stale && !live.report.empty && !live.waiting);
   const noServerText = () => t(serverDown() || !syncChecked ? 'acc_offline' : 'acc_need_server');
   // Akkaunt holati (js/account.js); server bo'lmasa — available: false
   function account() {
@@ -1766,6 +1857,7 @@
         ${r.dep ? `<div class="bcard-dep">✈ ${esc(r.dep)}</div>` : ''}
         <div class="bcard-foot">
           ${r.gds ? `<span class="pill pk-gds" title="${esc(t('gds_hint'))}">GDS</span>` : ''}
+          ${r.split ? `<span class="pill av-few">${esc(r.nights)}</span>` : ''}
           <span class="pill av-${esc(r.availCode)}">${esc(r.avail)}</span>
           ${isHotels() ? '' : `<span class="pill${r.seatsCode === 'few' ? ' av-few' : r.seatsCode === 'none' ? ' av-stop' : ''}">${esc(r.seats)}</span>`}
           <button type="button" class="btn btn-sm btn-add btn-add-sm" data-action="add" data-arg="${esc(r.key)}" aria-pressed="${r.added}"${r.canBook ? '' : ' disabled'}>${esc(r.added ? t('in_offer') : t('add_sm'))}</button>
@@ -1932,15 +2024,25 @@
   <div class="empty" data-key="empty-live">${vm.hiddenGds ? `
     <p class="bold" style="font-size:17px">${esc(t('gds_hidden_title', { n: vm.hiddenGds }))}</p>
     <p class="muted" style="margin:6px 0 14px;font-size:14px">${esc(t('gds_hidden_text'))}</p>
-    <button type="button" class="btn btn-dark" data-action="showGds">${esc(t('gds_hidden_btn'))}</button>` : `
+    <button type="button" class="btn btn-dark" data-action="showGds">${esc(t('gds_hidden_btn'))}</button>` : liveErrOnly(vm.live) ? `
+    <p class="bold" style="font-size:17px">${esc(t('live_search_err_title'))}</p>
+    <p class="muted" style="margin:6px 0 14px;font-size:14px">${esc(t('live_search_err_text', { n: vm.live.report.err }))}</p>
+    <button type="button" class="btn btn-dark" data-action="recheckFailed">${esc(t('live_recheck'))}</button>` : `
     <p class="bold" style="font-size:17px">${esc(t(vm.live.waiting ? 'live_wait_title' : isHotels() ? 'live_empty_title_h' : 'live_empty_title'))}</p>
-    <p class="muted" style="margin:6px 0 14px;font-size:14px">${esc(vm.live.waiting ? t('live_wait_text', { n: vm.live.waiting }) : t('live_empty_text'))}</p>`}
+    <p class="muted" style="margin:6px 0 14px;font-size:14px">${esc(vm.live.waiting ? t('live_wait_text', { n: vm.live.waiting })
+      : vm.live.report && vm.live.report.err ? t('live_empty_partial', { n: vm.live.report.err }) : t('live_empty_text'))}</p>`}
   </div>` : `
   <div class="empty" data-key="empty">
     <p class="bold" style="font-size:17px">${esc(t('empty_title'))}</p>
     <p class="muted" style="margin:6px 0 14px;font-size:14px">${esc(t('empty_text'))}</p>
     <button type="button" class="btn btn-dark" data-action="reset">${esc(t('empty_btn'))}</button>
   </div>`}
+  ${vm.nearby && vm.nearby.length ? `
+  <div class="near-dates" data-key="near-dates">
+    <h3 class="near-title">${esc(t('near_title'))}</h3>
+    <p class="small muted">${esc(t(state.dateTo ? 'near_text_range' : 'near_text', { n: vm.nearTotal }))}</p>
+    ${vm.nearby.map(x => `<p class="near-day small bold">${esc(x.day)}</p>` + viewTour(x)).join('')}
+  </div>` : ''}
 </section>`;
   }
 
@@ -2129,9 +2231,11 @@
     } else {
       if (!bookable(x.o)) return;
       item = {
-        product: isHotels() ? 'hotel' : 'tour', key, hotelId: x.h.id, opId: x.o.op.id, date: x.o.checkIn || state.date, nights: state.nights,
+        product: isHotels() ? 'hotel' : 'tour', key, hotelId: x.h.id, opId: x.o.op.id, date: x.o.checkIn || P.dayOf(x.o) || state.date, nights: state.nights,
         adults: state.adults, childAges: state.childAges.slice(), rooms: state.rooms,
-        meal: x.o.meal, room: x.o.room, price: x.o.price
+        meal: x.o.meal, room: x.o.room, price: x.o.price,
+        // Operator summasi o'z valyutasida, "6+1", reys sanasi — taklif matni kartadagidek bo'lsin
+        opPrice: x.o.opPrice || null, opCurrency: x.o.opCurrency || '', hotelNights: x.o.hotelNights || null, depDate: x.o.depDate || null
       };
       // Tur: qayerdan uchish va reys vaqti ham taklif matniga kiradi
       if (!isHotels()) {
@@ -2215,8 +2319,9 @@
       const b = D.hotFor(id, state.from, today, isHotels());
       if (b) setState({ dests: [id], city: '', hotelFocus: '', hotelQuery: '', date: b.date, nights: 7, adults: 2, childAges: [], rooms: 1, cities: {}, maxPrice: null, open: {} });
     },
+    clearDateTo: () => setState({ dateTo: '', maxPrice: null, open: {} }),
     day: (iso) => {
-      const patch = { date: iso, maxPrice: null, open: {} };
+      const patch = { date: iso, dateTo: keepTo(iso), maxPrice: null, open: {} };
       // Aviachipta: qaytish sanasi ham shuncha kunga suriladi (safar davomiyligi o'zgarmaydi)
       if (state.tab === 'flights' && state.trip === 'rt') patch.fRet = dt.addDays(retDate(), daysBetween(state.date, iso));
       setState(patch);
@@ -2224,19 +2329,21 @@
     // Sana tanlagich: oylik kalendar (js/calendar.js, operator saytlaridagidek). Bron qilingan kunlar qizil va tanlab bo'lmaydi.
     // calendar.js yuklanmagan bo'lsa — eski aylanma tanlagich (js/wheel.js).
     pickDate: (field) => {
-      const isTRet = field === 'tRet', isRet = field === 'fRet';
-      const btnId = isTRet ? 'f-tret' : isRet ? 'f-ret' : 'f-date';
-      const value = isTRet ? dt.addDays(state.date, state.nights) : isRet ? retDate() : state.date;
-      const min = isTRet || isRet ? dt.addDays(state.date, 1) : today;
-      const max = isTRet ? dt.addDays(state.date, 30) : dt.addDays(today, 730);
-      const title = t(isTRet ? (isHotels() ? 'f_checkout' : 'f_ret_tour') : isRet ? 'f_ret' : isHotels() ? 'f_checkin' : 'f_date');
+      const isTRet = field === 'tRet', isRet = field === 'fRet', isTo = field === 'dTo';
+      const btnId = isTRet ? 'f-tret' : isRet ? 'f-ret' : isTo ? 'f-dto' : 'f-date';
+      const value = isTRet ? dt.addDays(state.date, state.nights) : isRet ? retDate() : isTo ? (rangeTo() || dt.addDays(state.date, 1)) : state.date;
+      const min = isTRet || isRet || isTo ? dt.addDays(state.date, 1) : today;
+      const max = isTRet ? dt.addDays(state.date, 30) : isTo ? dt.addDays(state.date, RANGE_MAX_DAYS - 1) : dt.addDays(today, 730);
+      const title = t(isTRet ? (isHotels() ? 'f_checkout' : 'f_ret_tour') : isRet ? 'f_ret' : isTo ? 'f_date_to' : isHotels() ? 'f_checkin' : 'f_date');
       const onPick = (iso) => {
-        if (isTRet) {
+        // Jo'nash oralig'i oxiri: tanlangan jo'nash kunidan keyin, 14 kunlik oyna ichida (qaytish sanasi emas)
+        if (isTo) { if (iso > state.date && iso <= dt.addDays(state.date, RANGE_MAX_DAYS - 1) && iso !== state.dateTo) setState({ dateTo: iso, maxPrice: null, open: {} }); }
+        else if (isTRet) {
           // Qaytish (chiqish) sanasi: uchishdan 1–30 kecha keyin; tanlansa — tunlar soni shundan
           const n = daysBetween(state.date, iso);
           if (n >= 1 && n <= 30 && n !== state.nights) setState({ nights: n, maxPrice: null, open: {} });
         } else if (isRet) { if (iso > state.date && iso !== state.fRet) setState({ fRet: iso }); }
-        else if (iso >= today && iso !== state.date) setState({ date: iso, maxPrice: null, open: {} });
+        else if (iso >= today && iso !== state.date) setState({ date: iso, dateTo: keepTo(iso), maxPrice: null, open: {} });
       };
       const anchor = document.getElementById(btnId);
       if (window.CalendarPicker) {
@@ -2342,8 +2449,9 @@
           if (!hotelsOnly) params.set('from', q.from);
           if (!hotelsOnly && q.hotel) params.set('hotel', q.hotel);
           if (!hotelsOnly && q.city && (cityById(q.city) || {}).country === c) params.set('city', q.city);
+          if (q.dateTo) params.set('dateTo', q.dateTo);
           jobs.push(sync.request('/api/live/' + (hotelsOnly ? 'hotels' : 'tours') + '?' + params, {}, 90000).then(data => {
-            D.live.set(c, q, day, { operators: data.operators, offers: (data.offers || []).filter(x => x.checkIn === day) }, 'more');
+            D.live.set(c, q, day, { operators: data.operators, offers: data.offers || [] }, 'more');
           }).catch(() => {}));
         });
       });
@@ -2362,9 +2470,10 @@
         const params = new URLSearchParams({ country: c, date: state.date, window: 0, nights: q.nights, adults: q.adults, children: q.childAges.join(','), from: q.from, op: id, page: st.next });
         if (q.hotel) params.set('hotel', q.hotel);
         if (q.city && (cityById(q.city) || {}).country === c) params.set('city', q.city);
+        if (q.dateTo) params.set('dateTo', q.dateTo);
         const day = state.date;
         return sync.request('/api/live/tours?' + params, {}, 90000).then(data => {
-          D.live.set(c, q, day, { operators: data.operators, offers: (data.offers || []).filter(o => o.checkIn === day) }, 'more');
+          D.live.set(c, q, day, { operators: data.operators, offers: data.offers || [] }, 'more');
         });
       }).filter(Boolean);
       if (!jobs.length) return;
@@ -2439,7 +2548,9 @@
           if (q0.city && (cityById(q0.city) || {}).country === c) params.city = q0.city;
         }
         payload.verify = { kind: isHotels() ? 'hotels' : 'tours', params, opId: x.o.op.id, hotel: x.h.name,
-          room: x.o.room, meal: x.o.mealRaw || x.o.meal, tour: x.o.tour || '', checkIn: x.o.checkIn || state.date };
+          room: x.o.room, meal: x.o.mealRaw || x.o.meal, tour: x.o.tour || '', checkIn: x.o.checkIn || null,   // noma'lum kirish sanasi qidiruv sanasi bilan almashtirilmaydi (server ham shunday saqlaydi)
+          // Aynan shu paket (boshqa tarif yoki "6+1" narxi olinmasin)
+          tariff: x.o.tariff || '', offerId: x.o.offerId || '', hotelNights: x.o.hotelNights || null, depDate: x.o.depDate || null, dep: typeof x.o.dep === 'number' ? x.o.dep : null };
       }
       sync.create(payload).then(b => {
         // Server narxi brauzerdagidan farq qilsa — ogohlantiriladi (bron so'rovida server narxi saqlangan)

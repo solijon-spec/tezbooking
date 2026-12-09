@@ -45,6 +45,10 @@ const DEFAULT_SEARCHES = {
   flights: (op, q) => (adapterOf(op).searchFlights || unsupported)(op, q)
 };
 
+// Narx bo'yicha (arzonidan); narxi yo'q paket (price null) — oxirida, 0 deb olinmaydi
+const priceKey = (o) => (o && o.price > 0 ? o.price : Infinity);
+const byPrice = (a, b) => { const x = priceKey(a), y = priceKey(b); return x === y ? 0 : x - y; };
+
 const OPERATORS = [
   { id: 'prestige', name: 'Prestige', search: 'https://online.uz-prestige.com/search_tour' },
   { id: 'kazunion', name: 'Kazunion', search: 'https://online.kazunion.com/search_tour' },
@@ -212,7 +216,7 @@ function createLive({
       if (!best[t.date] || t.price < best[t.date].price) best[t.date] = t;
     });
     return offers.map(o => {
-      const t = !o.gds && best[o.checkIn];
+      const t = !o.gds && o.price > 0 && best[o.checkIn];
       if (!t) return o;
       const ticket = {
         price: t.price, airline: t.airline || '', no: t.no || '', dep: t.dep, arr: t.arr, fromCode: t.fromCode || '', toCode: t.toCode || '',
@@ -323,7 +327,7 @@ function createLive({
   const nearKey = (kind, operator, query) => {
     if (!query || !/^\d{4}-\d{2}-\d{2}$/.test(String(query.date || ''))) return null;
     const q = Object.assign({}, query);
-    delete q.date; delete q.window; delete q.page; delete q.op;
+    delete q.date; delete q.dateTo; delete q.window; delete q.page; delete q.op;
     return kind + '|' + (operator.authKey || operator.id) + '|' + JSON.stringify(q);
   };
   const isoShift = (iso, days) => new Date(Date.parse(iso + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10);
@@ -331,22 +335,25 @@ function createLive({
   function nearbyGood(nk, query) {
     if (Number(query.page) > 1) return null;
     const w = Math.max(0, Math.min(7, Number(query.window) || 0));
-    const lo = isoShift(query.date, -w), hi = isoShift(query.date, w);
+    const lo = isoShift(query.date, -w);
+    const hi = query.dateTo && query.dateTo > isoShift(query.date, w) ? query.dateTo : isoShift(query.date, w);
     const seen = new Set();
     const offers = [];
     let at = Infinity, cityApplied = false;
     lastGood.near(nk).forEach(entry => {
       let used = false;
       (entry.offers || []).forEach(o => {
-        if (!o || !o.checkIn || o.checkIn < lo || o.checkIn > hi) return;
-        const id = [o.hotel, o.checkIn, o.nights, o.room, o.meal, o.price].join('|');
+        // Jo'nash sanasi (bo'lmasa mehmonxonaga kirish) bo'yicha — oraliq qidiruvi ham jo'nash bo'yicha
+        const day = o && (o.depDate || o.checkIn);
+        if (!day || day < lo || day > hi) return;
+        const id = [o.hotel, o.checkIn, o.nights, o.hotelNights, o.room, o.meal, o.tour, o.tariff, o.offerId, o.depDate, o.dep, o.price].join('|');
         if (seen.has(id)) return;
         seen.add(id); offers.push(o); used = true;
       });
       if (used) { at = Math.min(at, entry.at); cityApplied = cityApplied || !!entry.cityApplied; }
     });
     if (!offers.length) return null;
-    offers.sort((a, b) => a.price - b.price);
+    offers.sort(byPrice);
     return { at, offers: offers.slice(0, PER_OP), cityApplied };
   }
 
@@ -402,9 +409,10 @@ function createLive({
     }
     try {
       const response = await searchOperator(kind, operator, query);
-      const notBookable = offer => offer.avail === 'stop' || offer.seats === 'none';
+      // Bron qilib bo'lmaydi: narx yo'q, sotuv yopiq yoki reysda joy yo'q (narx va joy alohida — ikkalasi ham saqlanadi)
+      const notBookable = offer => !(offer.price > 0) || offer.avail === 'stop' || offer.seats === 'none';
       const offers = response.offers
-        .sort((a, b) => Number(notBookable(a)) - Number(notBookable(b)) || a.price - b.price)
+        .sort((a, b) => Number(notBookable(a)) - Number(notBookable(b)) || byPrice(a, b))
         .slice(0, PER_OP);
       result = {
         id: operator.id,
@@ -451,7 +459,8 @@ function createLive({
       // aged — biror operator natijasi eskirgan bazadan (yangisi fonda olinmoqda): kesh tezroq (1 daqiqada) yangilanadi
       aged: results.some(r => r.aged) || undefined,
       offers: [].concat(...results.map(result => result.offers)),
-      operators: results.map(({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt }) => ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt })),
+      // incomplete — operator sahifalarining bir qismi kelmadi (vaqt/xato): sayt buni "hammasi" deb ko'rsatmaydi
+      operators: results.map(({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt, incomplete }) => ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt, incomplete: !!incomplete })),
       at: now()
     };
   }
@@ -830,16 +839,23 @@ function createLive({
       lastGood.near(nk, 50).forEach(entry => {
         if (!currentGen(entry) || t - entry.at > VERIFY_MAX_AGE) return;
         (entry.offers || []).forEach(o => {
-          if (o.checkIn !== v.checkIn || norm(o.hotel) !== norm(v.hotel) || norm(o.room || 'std') !== norm(v.room || 'std')) return;
+          if ((o.checkIn || null) !== (v.checkIn || null) || norm(o.hotel) !== norm(v.hotel) || norm(o.room || 'std') !== norm(v.room || 'std')) return;
           if (v.meal && norm(o.mealRaw || o.meal) !== norm(v.meal) && norm(o.meal) !== norm(v.meal)) return;
           if (v.tour != null && v.tour !== '' && norm(o.tour) !== norm(v.tour)) return;
+          // Aynan shu paket: tarif, mehmonxona tunlari ("6+1"), jo'nash — brauzer yuborgan bo'lsa (eski brauzer yubormaydi)
+          if (v.tariff && norm(o.tariff) !== norm(v.tariff)) return;
+          if (v.hotelNights && Number(o.hotelNights || 0) !== Number(v.hotelNights)) return;
+          if (v.depDate && o.depDate && o.depDate !== v.depDate) return;
+          if (v.offerId && o.offerId && String(o.offerId) !== String(v.offerId)) return;
+          if (typeof v.dep === 'number' && typeof o.dep === 'number' && o.dep !== v.dep) return;
           hits.push({ o, at: entry.at });
         });
       });
       if (!hits.length) continue;
       // Eng yangi natija; unda bir nechta bo'lsa — eng arzoni
       const newest = Math.max(...hits.map(h => h.at));
-      const best = hits.filter(h => h.at === newest).sort((a, b) => a.o.price - b.o.price)[0];
+      const best = hits.filter(h => h.at === newest).sort((a, b) => byPrice(a.o, b.o))[0];
+      if (!(best.o.price > 0)) return { status: 'no_price', at: best.at };
       const sold = best.o.avail === 'stop' || best.o.seats === 'none';
       return { status: sold ? 'sold_out' : 'ok', price: best.o.price, at: best.at };
     }

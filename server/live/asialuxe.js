@@ -125,9 +125,10 @@ function parseHotels(op, j, q, cityName) {
   const out = [];
   for (const h of j.hotels || []) {
     const room = (h.rooms || [])[0];
-    if (!room || (h.currency || room.currency) !== 'USD') continue;
-    const price = Number(room.package_total || h.total);
-    if (!(price > 0) || !h.name) continue;
+    const price = Number(room ? room.package_total || h.total : h.total);
+    const priced = price > 0;
+    // USD da so'raladi; boshqa valyutadagi narx olinmaydi. Narx yo'q bo'lsa — qator qoladi, price null ("Narx mavjud emas")
+    if (!room || !h.name || (priced && (h.currency || room.currency) !== 'USD')) continue;
     const flight = h.flight && (flights.get(h.flight.result_id) || h.flight);
     const outbound = ((flight && flight.segments) || []).filter(s => !s.is_return);
     const first = outbound[0], last = outbound[outbound.length - 1];
@@ -138,10 +139,17 @@ function parseHotels(op, j, q, cityName) {
       tour: (j.direction && j.direction.name) || '', gds: !!(j.direction && j.direction.channel && j.direction.channel !== 'charter'),
       dep: first ? minutesOf(first.departure_time) : null, depDate: first ? first.departure_date || null : null,
       fromCode: first ? String(first.departure || '') : '', toCode: last ? String(last.arrival || '') : '',
-      checkIn: q.date, nights: Number(h.nights || room.nights) || q.nights,
+      // Mehmonxonaga kirish sanasi: operator yozsa — o'sha; aks holda NOMA'LUM (qidiruv sanasi kirish deb o'ylab topilmaydi).
+      // searchDate — so'ralgan begin_date (date_mode: fixed): sana tasmasi va bron so'rovi uchun, kartada jo'nash deb yozilmaydi.
+      checkIn: String(room.check_in || h.check_in || h.checkin || '').slice(0, 10) || null, searchDate: q.date,
+      nights: Number(h.nights || room.nights) || q.nights,
       meal: mealCode(room.board || (room.boards || [])[0] || ''), mealRaw: room.board || '',
       room: String(room.name || '').trim(), roomKey: String(room.room_code || ''), mealKey: String(room.board_code || ''),
-      price: Math.round(price), avail: 'ok', seats: 'ok'
+      // Paket kimligi: operator tanlagan reys (result_id) — boshqa reysli narx bu paket o'rniga qo'yilmaydi
+      offerId: flight && flight.result_id ? String(flight.result_id) : '',
+      // Narx — operatorning package_total summasi aynan (2026-12-08 gacha butun songa yaxlitlanardi).
+      // Joy: javobda mehmonxona/reys mavjudligi yo'q — "joy bor" deb o'ylab topilmaydi, "so'rov bo'yicha" (operatorda tasdiqlanadi)
+      price: priced ? Math.round(price * 100) / 100 : null, avail: 'req', seats: 'ok'
     });
   }
   return out;
@@ -263,13 +271,16 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
     }));
     let offers = [].concat(...results.map(r => r.offers));
     if (matchHotel) offers = offers.filter(o => matchHotel(o.hotel));
+    // Asialuxe faqat aniq sana (date_mode: fixed) bilan qidiriladi: jo'nash oralig'i so'ralsa faqat birinchi kuni olinadi —
+    // natija qisman (oraliqning qolgan kunlari "tur yo'q" degani emas). Xato bergan shahar ham natijani qisman qiladi.
+    const partial = (!!q.dateTo && q.dateTo > q.date) || results.some(r => r.error);
     if (!offers.length) {
       const failed = results.filter(r => r.error);
       if (failed.length === results.length) throw failed[0].error;     // hamma shahar xato — operator xatosi
-      return { offers: [], note: results.every(r => r.noHotel) ? 'no_hotel' : 'empty' };
+      return { offers: [], note: results.every(r => r.noHotel) ? 'no_hotel' : 'empty', incomplete: partial };
     }
     const more = results.some(r => r.more);
-    return { offers, note: '', more, next: more ? page + 1 : undefined, cityApplied: !!q.city };
+    return { offers, note: '', more, next: more ? page + 1 : undefined, cityApplied: !!q.city, incomplete: partial };
   } finally { clearTimeout(timer); }
 }
 

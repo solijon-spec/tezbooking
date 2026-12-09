@@ -1,6 +1,8 @@
 'use strict';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+// Jo'nash oralig'i: ko'pi bilan shuncha kun (operatorga so'rov sahifalari ko'paymasin)
+const RANGE_MAX_DAYS = 14;
 // Jo'nash shaharlari: Toshkent, Samarqand, Buxoro, Urganch, Namangan, Farg'ona, Andijon, Termiz, Navoiy, Qarshi, Nukus, Dushanbe
 const FROM_IDS = ['tas', 'skd', 'bhk', 'ugc', 'nma', 'feg', 'azn', 'tmj', 'nvi', 'ksq', 'ncu', 'dyu'];
 
@@ -86,6 +88,14 @@ function parseLiveQuery(kind, url, { countries, now = Date.now() }) {
   const opValues = params.getAll('op'), pageValues = params.getAll('page');
   if (opValues.length > 1 || pageValues.length > 1 || (opValues.length !== pageValues.length)) return null;
   const query = { country: countryValues[0], date, nights, adults, childAges, from, window };
+  // Jo'nash oralig'i (ixtiyoriy): date..dateTo — JO'NASH sanasi bo'yicha (qaytish sanasi emas). Ko'pi bilan 14 kun.
+  const toValues = params.getAll('dateTo');
+  if (toValues.length > 1) return null;
+  if (toValues.length && toValues[0] !== '') {
+    const dateTo = toValues[0];
+    if (!validDate(dateTo) || dateTo < date || dateTo > addDays(date, RANGE_MAX_DAYS - 1)) return null;
+    if (dateTo > date) query.dateTo = dateTo;
+  }
   if (opValues.length) {
     const page = integerParam(params, 'page', 1, 100);
     if (!/^[a-z]{2,20}$/.test(opValues[0]) || page === null) return null;
@@ -97,4 +107,4 @@ function parseLiveQuery(kind, url, { countries, now = Date.now() }) {
   return query;
 }
 
-module.exports = { validDate, parseLiveQuery, FROM_IDS };
+module.exports = { validDate, parseLiveQuery, FROM_IDS, RANGE_MAX_DAYS };

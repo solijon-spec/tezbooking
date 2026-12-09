@@ -113,7 +113,7 @@ function createBookingsApi({ db, sendJson, readBody, accounts, clientIp = (req) 
       // Narx va joy — serverning o'z qidiruv natijasidan (tur va mehmonxona; aviachiptada tekshiruv yo'q — narx belgisiz qoladi)
       if (verify && body && body.verify && input.product !== 'flight') {
         const check = await verify(agency, body.verify);
-        if (check && check.status === 'sold_out') return sendJson(res, 409, { error: 'not_available' });
+        if (check && (check.status === 'sold_out' || check.status === 'no_price')) return sendJson(res, 409, { error: 'not_available' });
         if (check && check.status === 'not_found') return sendJson(res, 409, { error: 'recheck' });
         if (check && check.status === 'ok') {
           input.clientPrice = input.price;

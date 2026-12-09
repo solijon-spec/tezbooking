@@ -8,7 +8,8 @@ try { ({ DatabaseSync } = require('node:sqlite')); } catch (error) { DatabaseSyn
 
 const MIGRATIONS = [
   { version: 1, file: path.join(__dirname, 'migrations', '001_initial.sql') },
-  { version: 2, file: path.join(__dirname, 'migrations', '002_orchestration.sql') }
+  { version: 2, file: path.join(__dirname, 'migrations', '002_orchestration.sql') },
+  { version: 3, file: path.join(__dirname, 'migrations', '003_manual_checks.sql') }
 ];
 
 function open(file) {
