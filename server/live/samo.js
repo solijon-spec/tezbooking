@@ -50,6 +50,21 @@ const norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/
 function isVerificationChallenge(body) {
   return /captchaForm|captcha-wrapper|name=.{0,3}antibot/i.test(String(body || ''));
 }
+// Operator so'rovni rad etdi: samo.jQuery.notify({type: "error", text: "..."}) — natija qatorlari yo'q.
+// Bu "paket yo'q" ("Нет данных") emas: 2026-12-10 jonli sinov — FUN&SUN 14 kunlik oraliqqa "Уменьшите интервал дат до 10"
+// deb 0 qator qaytardi va TezBooking buni "paket topilmadi" deb ko'rsatardi (10 kunlik oraliqda 1002 paket bor edi).
+function supplierRejection(html) {
+  const m = String(html || '').match(/notify\(\{\s*type:\s*["']error["']\s*,\s*text:\s*["']([^"']{0,200})/);
+  return m ? m[1].trim() : null;
+}
+// "Уменьшите интервал дат до 10" -> 10 (operator ruxsat bergan eng uzun kirish oralig'i, kunlarda)
+const rangeLimitOf = (text) => { const m = String(text || '').match(/интервал[^0-9]{0,40}(\d{1,2})/i); return m ? +m[1] : 0; };
+function rejectedError(text) {
+  const max = rangeLimitOf(text);
+  return max > 0
+    ? Object.assign(new Error('supplier date range limit'), { code: 'LIVE_RANGE_LIMIT', maxDays: max })
+    : Object.assign(new Error('supplier rejected the request'), { code: 'LIVE_SUPPLIER_REJECTED' });
+}
 
 // SAMO javobi — JavaScript; ichidagi \uXXXX va \/ larni ochish
 function unescapeJs(s) {
@@ -200,7 +215,9 @@ async function session(op, signal, page) {
     throw Object.assign(new Error('Supplier requires human verification'), { code: 'LIVE_VERIFICATION_REQUIRED' });
   }
   // Jo'nash shaharlari va davlatlar sahifaning o'zida: <select name="TOWNFROMINC"> <option value="1853">Ташкент</option>
-  const ns = { base: r.url.split('?')[0], cookie, towns: selectOptions(html, 'TOWNFROMINC'), states: selectOptions(html, 'STATEINC'), at: Date.now() };
+  // loginWall — sahifa qidiruv o'rniga kirish formasini berdi (Centrum: ochiq sahifada shaharlar yo'q, faqat login bilan)
+  const ns = { base: r.url.split('?')[0], cookie, towns: selectOptions(html, 'TOWNFROMINC'), states: selectOptions(html, 'STATEINC'),
+    loginWall: LOGIN_FORM.test(html) && !/name="TOWNFROMINC"/.test(html), at: Date.now() };
   sessions.set(sk, ns);
   return ns;
 }
@@ -286,7 +303,12 @@ function townKeys(towns, match) {
 }
 async function departure(op, from, signal) {
   const s = await session(op, signal);
-  if (!s.towns.length) { sessions.delete((op.authKey || op.id) + '|search_tour'); throw incomplete(); }
+  if (!s.towns.length) {
+    sessions.delete((op.authKey || op.id) + '|search_tour');
+    // Qidiruv faqat agentlik kabineti orqali (login yo'q yoki kirib bo'lmadi): "login kerak", "javob bermadi" emas
+    if (s.loginWall) throw authError('LIVE_AUTH_REQUIRED');
+    throw incomplete();
+  }
   const want = (FROM_RU[from] || FROM_RU.tas).map(norm);
   return s.towns.find(t => want.includes(norm(t.title)));
 }
@@ -399,7 +421,7 @@ async function pagesLoop(op, qs, start, count, signal, deadline, onFirst, samoPa
   // Birinchi sahifa doim yolg'iz so'raladi: sekin operatorda (Kompas BAA ~15 s/sahifa) 3 ta sahifa birdan so'ralsa,
   // birinchisi ham sekinlashib vaqt chegarasidan oshardi va butun qidiruv bekor bo'lardi. Keyingilari — PAGE_BATCH tadan
   // (sahifasi katta bo'lsa — FS Travel 1000 qator — bittadan).
-  let next = start, more = true, batch = 1, incomplete = false;
+  let next = start, more = true, batch = 1, incomplete = false, fetched = 0, read = 0, parsed = 0;
   const after = () => { const n = PAGE_SIZE.get(op.id); return n != null && n > BIG_PAGE ? 1 : PAGE_BATCH; };
   while (more && next < start + count) {
     if (next > start && gate) { await waitGate(gate, deadline, signal); gate = null; }
@@ -414,13 +436,20 @@ async function pagesLoop(op, qs, start, count, signal, deadline, onFirst, samoPa
     let halted = false;
     for (const g of got) {
       if (!g) { more = true; halted = true; break; }         // sahifa kelmadi — keyingi safar shundan boshlab
-      if (g.p === start && /временно недоступен/.test(g.html)) return { rows, more: false, next, closed: true };
+      fetched++;
+      if (g.p === start && /временно недоступен/.test(g.html)) return { rows, more: false, next, closed: true, pages: fetched, read };
       const n = countRows(g.html);
+      // Operator so'rovni rad etdi (xato xabari, qator yo'q): birinchi sahifada — xato ("paket yo'q" emas), keyingisida — qisman
+      const rejected = !n && supplierRejection(g.html);
+      if (rejected && g.p === start) throw rejectedError(rejected);
+      read += n;
       // Oldingi sahifa "keyingisi bor" degan, bu esa bo'sh — operator xatosi/yuklama (oxirgi sahifa bo'sh kelmaydi):
       // shu sahifadan qayta so'rash mumkin bo'lib qoladi ("yana yuklash")
       if (!n && g.p > start) { more = true; halted = true; break; }
       next = g.p + 1;
-      const fresh = parseRows(op, g.js).filter(r => !seen.has(rowKey(r)));
+      const all = parseRows(op, g.js);
+      parsed += all.length;
+      const fresh = all.filter(r => !seen.has(rowKey(r)));
       fresh.forEach(r => { seen.add(rowKey(r)); rows.push(r); });
       // FS Travel sahifalagich chiqarmaydi (1000 qatorli sahifa, keyingisi PRICEPAGE bilan; 2026-11-27: BAA 5 sahifa, 4997 paket):
       // sahifalagich yo'q va sahifa to'la bo'lsa — davomi bor deb olinadi (bo'sh keyingi sahifa "yo'q" deb tugatadi)
@@ -434,7 +463,51 @@ async function pagesLoop(op, qs, start, count, signal, deadline, onFirst, samoPa
   }
   // incomplete — rejadagi sahifalar xato/vaqt tufayli olinmay qoldi (ataylab cheklangan sahifalar emas): bunday natija bazada
   // qisqa muddat "yangi" hisoblanadi (server/live/index.js)
-  return { rows, more, next, incomplete };
+  return { rows, more, next, incomplete, pages: fetched, read, parsed };
+}
+
+// Kirish oralig'i [from..till] operatorning ruxsat etilgan oralig'idan (LIVE_RANGE_LIMIT) uzun bo'lsa — bo'laklarga bo'lib.
+// Har bo'lak o'sha sahifa raqamlari bilan (page..page+count-1): "yana yuklash" (page = next) hamma bo'laklarda davom etadi.
+// Bo'laklar ketma-ket (operatorga parallel yuklama oshmasin), sahifa soni bo'laklarga bo'linadi.
+const RANGE_MAX = new Map();          // opId -> operator aytgan eng uzun oraliq (kun)
+const daysIncl = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000) + 1;
+function splitRange(from, till, max) {
+  if (!max || daysIncl(from, till) <= max) return [[from, till]];
+  const out = [];
+  for (let a = from; a <= till;) {
+    const b = shiftIso(a, max - 1) < till ? shiftIso(a, max - 1) : till;
+    out.push([a, b]);
+    a = shiftIso(b, 1);
+  }
+  return out;
+}
+async function rangePages(op, qsFor, from, till, page, count, signal, deadline, retried = false) {
+  const chunks = splitRange(from, till, RANGE_MAX.get(op.id));
+  if (chunks.length === 1) {
+    try { return await pages(op, qsFor(from, till), page, count, signal, deadline); }
+    catch (error) {
+      if (error.code !== 'LIVE_RANGE_LIMIT' || retried || !(error.maxDays < daysIncl(from, till))) throw error;
+      RANGE_MAX.set(op.id, error.maxDays);
+      return rangePages(op, qsFor, from, till, page, count, signal, deadline, true);
+    }
+  }
+  const per = Math.max(1, Math.ceil(count / chunks.length));
+  const out = { rows: [], more: false, next: page, incomplete: false, pages: 0, read: 0, parsed: 0, chunks: chunks.length };
+  let closed = 0;
+  for (const [a, b] of chunks) {
+    if (out.pages && Date.now() > deadline) { out.incomplete = true; break; }
+    let r;
+    try { r = await pages(op, qsFor(a, b), page, per, signal, deadline); }
+    catch (error) { if (!out.pages) throw error; out.incomplete = true; break; }
+    out.pages += r.pages || 0; out.read += r.read || 0; out.parsed += r.parsed || 0;
+    if (r.closed) { closed++; continue; }
+    out.rows.push(...r.rows);
+    out.more = out.more || !!r.more;
+    out.next = Math.max(out.next, r.next || page);
+    out.incomplete = out.incomplete || !!r.incomplete;
+  }
+  if (closed === chunks.length) out.closed = true;
+  return out;
 }
 
 // Qo'shni kunlar oralig'i [from..till]: har so'rovda 1-sahifa. Sahifa to'la (operatorda davomi bor) va oraliq oxiriga
@@ -447,6 +520,7 @@ const nextIso = (iso) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(
 // Easybooking'da qo'shni kunlar umuman chiqmay qolardi).
 async function aroundRange(op, qsFor, from, till, steps, signal, deadline, samoPage, onFirstStep) {
   const rows = [];
+  const stat = { pages: 0, read: 0, parsed: 0 };
   let first = onFirstStep;
   const firstDone = () => { if (first) { const f = first; first = null; f(); } };
   try {
@@ -456,6 +530,7 @@ async function aroundRange(op, qsFor, from, till, steps, signal, deadline, samoP
       try { res = await pages(op, qsFor(from, till), 1, 1, signal, deadline, null, samoPage); }
       catch (error) { if (!rows.length) throw error; break; }
       finally { firstDone(); }
+      stat.pages += res.pages || 0; stat.read += res.read || 0; stat.parsed += res.parsed || 0;
       const inRange = res.rows.filter(r => r.checkIn >= from && r.checkIn <= till);
       rows.push(...inRange);
       if (!res.more || !inRange.length) break;                // hammasi bitta sahifaga sig'di (yoki operator boshqa kunlarni berdi)
@@ -464,7 +539,21 @@ async function aroundRange(op, qsFor, from, till, steps, signal, deadline, samoP
       from = nextIso(last);
     }
   } finally { firstDone(); }
-  return { rows };
+  return { rows, pages: stat.pages, read: stat.read, parsed: stat.parsed };
+}
+
+// Paket qaysi bosqichda va nega tushdi: operator qaytargan (read) -> o'qilgan -> takror (dup) -> sana / tunlar / mehmonxona /
+// shahar filtri -> qolgan (kept). Faqat sonlar (mijoz ma'lumoti yo'q).
+function funnel(st, rows, checks) {
+  const pagesN = st.pages || 0, read = st.read || 0, parsed = st.parsed || 0;
+  // unreadable — operator qatori bor, lekin o'qib bo'lmadi (mehmonxona ustuni yo'q); dup — aynan bir xil taklif takrori
+  const drop = { unreadable: Math.max(0, read - parsed), dup: Math.max(0, parsed - rows.length), date: 0, nights: 0, hotel: 0, city: 0 };
+  const kept = rows.filter(o => {
+    for (const [k, ok] of checks) if (!ok(o)) { drop[k]++; return false; }
+    return true;
+  });
+  Object.keys(drop).forEach(k => { if (!drop[k]) delete drop[k]; });
+  return { kept, stats: { pages: pagesN, read, parsed, kept: kept.length, drop } };
 }
 
 async function search(op, q) {
@@ -518,17 +607,21 @@ async function search(op, q) {
     // Jo'nash oralig'i (q.dateTo): SAMO filtri mehmonxonaga KIRISH sanasi (CHECKIN), jo'nash emas — tunda uchadigan reysda
     // kirish ertasi kuni bo'ladi. Shuning uchun kirish [date .. dateTo+1] so'raladi va paket jo'nash sanasi (reys sanasi;
     // yo'q bo'lsa kirish sanasi) bo'yicha [date .. dateTo] ga filtrlanadi. Sahifalar vaqtida kelmasa — natija qisman.
+    // Filtr bosqichlari (funnel): sana, tunlar, mehmonxona, shahar — har biri qancha paketni tushirgani alohida sanaladi
+    const commonChecks = [
+      ['nights', o => o.nights === q.nights],
+      ['hotel', o => !matchHotel || matchHotel(o.hotel)],          // operator filtrni e'tiborsiz qoldirsa ham — faqat so'ralgan mehmonxona
+      ['city', o => !cityByName || cityByName(o.city) || cityByName(o.hotel)]
+    ];
     if (q.dateTo) {
-      const res = await pages(op, qsFor(q.date < tomorrow ? tomorrow : q.date, shift(q.dateTo, 1)), page,
+      // Oraliq operator ruxsat etganidan uzun bo'lsa (FUN&SUN: 10 kun) — bo'laklarga bo'lib (rangePages)
+      const res = await rangePages(op, qsFor, q.date < tomorrow ? tomorrow : q.date, shift(q.dateTo, 1), page,
         pageCount(op.id, page > 1 ? MORE_PAGES : MAX_PAGES), ctl.signal, deadline);
-      if (res.closed) return { offers: [], note: 'closed' };
-      const offers = res.rows.filter(o => {
-        const day = o.depDate || o.checkIn;
-        return day >= q.date && day <= q.dateTo && o.nights === q.nights
-          && (!matchHotel || matchHotel(o.hotel)) && (!cityByName || cityByName(o.city) || cityByName(o.hotel));
-      });
+      if (res.closed) return { offers: [], note: 'closed', stats: funnel(res, [], []).stats };
+      const f = funnel(res, res.rows, [['date', o => { const day = o.depDate || o.checkIn; return day >= q.date && day <= q.dateTo; }]].concat(commonChecks));
+      const offers = f.kept;
       return { offers, note: offers.length ? '' : 'empty', more: !!res.more, next: res.next, cityApplied: !!towns,
-        incomplete: !!res.incomplete };   // more — "Operatordan yana yuklash" (page = next, o'sha oraliq bilan)
+        incomplete: !!res.incomplete, stats: f.stats };   // more — "Operatordan yana yuklash" (page = next, o'sha oraliq bilan)
     }
     // Tanlangan kun — alohida so'rov va to'liq (eng arzonidan boshlab sahifalar). Oldin ±3 kun bitta so'rovda edi:
     // narx bo'yicha saralangan 5 sahifaning faqat ~1/7 qismi tanlangan kunga tushardi (Easybooking: 2370 tadan 19 tasi).
@@ -565,16 +658,18 @@ async function search(op, q) {
           .then(parts => ({ rows: [].concat(...parts.map(x => x.rows)) }));
       }
     }
-    const day = dayP ? await dayP : { rows: [], more: false, next: 1 };
-    const around = windowP ? await windowP : { rows: [] };
-    if (day.closed) return { offers: [], note: 'closed' };
+    const day = dayP ? await dayP : { rows: [], more: false, next: 1, pages: 0, read: 0, parsed: 0 };
+    const around = windowP ? await windowP : { rows: [], pages: 0, read: 0, parsed: 0 };
+    const tally = { pages: (day.pages || 0) + (around.pages || 0), read: (day.read || 0) + (around.read || 0), parsed: (day.parsed || 0) + (around.parsed || 0) };
+    if (day.closed) return { offers: [], note: 'closed', stats: funnel(tally, [], []).stats };
     const seen = new Set(day.rows.map(rowKey));
-    const rows = day.rows.concat(around.rows.filter(r => (!dayOk || r.checkIn !== q.date) && !seen.has(rowKey(r))));
-    const offers = rows.filter(o => o.checkIn >= beg && o.checkIn <= end && o.nights === q.nights
-      && (!matchHotel || matchHotel(o.hotel))            // operator filtrni e'tiborsiz qoldirsa ham — faqat so'ralgan mehmonxona
-      && (!cityByName || cityByName(o.city) || cityByName(o.hotel)));
+    const aroundNew = around.rows.filter(r => (!dayOk || r.checkIn !== q.date) && !seen.has(rowKey(r)));
+    const rows = day.rows.concat(aroundNew);
+    // Qo'shni kunlar so'rovida kelgan tanlangan kun qatorlari va takrorlar — funnel'da "dup" (parsed − rows)
+    const f = funnel(tally, rows, [['date', o => o.checkIn >= beg && o.checkIn <= end]].concat(commonChecks));
+    const offers = f.kept;
     // more/next: tanlangan kun bo'yicha operatorda yana paketlar bor (keyingi so'rov: page = next)
-    return { offers, note: offers.length ? '' : 'empty', more: !!(dayOk && day.more), next: day.next, cityApplied: !!towns, incomplete: !!day.incomplete };
+    return { offers, note: offers.length ? '' : 'empty', more: !!(dayOk && day.more), next: day.next, cityApplied: !!towns, incomplete: !!day.incomplete, stats: f.stats };
   } finally {
     clearTimeout(timer);
     ctl.abort();          // xato bilan chiqilganda ortda qolgan so'rovlar (qo'shni kunlar) ham to'xtaydi
@@ -740,5 +835,5 @@ async function searchFlights(op, q) {
 
 module.exports = {
   search, searchHotels, searchFlights, parseRows, parseTowns, townKeys, mealCode, seatsCode, seatsOf, COUNTRY_RU, FROM_RU, GDS_RE,
-  logon, authCookie, authStatus, resetAuth, mergeCookies, isVerificationChallenge, setBudget
+  logon, authCookie, authStatus, resetAuth, mergeCookies, isVerificationChallenge, setBudget, supplierRejection, splitRange
 };

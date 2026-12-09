@@ -221,6 +221,10 @@ function registerLiveWorkers({ live, service, workers, maxOffers = MAX_OFFERS, u
         // Operator hozir bloklagan / javob bermagan — oxirgi olingan paketlar (24 soat ichida) beriladi, jurnalda belgilanadi
         if (result.stale) context.log('stale_data', { ageMin: Math.round((now() - (result.staleAt || now())) / 60000), reason: String(result.error || '').slice(0, 40) });
         const cityApplied = !!result.cityApplied;
+        const firstStats = result.stats || null, firstSearchId = result.searchId || null;
+        const firstStatus = result.stale ? 'stale' : String(result.status || 'empty');
+        const firstSource = result.stale ? 'stale' : result.dbAt ? 'db' : 'operator';
+        let anyIncomplete = !!result.incomplete;
         const offers = Array.isArray(result.offers) ? result.offers.slice() : [];
         let pageCount = 1;
         // Joyi bor paketlar soni bo'yicha: sotilganlar chegaraga hisoblanmaydi (keyingi sahifalar olinadi)
@@ -243,15 +247,27 @@ function registerLiveWorkers({ live, service, workers, maxOffers = MAX_OFFERS, u
             break;
           }
           if (Array.isArray(result.offers)) offers.push(...result.offers);
+          if (result.incomplete) anyIncomplete = true;
           pageCount += 1;
         }
         if (result.more && bookable() < limit && pageCount >= MAX_AGENT_PAGES) {
           context.log('search_page_limit', { pageCount });
+          anyIncomplete = true;                       // operatorda yana sahifalar bor — "Qisman natija"
         }
         const picked = selectOffers(offers, parameters, { uzsRate, limit, cityApplied });
+        // Hisob (funnel): yuborilgan mezon -> operator sahifalari -> operator qaytargan -> o'qilgan -> filtrdan o'tgan -> tanlangan.
+        // Qidiruv ID'si saytning qidiruv jurnalidagi yozuv bilan bog'laydi. Login/parol/cookie yozilmaydi.
+        const st = firstStats || {};
         context.log('search_done', {
+          searchId: firstSearchId || null,
+          sent: { from: searchParams.from, country: searchParams.country, city: searchParams.city || null, date: searchParams.date,
+            nights: Number(searchParams.nights), adults: Number(searchParams.adults), children: (parameters.childrenAges || []).length },
+          status: firstStatus, source: firstSource, partial: anyIncomplete,
           recordCount: Math.min(1000, offers.length),
           pageCount,
+          operatorPages: st.pages != null ? st.pages : null, operatorRows: st.read != null ? st.read : null,
+          parsedRows: st.parsed != null ? st.parsed : null, keptRows: st.kept != null ? st.kept : null, dropped: st.drop || {},
+          selected: picked.offers.length,
           durationMs: now() - started
         });
         // Natija yo'qligi sababi jurnalda: no_country (operator bu davlatga sotmaydi), no_hotel (bu mehmonxona yo'q), empty, closed, ...

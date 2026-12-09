@@ -199,6 +199,12 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
       }
       // Operatorlarga so'rovlar soni va soatlik limit (server/live/budget.js)
       if (route === '/live-budget') return sendJson(res, 200, live && live.budgetStats ? live.budgetStats() : { settings: null, operators: [] });
+      // Qidiruv jurnali: har qidiruv ID'si, har operator — yuborilgan mezon, holat, sahifalar, paketlar hisobi (parol/cookie yo'q)
+      if (route === '/live-searches') {
+        const id = String(url.searchParams.get('id') || '').replace(/[^a-f0-9+]/g, '').slice(0, 40);
+        const limit = Number(url.searchParams.get('limit')) || 50;
+        return sendJson(res, 200, { searches: live && live.searchLog ? live.searchLog({ limit, id: id ? id.split('+')[0] : undefined }) : [] });
+      }
       if (route === '/agencies/operators') {
         const aid = url.searchParams.get('id') || '';
         if (!operators || !accounts.agency(aid)) return sendJson(res, 404, { error: 'not_found' });

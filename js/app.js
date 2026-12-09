@@ -96,9 +96,12 @@
     adults: 2, childAges: [], rooms: 1,
     ops: {}, stars: {}, meals: {}, cities: {},   // filtrlar: false = o'chirilgan
     onlyAvail: false, instant: false, maxPrice: null, hotelQuery: '',
-    // showSold — joyi qolmagan (stop-sale yoki reysda joy yo'q) paketlar ham ko'rinsin. Sukutda yashirin, operator saytidagi
-    // "no stop-sale" kabi (2026-12-08, owner qarori: 18-dek FlyKhiva'da tepada bron qilib bo'lmaydigan $2 650 turardi).
-    showSold: false,
+    // showSold — joyi qolmagan (stop-sale yoki reysda joy yo'q) paketlar ham ko'rinsin: operator narx bergan bo'lsa narxi bilan,
+    // bron tugmasi o'chiq ("Joy qolmadi"), sotuvdagilardan keyin turadi (tRank). 2026-12-10 owner talabi: sukutda KO'RINADI.
+    // (2026-12-08 da sukutda yashirin qilingan edi; jonli sinovda Kompas Shri-Lanka 1-sahifasi 100 tadan 80 tasi, Aqua Vyetnam
+    // 166 tadan 164 tasi joyi yo'q paket edi — ular saytda umuman ko'rinmay, yo'nalish "paket kam" bo'lib qolardi.)
+    // Belgi olib tashlansa — yashiriladi.
+    showSold: true,
     // Mehmonxona maydoni (yozib qidirish): yozilgan matn, ro'yxat ochiqmi, klaviaturada belgilangan qator
     hotelPick: '', hotelPickOpen: false, hotelPickIdx: 0,
     // paket filtrlari: chipta narxi ko'rsatilgan; gdsOnly — GDS'siz (charter) turlar yashirin; noGds — GDS paketlar yashirin.
@@ -655,7 +658,21 @@
     const ops = {}, waiting = {};         // waiting — hali javob bermagan operatorlar (sayt ularni o'zi qayta so'raydi)
     // Shu qidiruvning o'z hisoboti (umumiy texnik holat emas): operator bo'yicha eng yaxshi natija — paket bor > eski natija >
     // paket yo'q > xato. Bir nechta davlat qidirilsa, operator bitta deb sanaladi.
-    const rank = { ok: 3, stale: 2, empty: 1, error: 0 };
+    // Holatlar alohida (2026-12-10): paket berdi > eski natija > javob berdi, paket yo'q > yo'nalish moslanmagan > xatolar
+    // (vaqt tugadi / javob bermadi / login kerak / qo'lda tekshirish (CAPTCHA) / so'rov rad etildi)
+    const rank = { ok: 9, stale: 8, empty: 7, noroute: 6, timeout: 1, auth: 1, manual: 1, rejected: 1, blocked: 1, error: 0 };
+    const NOROUTE = { no_country: 1, no_departure: 1, no_city: 1, no_hotel: 1, no_page: 1 };
+    const kindOf = (o) => {
+      if (o.status === 'ok') return o.stale ? 'stale' : o.count > 0 ? 'ok' : 'empty';
+      if (NOROUTE[o.status]) return 'noroute';
+      if (o.status !== 'error' && o.status !== 'busy') return 'empty';
+      if (o.error === 'timeout') return 'timeout';
+      if (o.error === 'verification_required') return 'manual';
+      if (/^auth/.test(o.error || '')) return 'auth';
+      if (o.error === 'rejected') return 'rejected';
+      if (o.error === 'source_blocked') return 'blocked';
+      return 'error';
+    };
     const per = {};
     const partialIds = {};
     dests.forEach(c => {
@@ -667,7 +684,7 @@
           if ((o.error === 'timeout' || o.error === 'busy') && !o.stale && o.ms > 0) waiting[o.id] = true;
           if (o.status === 'ok') ops[o.id] = (ops[o.id] || 0) + o.count;
           if (o.incomplete && o.status !== 'error' && o.status !== 'busy') partialIds[o.id] = true;   // operator natijasi qisman
-          const kind = o.status === 'ok' ? (o.stale ? 'stale' : o.count > 0 ? 'ok' : 'empty') : o.status === 'error' || o.status === 'busy' ? 'error' : 'empty';
+          const kind = kindOf(o);
           if (!(o.id in per) || rank[kind] > rank[per[o.id]]) per[o.id] = kind;
         });
         // Bazadan berilgan natija — operatordan olingan haqiqiy vaqti (dbAt) ko'rsatiladi
@@ -681,10 +698,16 @@
     const time = at ? new Date(at).toLocaleTimeString(state.lang === 'en' ? 'en-GB' : 'ru-RU', { hour: '2-digit', minute: '2-digit' }) : '';
     const ids = Object.keys(per);
     const count = (k) => ids.filter(id => per[id] === k).length;
-    const failedIds = ids.filter(id => per[id] === 'error');
+    // "Qayta tekshirish" faqat javob bermagan / vaqti tugagan / rad etganlar uchun. CAPTCHA (qo'lda tekshirish) va login kerak
+    // bo'lganlar qayta so'ralmaydi — xodim operator kabinetida o'zi tekshiradi (so'rov takror-takror yuborilmaydi).
+    const ERR_KINDS = ['timeout', 'error', 'rejected'];
+    const failedIds = ids.filter(id => ERR_KINDS.indexOf(per[id]) >= 0);
+    const opName = (id) => (D.OPS.find(o => o.id === id) || { name: id }).name;
+    const namesOf = (k) => ids.filter(id => per[id] === k).map(opName);
     const report = ids.length ? {
-      total: ids.length, ok: count('ok'), stale: count('stale'), empty: count('empty'), err: failedIds.length,
-      failedNames: failedIds.map(id => (D.OPS.find(o => o.id === id) || { name: id }).name),
+      total: ids.length, ok: count('ok'), stale: count('stale'), empty: count('empty'), noroute: count('noroute'),
+      err: count('error'), failedNames: namesOf('error'),
+      byErr: ['timeout', 'auth', 'manual', 'rejected', 'blocked'].map(k => ({ k, names: namesOf(k) })).filter(x => x.names.length),
       // Qisman natija (sahifalarning bir qismi kelmadi, oraliqning bir qismi so'raldi) — "hammasi" deb ko'rsatilmaydi
       partialNames: Object.keys(partialIds).filter(id => per[id] !== 'error').map(id => (D.OPS.find(o => o.id === id) || { name: id }).name),
       ageMin: at ? Math.max(0, Math.round((Date.now() - at) / 60000)) : null
@@ -699,7 +722,9 @@
     if (r.ok) parts.push(t('rep_ok', { n: r.ok }));
     if (r.stale) parts.push(t('rep_stale', { n: r.stale }));
     if (r.empty) parts.push(t('rep_empty', { n: r.empty }));
+    if (r.noroute) parts.push(t('rep_noroute', { n: r.noroute }));
     if (r.err) parts.push(t('rep_err', { n: r.err }) + ' (' + r.failedNames.join(', ') + ')');
+    (r.byErr || []).forEach(x => parts.push(t('rep_' + x.k, { n: x.names.length }) + ' (' + x.names.join(', ') + ')'));
     if (r.partialNames && r.partialNames.length) parts.push(t('rep_partial', { n: r.partialNames.length }) + ' (' + r.partialNames.join(', ') + ')');
     const ago = r.ageMin == null ? '' : r.ageMin < 1 ? t('rep_now') : r.ageMin < 60 ? t('rep_min', { n: r.ageMin }) : t('rep_hour', { n: Math.floor(r.ageMin / 60) });
     return t('rep_head', { n: r.total }) + ' ' + parts.join(' · ') + '.' + (live.time ? ' ' + t('rep_time', { time: live.time, ago }) : '') + ' ' + t('rep_check');
@@ -1157,7 +1182,7 @@
     if (!isHotels() && state.withTicket) active++;
     if (!isHotels() && state.gdsOnly) active++;
     if (!isHotels() && state.noGds) active++;                  // sukut — hammasi; GDS paketlar olib tashlansa — faol filtr
-    if (state.showSold) active++;
+    if (!state.showSold) active++;        // sukutda joyi yo'qlar ham ko'rinadi — yashirilsa, bu faol filtr
     if (state.instant) active++;
     if (state.maxPrice != null && cap < capMax) active++;
     if (hotelQuery) active++;
@@ -2392,7 +2417,7 @@
       setState({ ops, maxPrice: null });
     },
     opsMore: () => setState({ opsMore: !state.opsMore }),
-    reset: () => setState({ ops: {}, stars: {}, meals: {}, cities: {}, onlyAvail: false, showSold: false, instant: false, withTicket: false, gdsOnly: false, noGds: false, maxPrice: null, hotelQuery: '', hotelFocus: '' }),
+    reset: () => setState({ ops: {}, stars: {}, meals: {}, cities: {}, onlyAvail: false, showSold: true, instant: false, withTicket: false, gdsOnly: false, noGds: false, maxPrice: null, hotelQuery: '', hotelFocus: '' }),
     showGds: () => setState({ noGds: false, maxPrice: null }),
     // Mehmonxona bo'yicha qidiruv: barcha operatorlarga shu mehmonxona nomi bilan yangi so'rov
     hotelFocus: (name) => {

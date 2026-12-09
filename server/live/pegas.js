@@ -254,9 +254,14 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
     const neighbors = dates.filter(d => d !== selected);
     const started = Date.now();
     const offers = [], failed = [];
+    let requests = 0, moreOnOperator = false;
     const oneDay = async (day, limit) => {
       try {
-        const items = parseItems(op, await call(op, '/PackageSearch/Search', body([day], true), signal, fetchImpl));
+        requests++;
+        const j = await call(op, '/PackageSearch/Search', body([day], true), signal, fetchImpl);
+        // Operator "yana paketlar bor" desa (MoreItemsAvailable) — natija qisman (2026-12-10: 500 ta, false edi)
+        if (j && j.MoreItemsAvailable === true) moreOnOperator = true;
+        const items = parseItems(op, j);
         offers.push(...items.slice(0, limit));
       } catch (error) {
         if (signal.aborted || /^LIVE_AUTH_/.test(error.code || '')) throw error;
@@ -281,9 +286,15 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
     }
     // Jo'nash (reys) sanasi bo'yicha; reys ma'lumoti yo'q bo'lsa — mehmonxonaga kirish sanasi. Oldin faqat kirish sanasi
     // bo'yicha edi: tungi reysda (jo'nash 18, kirish 19) tanlangan kunning paketi tashlab yuborilardi.
+    const drop = { date: 0, nights: 0, hotel: 0 };
     const result = offers.filter(o => { const day = o.depDate || o.checkIn;
-      return day >= beg && day <= end && o.nights === q.nights && (!matchHotel || matchHotel(o.hotel)); });
-    return { offers: result, note: result.length ? '' : 'empty', cityApplied: !!place, incomplete: !!skipped || failed.length > 0 };   // xato bergan kunlar faqat charter bilan — qisman
+      if (!(day >= beg && day <= end)) { drop.date++; return false; }
+      if (o.nights !== q.nights) { drop.nights++; return false; }
+      if (matchHotel && !matchHotel(o.hotel)) { drop.hotel++; return false; }
+      return true; });
+    Object.keys(drop).forEach(k => { if (!drop[k]) delete drop[k]; });
+    const stats = { pages: requests, read: offers.length, parsed: offers.length, kept: result.length, drop };
+    return { offers: result, note: result.length ? '' : 'empty', cityApplied: !!place, incomplete: !!skipped || failed.length > 0 || moreOnOperator, stats };   // xato bergan kunlar faqat charter bilan — qisman
   } finally { clearTimeout(timer); }
 }
 

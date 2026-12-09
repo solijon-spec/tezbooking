@@ -413,7 +413,7 @@ ${viewBot(s.bot)}
     if (state.opsError) return `<section class="card tbx-table-card"><p class="tbx-error">${esc(state.opsError)}</p></section>`;
     const list = state.ops;
     if (!list) return '<section class="card tbx-table-card"><p class="muted">Yuklanmoqda…</p></section>';
-    return viewPrefetch(list) + viewBudget(list) + `
+    return viewSearchLog(list) + viewPrefetch(list) + viewBudget(list) + `
 <section class="card tbx-table-card" aria-labelledby="h-opnew">
   <h1 id="h-opnew" class="h2">Yangi operator qo'shish</h1>
   <p class="hint">Operatorning agentlik kabineti manzilini kiriting. <b>SAMO-Tour</b> saytlari (manzilida odatda <code>search_tour</code> yoki <code>cl_refer</code> bo'ladi)
@@ -448,6 +448,45 @@ ${viewBot(s.bot)}
       </tr>`;
     }).join('')}</tbody>
   </table></div>
+</section>`;
+  }
+
+  // Qidiruvlar jurnali: har qidiruv (ID) — har operator bo'yicha aniq holat va hisob:
+  // sahifalar → operator qaytargan → o'qilgan → filtrdan o'tgan → qaytarilgan, tushib qolganlar sababi bilan
+  const OUTCOME = {
+    ok: ['ok', 'Paket berdi'], empty: ['wait', 'Javob berdi: paket yo\'q'], no_route: ['wait', 'Yo\'nalish moslanmagan'],
+    stale: ['wait', 'Eski natija'], timeout: ['off', 'Vaqt tugadi'], no_answer: ['off', 'Operator javob bermadi'],
+    auth: ['off', 'Login kerak'], manual: ['off', 'Qo\'lda tekshirish kerak (CAPTCHA)'], rejected: ['off', 'Operator so\'rovni rad etdi'],
+    busy: ['wait', 'Limit / band'], blocked: ['off', 'Manba bloklandi (operator manzili o\'zgargan)']
+  };
+  const DROP = { unreadable: 'o\'qilmadi', dup: 'takror', date: 'sana', nights: 'tunlar', hotel: 'mehmonxona', city: 'kurort' };
+  function viewSearchLog(list) {
+    const s = state.searches;
+    if (!s || !s.length) return '';
+    const name = (id) => (list.find(o => o.id === id) || { name: id }).name;
+    const sentTxt = (x) => [x.from ? x.from.toUpperCase() + '→' + String(x.country || '').toUpperCase() : String(x.country || '').toUpperCase(),
+      x.city || '', x.date + (x.dateTo ? '…' + x.dateTo : ''), x.nights ? x.nights + ' tun' : '', x.adults + '+' + x.children,
+      x.hotel ? '«' + x.hotel + '»' : '', x.op ? x.op + ' s.' + x.page : ''].filter(Boolean).join(' · ');
+    const rows = s.slice(0, 15).map(e => e.operators.map((o, i) => {
+      const st = OUTCOME[o.outcome] || ['wait', o.outcome];
+      const k = o.stats;
+      const funnel = k ? `${k.pages} s. · ${k.read} → ${k.parsed} → ${k.kept} → ${k.returned != null ? k.returned : o.count}` : (o.source === 'db' ? 'bazadan' : '—');
+      const drop = k && k.drop ? Object.keys(k.drop).map(d => (DROP[d] || d) + ' ' + k.drop[d]).join(', ') : '';
+      return `<tr>
+        ${i === 0 ? `<td data-th="Qidiruv" rowspan="${e.operators.length}"><code>${esc(e.id)}</code><span class="hint tbx-sub">${esc(stamp(e.at).slice(11))} · ${esc(e.scope)}</span><span class="hint tbx-sub">${esc(sentTxt(e.sent))}</span></td>` : ''}
+        <td data-th="Operator"><b>${esc(name(o.id))}</b></td>
+        <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span>${o.incomplete ? '<span class="hint tbx-sub">Qisman natija</span>' : ''}${o.error && o.outcome !== 'timeout' ? `<span class="hint tbx-sub">${esc(o.error)}</span>` : ''}</td>
+        <td data-th="Vaqt" class="num">${(o.ms / 1000).toFixed(1)} s</td>
+        <td data-th="Hisob" class="num">${esc(funnel)}${drop ? `<span class="hint tbx-sub">tushdi: ${esc(drop)}</span>` : ''}${k && k.cut ? `<span class="hint tbx-sub">chegara: ${k.cut} kesildi</span>` : ''}</td>
+      </tr>`;
+    }).join('')).join('');
+    return `
+<section class="card tbx-table-card" aria-labelledby="h-searchlog">
+  <h1 id="h-searchlog" class="h2">Qidiruvlar jurnali</h1>
+  <p class="hint">Oxirgi qidiruvlar (server qayta ishga tushgandan beri). Hisob: sahifalar · operator qaytargan → o'qilgan → filtrdan o'tgan → saytga berilgan.
+    «Javob berdi: paket yo'q» — operator muvaffaqiyatli javob berdi; «Yo'nalish moslanmagan» — operatorda bu jo'nash shahri / davlat / kurort yo'q.
+    Saytdagi «Yana 50 ta» — ekran sahifasi; operatorning keyingi sahifasi faqat «Operatordan yana yuklash» bilan olinadi (jurnalda <code>s.N</code>).</p>
+  <div class="tbx-scroll"><table class="tbx-table"><thead><tr><th>Qidiruv</th><th>Operator</th><th>Holat</th><th class="num">Vaqt</th><th class="num">Hisob</th></tr></thead><tbody>${rows}</tbody></table></div>
 </section>`;
   }
 
@@ -1400,8 +1439,8 @@ ${(s.watch || []).length ? `
   // Operatorlar katalogi (Operatorlar bo'limi va firma oynasidagi ro'yxat uchun)
   async function loadOps() {
     try {
-      const [r, bud] = await Promise.all([api('/operators'), api('/live-budget').catch(() => null)]);
-      state.ops = r.operators; state.opsError = ''; state.budget = bud;
+      const [r, bud, log] = await Promise.all([api('/operators'), api('/live-budget').catch(() => null), api('/live-searches').catch(() => null)]);
+      state.ops = r.operators; state.opsError = ''; state.budget = bud; state.searches = log && log.searches;
     } catch (err) {
       if (err.status === 401) { showLogin('Sessiya tugadi, qayta kiring.'); return; }
       state.opsError = ERR[err.code] || (err.status === 404 || !err.status

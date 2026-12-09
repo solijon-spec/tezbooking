@@ -36,7 +36,8 @@ const SITE = 'https://b2b.asialuxe.uz';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Safari/537.36 TezBooking/1.0';
 const TIMEOUT = Math.max(Number(process.env.LIVE_SLOW_TIMEOUT_MS) || 0, 150000);
 const safeFetch = createSafeFetch({ timeoutMs: TIMEOUT, maxResponseBytes: 24 * 1024 * 1024 });
-const MAX_CITIES = 2;
+const MAX_CITIES = 2;           // tanlangan kurortga mos shaharlar (masalan Dubay: DXB + DWC)
+const COUNTRY_CITIES = 4;       // butun davlat: ko'pi bilan shuncha shahar (operatorga parallel yuklama cheklangan)
 const DAY = 86400000;
 const shiftIso = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
 const minutesOf = (hhmm) => { const m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})/); return m ? +m[1] * 60 + +m[2] : null; };
@@ -112,9 +113,11 @@ async function citiesFor(op, from, country, signal, fetchImpl, city) {
     return wanted.length ? { note: '', cities: wanted.slice(0, MAX_CITIES) } : { note: 'no_city', cities: [] };
   }
   const ordered = [...new Set(charter.concat(all))];
-  // Butun davlat — 4 tagacha charter shahar (parallel), aks holda mavsumi yopiq birinchi shaharlar
-  // (qishda Antaliya, Bodrum) Istanbul kabi ochiq yo'nalishni to'sib qo'yadi
-  return { note: '', cities: ordered.slice(0, Math.max(MAX_CITIES, Math.min(4, charter.length))) };
+  // Butun davlat — charter shaharlar birinchi, jami COUNTRY_CITIES tagacha (parallel). Oldin charter bo'lmasa faqat 2 ta shahar
+  // olinardi va qolganlari (masalan Malayziya: Kuala-Lumpur olinib, Langkavi yo'q) jimgina tushib qolardi — natija "to'liq"
+  // ko'rinardi. Endi kesilgan shaharlar bo'lsa natija "qisman" (truncated) va qaysi shaharlar so'ralmagani aytiladi.
+  const picked = ordered.slice(0, COUNTRY_CITIES);
+  return { note: '', cities: picked, skipped: ordered.slice(COUNTRY_CITIES).map(c => String(c.code).toUpperCase()) };
 }
 
 // ---------- Natijalar ----------
@@ -230,7 +233,7 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
   try {
     const signal = ctl.signal;
     const fromCode = String(q.from || 'tas').toUpperCase();
-    const { note, cities } = await citiesFor(op, fromCode, String(q.country).toUpperCase(), signal, fetchImpl, q.city);
+    const { note, cities, skipped = [] } = await citiesFor(op, fromCode, String(q.country).toUpperCase(), signal, fetchImpl, q.city);
     if (!cities.length) return { offers: [], note };
     const qq = Object.assign({}, q, { fromCode });
     const matchHotel = q.hotel ? hotelMatcher(q.hotel) : null;
@@ -273,14 +276,18 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
     if (matchHotel) offers = offers.filter(o => matchHotel(o.hotel));
     // Asialuxe faqat aniq sana (date_mode: fixed) bilan qidiriladi: jo'nash oralig'i so'ralsa faqat birinchi kuni olinadi —
     // natija qisman (oraliqning qolgan kunlari "tur yo'q" degani emas). Xato bergan shahar ham natijani qisman qiladi.
-    const partial = (!!q.dateTo && q.dateTo > q.date) || results.some(r => r.error);
+    // So'ralmagan shaharlar (COUNTRY_CITIES dan ortig'i) ham natijani qisman qiladi
+    const partial = (!!q.dateTo && q.dateTo > q.date) || results.some(r => r.error) || skipped.length > 0;
+    const read = results.reduce((n, r) => n + (r.offers || []).length, 0);     // operator qaytargan (mehmonxona filtridan oldin)
+    const stats = { pages: results.length, read, parsed: read, kept: offers.length,
+      drop: matchHotel ? { hotel: read - offers.length } : {}, cities: cities.map(c => String(c.code).toUpperCase()), skippedCities: skipped };
     if (!offers.length) {
       const failed = results.filter(r => r.error);
       if (failed.length === results.length) throw failed[0].error;     // hamma shahar xato — operator xatosi
-      return { offers: [], note: results.every(r => r.noHotel) ? 'no_hotel' : 'empty', incomplete: partial };
+      return { offers: [], note: results.every(r => r.noHotel) ? 'no_hotel' : 'empty', incomplete: partial, stats };
     }
     const more = results.some(r => r.more);
-    return { offers, note: '', more, next: more ? page + 1 : undefined, cityApplied: !!q.city, incomplete: partial };
+    return { offers, note: '', more, next: more ? page + 1 : undefined, cityApplied: !!q.city, incomplete: partial, stats };
   } finally { clearTimeout(timer); }
 }
 

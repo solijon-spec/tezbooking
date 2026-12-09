@@ -131,7 +131,11 @@ function safeFailure(error) {
   if (error && (error.name === 'AbortError' || error.code === 'ETIMEDOUT')) return { status: 'error', error: 'timeout' };
   if (error && error.code === 'LIVE_VERIFICATION_REQUIRED') return { status: 'error', error: 'verification_required' };
   if (error && /^LIVE_UNSAFE_/.test(error.code || '')) return { status: 'error', error: 'source_blocked' };
+  // Login kerak (qidiruv faqat kabinet orqali, kirish yo'q) va login rad etildi — alohida
+  if (error && error.code === 'LIVE_AUTH_REQUIRED') return { status: 'error', error: 'auth_required' };
   if (error && /^LIVE_AUTH_/.test(error.code || '')) return { status: 'error', error: 'auth_failed' };
+  // Operator javob berdi, lekin so'rovni rad etdi (xato xabari): "paket yo'q" emas
+  if (error && (error.code === 'LIVE_SUPPLIER_REJECTED' || error.code === 'LIVE_RANGE_LIMIT')) return { status: 'error', error: 'rejected' };
   return { status: 'error', error: 'upstream_unavailable' };
 }
 
@@ -235,7 +239,7 @@ function createLive({
         limiter.run(operator.id, () => searches.tours(operator, query)),
         ticketsFor(operator, query)
       ]);
-      return { offers: withTickets(tours.offers, tickets, query.nights), note: tours.note, more: tours.more, next: tours.next, cityApplied: tours.cityApplied, incomplete: tours.incomplete };
+      return { offers: withTickets(tours.offers, tickets, query.nights), note: tours.note, more: tours.more, next: tours.next, cityApplied: tours.cityApplied, incomplete: tours.incomplete, stats: tours.stats };
     }
     if (kind === 'hotels') {
       const hotels = await limiter.run(operator.id, () => searches.hotels(operator, query));
@@ -428,6 +432,12 @@ function createLive({
       // Operator shaharni o'zi filtrladi (SAMO TOWNS, Pegas hudud, Asialuxe shahar) — agent nom bo'yicha qayta saralamaydi
       if (response.cityApplied) result.cityApplied = true;
       if (response.incomplete) result.incomplete = true;
+      // Hisob (funnel): sahifalar, operator qaytargan, o'qilgan, filtrdan o'tgan; PER_OP chegarasi bilan kesilgani — alohida
+      if (response.stats) {
+        result.stats = Object.assign({}, response.stats, { returned: offers.length });
+        if (response.offers.length > offers.length) result.stats.cut = response.offers.length - offers.length;
+      }
+      if (response.offers.length > offers.length) result.incomplete = true;    // chegaraga yetdi — "Qisman natija"
       if (budget && budget.onSuccess) budget.onSuccess(operator.id);
       failRun.delete(dk); downUntil.delete(dk);
       if (!operator.authKey && budget && budget.downOf && budget.downOf(operator.id)) budget.setDown(operator.id, 0);
@@ -443,7 +453,7 @@ function createLive({
   }
 
   // ops — shu qidiruvdagi operatorlar (umumiy ro'yxat yoki bitta firmaning o'z kabinetlari)
-  async function searchAll(kind, query, ops) {
+  async function searchAll(kind, query, ops, scope) {
     // Sekin operator butun javobni ushlab turmasin: siteWaitMs dan keyin u "timeout" deb belgilanadi
     const capped = (operator) => {
       let timer;
@@ -456,15 +466,62 @@ function createLive({
     };
     // query.op — faqat shu operator (sayt: "Operatordan yana yuklash", query.page dan boshlab)
     const list = query.op ? ops.filter(op => op.id === query.op) : ops;
+    const searchId = newSearchId();
+    const started = now();
     const results = await Promise.all(list.map(capped));
+    const operators = results.map(({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt, incomplete, stats }) =>
+      ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt, incomplete: !!incomplete, stats }));
+    logSearch({ id: searchId, at: started, ms: now() - started, kind, scope: !scope || scope.key === 'pub' ? 'pub' : 'agency', sent: sentOf(kind, query), operators });
     return {
+      searchId,
       // aged — biror operator natijasi eskirgan bazadan (yangisi fonda olinmoqda): kesh tezroq (1 daqiqada) yangilanadi
       aged: results.some(r => r.aged) || undefined,
       offers: [].concat(...results.map(result => result.offers)),
       // incomplete — operator sahifalarining bir qismi kelmadi (vaqt/xato): sayt buni "hammasi" deb ko'rsatmaydi
-      operators: results.map(({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt, incomplete }) => ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt, incomplete: !!incomplete })),
+      operators,
       at: now()
     };
+  }
+
+  // ---------- Qidiruv jurnali (Owner/admin panel): har qidiruvga ID, har operator bo'yicha holat va hisob ----------
+  // Faqat qidiruv mezonlari va sonlar: login, parol, cookie, mijoz ma'lumoti yozilmaydi. Xotirada oxirgi SEARCH_LOG_MAX ta.
+  const SEARCH_LOG_MAX = 200;
+  const searchLogList = [];
+  const newSearchId = () => require('crypto').randomBytes(6).toString('hex');
+  const sentOf = (kind, q) => {
+    const s = { kind, country: q.country || q.to, from: q.from || null, date: q.date, nights: q.nights || null, adults: q.adults,
+      children: (q.childAges || []).length };
+    if (q.dateTo) s.dateTo = q.dateTo;
+    if (q.city) s.city = q.city;
+    if (q.hotel) s.hotel = q.hotel;
+    if (q.op) { s.op = q.op; s.page = q.page; }
+    return s;
+  };
+  // Holat — aniq nom: ok | stale (eski natija) | empty (operator muvaffaqiyatli javob berdi, paket yo'q) | no_route (yo'nalish
+  // moslanmagan: no_country/no_departure/no_city/no_hotel) | timeout | no_answer | auth (login kerak / rad etildi) |
+  // manual (CAPTCHA — qo'lda tekshirish) | rejected | busy. partial — alohida belgi.
+  const NO_ROUTE = new Set(['no_country', 'no_departure', 'no_city', 'no_hotel', 'no_page']);
+  function outcomeOf(s) {
+    if (s.status === 'ok') return s.stale ? 'stale' : s.count > 0 ? 'ok' : 'empty';
+    if (NO_ROUTE.has(s.status)) return 'no_route';
+    if (s.status === 'empty' || s.status === 'closed') return 'empty';
+    if (s.error === 'timeout') return 'timeout';
+    if (s.error === 'verification_required') return 'manual';
+    if (s.error === 'auth_failed' || s.error === 'auth_required') return 'auth';
+    if (s.error === 'rejected') return 'rejected';
+    // Manba bloklandi: operator sayti boshqa manzilga/tizimga yo'naltiradi (2026-12-10: Aqua SAMO'dan ko'chdi) — "javob bermadi" emas
+    if (s.error === 'source_blocked') return 'blocked';
+    if (s.error === 'busy' || s.error === 'throttled') return 'busy';
+    return 'no_answer';
+  }
+  function logSearch(entry) {
+    entry.operators = entry.operators.map(s => Object.assign({ outcome: outcomeOf(s), source: s.stale ? 'stale' : s.dbAt ? 'db' : 'operator' }, s));
+    searchLogList.push(entry);
+    if (searchLogList.length > SEARCH_LOG_MAX) searchLogList.shift();
+  }
+  function searchLog({ limit = 50, id } = {}) {
+    const list = id ? searchLogList.filter(e => e.id === id) : searchLogList.slice(-Math.max(1, Math.min(SEARCH_LOG_MAX, limit)));
+    return list.slice().reverse();
   }
 
   function rateLimited(req, res) {
@@ -524,6 +581,7 @@ function createLive({
       // Firma o'z logini bilan ulagan operator: umumiy (ochiq) natijasi o'rniga firmaning kabinet natijasi
       const ownIds = new Set(mine.entry.ops.map(op => op.id));
       data = {
+        searchId: [pub.data.searchId, mine.data.searchId].filter(Boolean).join('+'),
         offers: pub.data.offers.filter(o => !ownIds.has(o.opId)).concat(mine.data.offers),
         operators: pub.data.operators.filter(s => !ownIds.has(s.id)).concat(mine.data.operators.map(s => Object.assign({}, s, { own: true }))),
         at: Math.min(pub.data.at, mine.data.at)
@@ -541,7 +599,7 @@ function createLive({
     const key = cacheKey(scope, kind, query);
     const startSearch = () => {
       const ops = scope.ops();
-      const promise = searchAll(kind, query, ops);
+      const promise = searchAll(kind, query, ops, scope);
       return { ops, promise };
     };
     let entry = cache.get(key);
@@ -632,7 +690,7 @@ function createLive({
         const ops = (entry.scope || PUBLIC).ops().filter(op => only.includes(op.id));
         const results = await Promise.all(ops.map(op => runOperator(entry.kind, op, entry.query)));
         const byId = new Map(results.map(r => [r.id, r]));
-        const pick = ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt }) => ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt });
+        const pick = ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt, incomplete, stats }) => ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt, incomplete: !!incomplete, stats });
         entry.data = Object.assign({}, entry.data, {
           offers: entry.data.offers.filter(o => !byId.has(o.opId)).concat(...results.map(r => r.offers)),
           operators: entry.data.operators.map(s => (byId.has(s.id) ? pick(byId.get(s.id)) : s))
@@ -642,7 +700,7 @@ function createLive({
       } else {
         entry.ops = (entry.scope || PUBLIC).ops();
         const prev = entry.data;
-        const fresh = await searchAll(entry.kind, entry.query, entry.ops);
+        const fresh = await searchAll(entry.kind, entry.query, entry.ops, entry.scope);
         // Limit tugagani uchun so'ralmagan operator — eski paketlari va holati qoladi (fon yangilanishi ularni o'chirmasin)
         const kept = new Set(fresh.operators.filter(s => s.error === 'throttled').map(s => s.id));
         entry.data = kept.size && prev ? Object.assign({}, fresh, {
@@ -805,7 +863,14 @@ function createLive({
       }, () => oneCache.delete(oneKey));
     }
     const result = await entry.promise;
-    return Object.assign({}, result, { cached: hit, at: entry.at });
+    // Agent topshirig'i ham qidiruv jurnaliga (o'z ID'si bilan); bir vaqtdagi bir xil so'rov bitta yozuv
+    if (!hit && !entry.searchId) {
+      entry.searchId = newSearchId();
+      const { id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt, incomplete, stats } = result;
+      logSearch({ id: entry.searchId, at: entry.at, ms: ms || 0, kind, scope: 'agent', sent: sentOf(kind, query),
+        operators: [{ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt, incomplete: !!incomplete, stats }] });
+    }
+    return Object.assign({}, result, { cached: hit, at: entry.at, searchId: entry.searchId });
   }
 
   // Firma operatorlarini o'zgartirdi (login almashdi, uzildi): uning kabinet sessiyalari va keshlangan natijalari tashlanadi
@@ -866,7 +931,7 @@ function createLive({
 
   return {
     handle, search, searchOne, authStatus, OPERATORS: enabledOperators, allOperators, stats: () => limiter.stats(), verifyOffer,
-    refreshTick, refreshMs, forgetAgency,
+    refreshTick, refreshMs, forgetAgency, searchLog,
     // Owner panel → Operatorlar: so'rovlar soni (1 soat / 24 soat), limit, CAPTCHA'lar, pauza
     budgetStats: () => ({
       settings: budget ? budget.settings : null,
