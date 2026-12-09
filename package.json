@@ -9,6 +9,9 @@
     "demo:live": "node server/demo.js --live-agents",
     "demo:agents": "node server/owner/demo-server.js",
     "test": "node --test",
+    "secret-scan": "node scripts/secret-scan.js",
+    "secret-scan:history": "node scripts/secret-scan.js --history",
+    "hooks:install": "git config core.hooksPath .githooks",
     "owner:password": "node server/owner/hash-password.js"
   },
   "engines": {

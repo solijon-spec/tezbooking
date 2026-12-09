@@ -34,6 +34,9 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Sir tekshiruvi (qiymat logga chiqmaydi)
+        run: node scripts/secret-scan.js
+
       - name: Testlar
         run: node --test
 

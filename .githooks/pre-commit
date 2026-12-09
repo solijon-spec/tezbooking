@@ -1,0 +1,3 @@
+#!/bin/sh
+# Commit oldidan sir tekshiruvi (qiymat ko'rsatilmaydi). Yoqish: npm run hooks:install
+exec node scripts/secret-scan.js --staged

@@ -1,10 +1,46 @@
-# API kaliti saqlanadigan fayl — hech qachon yuklamang
+# Maxfiy sozlamalar (API kaliti, operator loginlari, Telegram tokeni) — hech qachon yuklamang.
+# Namuna fayl (.env.example) — faqat bo'sh o'rinbosarlar bilan, u yuklanadi.
 .env
+.env.*
+!.env.example
+*.env
+!*.env.example
 node_modules/
-# Bronlar bazasi (mijozlar ma'lumoti) — yuklamang
+# Bronlar bazasi (mijozlar ma'lumoti), shifrlash kaliti, zaxiralar — yuklamang
 data/
+backups/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.dump
+*.sql.gz
+*.bak
+# Kalitlar va sertifikatlar (SSH, TLS, operator shifrlash kaliti)
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+id_ecdsa
+id_ecdsa.*
+known_hosts
+# Joylash uchun tayyorlangan arxivlar (ichida .env yoki baza bo'lishi mumkin)
+*.tgz
+*.tar
+*.tar.gz
+*.zip
+# Server va qidiruv loglari (so'rov parametrlari, IP'lar)
+*.log
+logs/
 # Hallmark dizayn vositasining ish fayllari (skrinshotlar, jurnal)
 .hallmark/
-# Muharrir (VS Code) shaxsiy sozlamalari
+# Muharrir va AI vositalarining shaxsiy sozlamalari
 .vscode/
 .copilot-azure/
+.claude/settings.local.json
