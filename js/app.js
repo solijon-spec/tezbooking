@@ -660,12 +660,15 @@
     // paket yo'q > xato. Bir nechta davlat qidirilsa, operator bitta deb sanaladi.
     // Holatlar alohida (2026-12-10): paket berdi > eski natija > javob berdi, paket yo'q > yo'nalish moslanmagan > xatolar
     // (vaqt tugadi / javob bermadi / login kerak / qo'lda tekshirish (CAPTCHA) / so'rov rad etildi)
-    const rank = { ok: 9, stale: 8, empty: 7, noroute: 6, timeout: 1, auth: 1, manual: 1, rejected: 1, blocked: 1, error: 0 };
+    // busy — TezBooking'ning o'z so'rov limiti (CAPTCHA'dan keyin operatorga so'rov kamaytirilgan) yoki navbat to'la:
+    // operator "javob bermadi" emas, unga so'rov umuman yuborilmagan
+    const rank = { ok: 9, stale: 8, empty: 7, noroute: 6, timeout: 1, auth: 1, manual: 1, rejected: 1, blocked: 1, busy: 1, error: 0 };
     const NOROUTE = { no_country: 1, no_departure: 1, no_city: 1, no_hotel: 1, no_page: 1 };
     const kindOf = (o) => {
       if (o.status === 'ok') return o.stale ? 'stale' : o.count > 0 ? 'ok' : 'empty';
       if (NOROUTE[o.status]) return 'noroute';
       if (o.status !== 'error' && o.status !== 'busy') return 'empty';
+      if (o.status === 'busy' || o.error === 'throttled' || o.error === 'busy') return 'busy';
       if (o.error === 'timeout') return 'timeout';
       if (o.error === 'verification_required') return 'manual';
       if (/^auth/.test(o.error || '')) return 'auth';
@@ -707,7 +710,7 @@
     const report = ids.length ? {
       total: ids.length, ok: count('ok'), stale: count('stale'), empty: count('empty'), noroute: count('noroute'),
       err: count('error'), failedNames: namesOf('error'),
-      byErr: ['timeout', 'auth', 'manual', 'rejected', 'blocked'].map(k => ({ k, names: namesOf(k) })).filter(x => x.names.length),
+      byErr: ['timeout', 'auth', 'manual', 'rejected', 'blocked', 'busy'].map(k => ({ k, names: namesOf(k) })).filter(x => x.names.length),
       // Qisman natija (sahifalarning bir qismi kelmadi, oraliqning bir qismi so'raldi) — "hammasi" deb ko'rsatilmaydi
       partialNames: Object.keys(partialIds).filter(id => per[id] !== 'error').map(id => (D.OPS.find(o => o.id === id) || { name: id }).name),
       ageMin: at ? Math.max(0, Math.round((Date.now() - at) / 60000)) : null
@@ -1163,6 +1166,7 @@
       return { id: o.id, name: o.name, color: o.color, site: o.site, sys: o.sys, live: o.live || !!liveOps[o.id], cnt, on: state.ops[o.id] !== false,
         sub: staleOps[o.id] ? t('op_stale', { time: staleTime(staleOps[o.id]) }) + ' · ' + t('offers_n', { n: cnt })
           : liveErrors[o.id] === 'verification_required' ? t('op_verification_required')
+          : (liveErrors[o.id] === 'throttled' || liveErrors[o.id] === 'busy') && !cnt ? t('op_busy')
           // Login, timeout, operator xatosi — "0 ta taklif" (ya'ni "tur yo'q") deb ko'rsatilmaydi
           : liveErrors[o.id] && !cnt ? t(/auth|login/.test(liveErrors[o.id]) ? 'op_err_auth' : 'op_err')
           : (o.own ? t('op_own') + ' · ' : '') + t('offers_n', { n: cnt }) + (isFinite(mn) ? ' · ' + t('from_price', { p: money(shown(mn)) }) : '') };
