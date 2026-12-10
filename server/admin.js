@@ -37,6 +37,10 @@
  *   POST /api/admin/agencies/operators/check        { id, operatorId }   operator saytida login/parolni tekshirish
  *   POST /api/admin/agencies/operators/disconnect   { id, operatorId }
  *
+ *   Operatorlarni sinash (server/live/tester.js):
+ *   GET  /api/admin/live-test                       joriy ish va oxirgi natijalar
+ *   POST /api/admin/live-test                       { items: [{ op, country, date, nights, adults, ... }] }  1 ta — yakka, ko'p — navbat bilan
+ *
  *   Xavfsizlik (server/security.js):
  *   GET  /api/admin/security            bloklangan IP'lar, kuzatuvdagilar, oxirgi hodisalar
  *   POST /api/admin/security/ban        { ip, minutes?, reason? }
@@ -80,7 +84,7 @@ function agencyProblems(agencies, now = Date.now()) {
   return out.sort((x, y) => rank[x.severity] - rank[y.severity]);
 }
 
-function createAdminApi({ db, sendJson, readBody, notify, password, accounts, shield, operators, live, fx, botStatus }) {
+function createAdminApi({ db, sendJson, readBody, notify, password, accounts, shield, operators, live, fx, botStatus, liveTester }) {
   const sessions = new Map();           // token -> muddati (ms)
   const tries = new Map();              // ip -> [vaqtlar]
 
@@ -205,6 +209,11 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
         const limit = Number(url.searchParams.get('limit')) || 50;
         return sendJson(res, 200, { searches: live && live.searchLog ? live.searchLog({ limit, id: id ? id.split('+')[0] : undefined }) : [] });
       }
+      // Operatorlarni sinash: joriy ish (yakka / navbat bilan) va oxirgi natijalar
+      if (route === '/live-test') {
+        if (!liveTester) return sendJson(res, 503, { error: 'live_test_disabled' });
+        return sendJson(res, 200, liveTester.status());
+      }
       if (route === '/agencies/operators') {
         const aid = url.searchParams.get('id') || '';
         if (!operators || !accounts.agency(aid)) return sendJson(res, 404, { error: 'not_found' });
@@ -264,6 +273,14 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
       if (route === '/agencies') {
         const r = accounts.createAgency(body, 'admin');
         return r.error ? sendJson(res, 400, r) : sendJson(res, 201, r);
+      }
+      // Yakka test / navbat bilan sinash: { items: [{ op, country, date, dateTo?, nights, adults, children?, from? }] }.
+      // Bir vaqtda bitta ish — ikkinchi bosish (yoki ikki marta bosish) yangi so'rov yubormaydi: 409 va joriy ish
+      if (route === '/live-test') {
+        if (!liveTester) return sendJson(res, 503, { error: 'live_test_disabled' });
+        const r = liveTester.start(body.items);
+        if (r.error === 'busy') return sendJson(res, 409, r);
+        return r.error ? sendJson(res, 400, { error: r.error }) : sendJson(res, 202, r);
       }
       if (route === '/live-budget') {
         const limit = Math.round(Number(body.limit));

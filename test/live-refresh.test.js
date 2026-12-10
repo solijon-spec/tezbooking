@@ -5,6 +5,8 @@ const assert = require('node:assert');
 const { createLive } = require('../server/live/index');
 
 const MIN = 60000;
+// Qidiruv sanasi doim kelajakda (qattiq sana 2026-12-10 da o'tmishga aylanib, so'rov 400 qaytardi)
+const DAY = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
 function setup() {
   let clock = Date.parse('2026-11-27T08:00:00Z');
   let round = 0;
@@ -80,7 +82,7 @@ test('fresh page search bypasses cached packages and does not restore old offers
       tours: async () => {
         calls++;
         if (fail) throw Object.assign(new Error('offline'), { name: 'AbortError' });
-        return { offers: [{ opId: 'kompas', hotel: 'H Kompas', checkIn: '2026-12-10', nights: 7, price: 1000, avail: 'ok' }] };
+        return { offers: [{ opId: 'kompas', hotel: 'H Kompas', checkIn: DAY, nights: 7, price: 1000, avail: 'ok' }] };
       },
       hotels: async () => ({ offers: [] }),
       flights: async () => ({ offers: [] })
@@ -91,7 +93,7 @@ test('fresh page search bypasses cached packages and does not restore old offers
   t.after(() => live.stop());
 
   const request = async fresh => {
-    const url = new URL('http://local/api/live/tours?country=tr&date=2026-12-10&nights=7&adults=2&window=0' + (fresh ? '&fresh=1' : ''));
+    const url = new URL('http://local/api/live/tours?country=tr&date=' + DAY + '&nights=7&adults=2&window=0' + (fresh ? '&fresh=1' : ''));
     await live.handle({ method: 'GET', headers: {}, socket: { remoteAddress: '10.0.0.1' } }, {}, '/api/live/tours', url);
     return response.body;
   };

@@ -46,7 +46,8 @@
     // Operatorlar
     bad_url: 'Manzil noto\'g\'ri: https:// bilan boshlanadigan operator sayti kerak.', bad_platform: 'Platformani tanlang.',
     duplicate_site: 'Bu sayt katalogda allaqachon bor.', bad_operator: 'Operatorni tanlang.', bad_password: 'Parolni kiriting.',
-    operators_disabled: 'Operator kabinetlari o\'chiq: serverda shifrlash kaliti bilan muammo (terminal xabarini ko\'ring).', not_found: 'Topilmadi. Sahifa yangilandi.'
+    operators_disabled: 'Operator kabinetlari o\'chiq: serverda shifrlash kaliti bilan muammo (terminal xabarini ko\'ring).', not_found: 'Topilmadi. Sahifa yangilandi.',
+    busy: 'Sinov allaqachon ketmoqda — tugashini kuting (takroriy so\'rov yuborilmadi).', live_test_disabled: 'Operatorlarni sinash serverda o\'chiq.'
   };
   // Agent vazifasi, operator integratsiyasi va ishchi holatlari: [rang klassi, matn]
   const TASK_ST = {
@@ -87,6 +88,7 @@
     fx: null,                                                       // dollar kursi { rate, date, source } — narxlar $ va so'mda
     ops: null, opsError: '',                                        // Operatorlar katalogi
     budget: null,                                                   // So'rovlar va limitlar (server/live/budget.js)
+    lt: { data: null, form: null, routes: {}, sel: {}, timer: null }, // Operatorlarni sinash (server/live/tester.js)
     problems: []                                                    // Umumiy → Muammolar (server/admin.js → agencyProblems)
   };
   let es = null, agEs = null;
@@ -413,7 +415,7 @@ ${viewBot(s.bot)}
     if (state.opsError) return `<section class="card tbx-table-card"><p class="tbx-error">${esc(state.opsError)}</p></section>`;
     const list = state.ops;
     if (!list) return '<section class="card tbx-table-card"><p class="muted">Yuklanmoqda…</p></section>';
-    return viewSearchLog(list) + viewPrefetch(list) + viewBudget(list) + `
+    return viewTester(list) + viewSearchLog(list) + viewPrefetch(list) + viewBudget(list) + `
 <section class="card tbx-table-card" aria-labelledby="h-opnew">
   <h1 id="h-opnew" class="h2">Yangi operator qo'shish</h1>
   <p class="hint">Operatorning agentlik kabineti manzilini kiriting. <b>SAMO-Tour</b> saytlari (manzilida odatda <code>search_tour</code> yoki <code>cl_refer</code> bo'ladi)
@@ -455,11 +457,128 @@ ${viewBot(s.bot)}
   // sahifalar → operator qaytargan → o'qilgan → filtrdan o'tgan → qaytarilgan, tushib qolganlar sababi bilan
   const OUTCOME = {
     ok: ['ok', 'Paket berdi'], empty: ['wait', 'Javob berdi: paket yo\'q'], no_route: ['wait', 'Yo\'nalish moslanmagan'],
-    stale: ['wait', 'Eski natija'], timeout: ['off', 'Vaqt tugadi'], no_answer: ['off', 'Operator javob bermadi'],
+    stale: ['wait', 'Eski natija'], timeout: ['off', 'Operator javob bermadi (vaqt tugadi)'], no_answer: ['off', 'Operator xatosi'],
+    queue_timeout: ['wait', 'Navbatda vaqt tugadi (operator so\'ralmadi)'], down: ['off', 'Sayt javob bermayapti — pauza, so\'ralmadi'],
     auth: ['off', 'Login kerak'], manual: ['off', 'Qo\'lda tekshirish kerak (CAPTCHA)'], rejected: ['off', 'Operator so\'rovni rad etdi'],
     busy: ['wait', 'Limit / band'], blocked: ['off', 'Manba bloklandi (operator manzili o\'zgargan)']
   };
   const DROP = { unreadable: 'o\'qilmadi', dup: 'takror', date: 'sana', nights: 'tunlar', hotel: 'mehmonxona', city: 'kurort' };
+  const sec1 = (ms) => (ms == null ? '—' : (ms / 1000).toFixed(1) + ' s');
+  // Navbatda kutgan va operatorni kutgan vaqt (bazadan berilganida yo'q)
+  const waitSplit = (o) => (o.queueMs != null ? `<span class="hint tbx-sub">navbat ${sec1(o.queueMs)} · operator ${sec1(o.opMs)}${o.sent === false ? ' · so\'ralmadi' : ''}</span>` : '');
+  // ---------- Operatorlarni sinash: «Yakka test» (aynan bitta operator) va «Navbat bilan sinash» (birin-ketin) ----------
+  // Saytdagi operator belgisi — faqat ekran filtri; bu yerda esa serverda faqat tanlangan operator so'raladi.
+  // Sukutdagi yo'nalish — taklif (oldingi jonli tekshiruvlarda shu operatorda paket bo'lgan yo'nalish); har operator uchun o'zgartiring.
+  const LT_ROUTE = { kompas: 'my', easybooking: 'tr', kazunion: 'ae', prestige: 'vn', asialuxe: 'ae', pegas: 'tr', fstravel: 'tr', flykhiva: 'tr',
+    crystalbay: 'tr', savtour: 'az', vietratour: 'vn', selfie: 'ae', malva: 'tr', centrum: 'ae', aqua: 'tr' };
+  const LT_FIELDS = [['from', 'Qayerdan'], ['date', 'Jo\'nash sanasi'], ['dateTo', 'Oraliq oxiri (ixtiyoriy)'], ['nights', 'Tunlar'], ['adults', 'Kattalar'], ['children', 'Bolalar yoshi (vergul bilan)']];
+  function ltForm() {
+    if (!state.lt.form) {
+      const d = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+      state.lt.form = { from: 'tas', date: d, dateTo: '', nights: '7', adults: '2', children: '' };
+    }
+    return state.lt.form;
+  }
+  const ltOps = (list) => (list || []).filter(op => op.enabled && op.searchable);
+  const ltRunning = () => !!(state.lt.data && state.lt.data.job && state.lt.data.job.running);
+  function ltRow(x, name) {
+    const r = x.result;
+    const p = x.params || {};
+    const sent = [String(p.from || '').toUpperCase() + '→' + String(p.country || '').toUpperCase(), p.date + (p.dateTo ? '…' + p.dateTo : ''),
+      p.nights ? p.nights + ' tun' : '', (p.adults || '?') + '+' + (p.children ? String(p.children).split(',').length : 0)].filter(Boolean).join(' · ');
+    if (!r) {
+      const st = x.status === 'running' ? ['wait', 'Bajarilmoqda…'] : x.status === 'queued' ? ['past', 'Navbatda (oldingisi tugashini kutadi)'] : ['off', 'Xato: ' + (x.error || '')];
+      return `<tr><td data-th="Qidiruv">—</td><td data-th="Operator"><b>${esc(name(x.op))}</b></td><td data-th="Yuborildi">${esc(sent)}</td>
+        <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span></td><td data-th="Kutish" class="num">—</td><td data-th="Hisob" class="num">—</td><td data-th="Taqqoslash">—</td><td data-th="Namuna">—</td></tr>`;
+    }
+    const st = OUTCOME[r.outcome] || ['wait', r.outcome];
+    const k = r.stats;
+    const funnel = k ? `${k.pages} s. · qaytdi ${k.read} → o'qildi ${k.parsed} → mos ${k.kept} → ko'rinadi ${k.returned != null ? k.returned : r.count}` : `ko'rinadi ${r.count}`;
+    const drop = k && k.drop ? Object.keys(k.drop).map(d => (DROP[d] || d) + ' ' + k.drop[d]).join(', ') : '';
+    const src = r.sent ? 'Yangi (operatordan hozir)' : r.paused === 'captcha' ? 'So\'ralmadi: CAPTCHA pauzasi' : r.paused === 'down' ? 'So\'ralmadi: sayt pauzada' : 'So\'ralmadi';
+    const saved = r.saved ? `Bazada saqlangan: ${r.saved.count} ta (${stamp(r.saved.at)})` : 'Bazada saqlangan natija yo\'q';
+    const g = r.general;
+    const gen = g ? `Umumiy qidiruv <code>${esc(g.searchId)}</code>: ${esc((OUTCOME[g.outcome] || [0, g.outcome])[1])}, ${g.count} ta${g.queueMs != null ? ' · navbat ' + sec1(g.queueMs) + ' · operator ' + sec1(g.opMs) : g.source === 'db' ? ' · bazadan' : ''}`
+      : 'Shu mezonlar bilan umumiy qidiruv yo\'q';
+    const smp = (r.sample || []).map(o => `${esc(o.hotel)} · ${esc(o.depDate || o.checkIn)}${o.tariff ? ' · tarif ' + esc(o.tariff) : ''} · <b>${o.price == null ? 'narxsiz' : esc(o.price) + ' ' + esc(o.currency)}</b>${o.opPrice != null ? ' (' + esc(o.opPrice) + ' ' + esc(o.opCurrency) + ')' : ''}${o.avail === 'stop' || o.seats === 'none' ? ' · joy yo\'q' : ''}`).join('<br>');
+    return `<tr>
+      <td data-th="Qidiruv"><code>${esc(r.searchId)}</code><span class="hint tbx-sub">${esc(stamp(r.at).slice(11))}</span></td>
+      <td data-th="Operator"><b>${esc(name(x.op))}</b></td>
+      <td data-th="Yuborildi">${esc(sent)}</td>
+      <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span>${r.incomplete ? '<span class="hint tbx-sub">Qisman natija</span>' : ''}${r.error && ['timeout', 'manual', 'queue_timeout', 'down'].indexOf(r.outcome) < 0 ? `<span class="hint tbx-sub">${esc(r.error)}</span>` : ''}<span class="hint tbx-sub">${esc(src)}</span></td>
+      <td data-th="Kutish" class="num">navbat ${sec1(r.queueMs)}<span class="hint tbx-sub">operator ${sec1(r.opMs)}</span>${r.overSiteWait ? `<span class="hint tbx-sub">umumiy qidiruv chegarasidan (${sec1(r.siteWaitMs)}) uzun</span>` : ''}</td>
+      <td data-th="Hisob" class="num">${esc(funnel)}${drop ? `<span class="hint tbx-sub">tushdi: ${esc(drop)}</span>` : ''}</td>
+      <td data-th="Taqqoslash"><span class="hint">${esc(saved)}</span><span class="hint tbx-sub">${gen}</span></td>
+      <td data-th="Namuna">${smp || '—'}</td>
+    </tr>`;
+  }
+  function viewTester(list) {
+    const ops = ltOps(list);
+    if (!ops.length) return '';
+    const f = ltForm();
+    const running = ltRunning();
+    const name = (id) => (list.find(o => o.id === id) || { name: id }).name;
+    const d = state.lt.data;
+    const job = d && d.job;
+    // Joriy ish (hali tugamaganlari) + oxirgi natijalar
+    const pending = job && job.running ? job.items.filter(x => x.status === 'queued' || x.status === 'running') : [];
+    const rows = pending.concat((d && d.history) || []).slice(0, 40).map(x => ltRow(x, name)).join('');
+    const lastOf = (id) => ((d && d.history) || []).find(h => h.op === id && h.result);
+    const fld = ([k, label]) => k === 'from'
+      ? `<label><span class="label">${label}</span><select class="input input-sm" data-lt-f="from">${FROM_OPTS.map(([v, l]) => `<option value="${v}" ${f.from === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`
+      : `<label><span class="label">${label}</span><input class="input input-sm" data-lt-f="${k}" value="${esc(f[k])}" ${k === 'date' || k === 'dateTo' ? 'type="date"' : k === 'children' ? 'placeholder="masalan: 5,9"' : 'type="number" min="1" max="' + (k === 'nights' ? 30 : 9) + '"'} ${k === 'date' || k === 'nights' || k === 'adults' ? 'required' : ''}></label>`;
+    return `
+<section class="card tbx-table-card" aria-labelledby="h-lt">
+  <h1 id="h-lt" class="h2">Operatorlarni sinash</h1>
+  <p class="hint"><b>Yakka test</b> — serverda aynan bitta operatorga qidiruv yuboriladi (boshqalari ishga tushmaydi, bazadagi natija ishlatilmaydi).
+    <b>Navbat bilan sinash</b> — belgilangan operatorlar birin-ketin: biri tugagach keyingisi boshlanadi. Bir vaqtda bitta sinov; qayta bosish takroriy so'rov yubormaydi.
+    CAPTCHA yoki «sayt pauzada» bo'lsa operatorga so'rov yuborilmaydi va qayta urinilmaydi — «Qo'lda tekshirish kerak».
+    Har operator uchun o'z kabinetida paket bor yo'nalishni tanlang (sukutdagisi — oldingi tekshiruvlardagi taklif). Bitta yo'nalish bilan hamma operatorga baho bermang.
+    Natijada: navbatda va operatorni kutgan vaqt alohida, operator qaytargan → o'qilgan → mos → ko'rinadigan paketlar, bazadagi saqlangan natija va shu mezonlardagi oxirgi umumiy qidiruv.</p>
+  <form data-form="ltRun" autocomplete="off">
+    <div class="tbx-grid-form">${LT_FIELDS.map(fld).join('')}</div>
+    <div class="tbx-scroll"><table class="tbx-table">
+      <thead><tr><th>Operator</th><th>Yo'nalish</th><th>Oxirgi sinov</th><th><span class="sr-only">Amallar</span></th></tr></thead>
+      <tbody>${ops.map(op => {
+        const c = state.lt.routes[op.id] || LT_ROUTE[op.id] || 'tr';
+        const last = lastOf(op.id);
+        const lst = last ? (OUTCOME[last.result.outcome] || ['wait', last.result.outcome]) : null;
+        return `<tr>
+          <td data-th="Operator"><label class="check"><input type="checkbox" data-lt-sel="${esc(op.id)}" ${state.lt.sel[op.id] !== false ? 'checked' : ''}><span><b>${esc(op.name)}</b></span></label></td>
+          <td data-th="Yo'nalish"><select class="input input-sm" data-lt-route="${esc(op.id)}">${COUNTRY_OPTS.map(([v, l]) => `<option value="${v}" ${c === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></td>
+          <td data-th="Oxirgi sinov">${lst ? `<span class="tbx-status tbx-s-${lst[0]}">${esc(lst[1])}</span><span class="hint tbx-sub">${esc(String(last.params.country || '').toUpperCase())} · ${last.result.count} ta · navbat ${sec1(last.result.queueMs)} · operator ${sec1(last.result.opMs)}</span>` : '<span class="hint">—</span>'}</td>
+          <td class="tbx-actions"><button type="button" class="btn btn-sm" data-do="ltOne" data-id="${esc(op.id)}" ${running ? 'disabled' : ''}>Yakka test</button></td>
+        </tr>`;
+      }).join('')}</tbody>
+    </table></div>
+    <p class="tbx-actions"><button class="btn btn-dark" type="submit" ${running ? 'disabled' : ''}>${running ? 'Sinov ketmoqda…' : 'Navbat bilan sinash (belgilanganlar)'}</button></p>
+  </form>
+  ${rows ? `<div class="tbx-scroll"><table class="tbx-table"><thead><tr><th>Qidiruv ID</th><th>Operator</th><th>Yuborildi</th><th>Holat</th><th class="num">Kutish</th><th class="num">Hisob</th><th>Taqqoslash</th><th>Namuna (operator summasi)</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
+</section>`;
+  }
+  // Sinov elementi: umumiy mezonlar + shu operatorning yo'nalishi
+  function ltItem(id) {
+    const f = ltForm();
+    return { op: id, country: state.lt.routes[id] || LT_ROUTE[id] || 'tr', from: f.from, date: f.date, dateTo: f.dateTo || undefined,
+      nights: f.nights, adults: f.adults, children: String(f.children || '').replace(/\s+/g, '') || undefined };
+  }
+  async function ltStart(items) {
+    if (ltRunning()) { toast(ERR.busy); return null; }
+    const r = await act(() => api('/live-test', { items }));
+    if (r) { state.lt.data = Object.assign({}, state.lt.data || {}, { job: r.job }); draw(); ltPoll(); }
+    return r;
+  }
+  // Ish tugaguncha har 2 soniyada holat; tugagach qidiruvlar jurnali ham yangilanadi
+  function ltPoll() {
+    clearTimeout(state.lt.timer);
+    state.lt.timer = setTimeout(async () => {
+      state.lt.timer = null;
+      try { state.lt.data = await api('/live-test'); } catch (e) { return; }
+      if (state.tab === 'operators' && !editing()) draw();
+      if (ltRunning()) ltPoll(); else loadOps();
+    }, 2000);
+  }
+
   function viewSearchLog(list) {
     const s = state.searches;
     if (!s || !s.length) return '';
@@ -476,7 +595,7 @@ ${viewBot(s.bot)}
         ${i === 0 ? `<td data-th="Qidiruv" rowspan="${e.operators.length}"><code>${esc(e.id)}</code><span class="hint tbx-sub">${esc(stamp(e.at).slice(11))} · ${esc(e.scope)}</span><span class="hint tbx-sub">${esc(sentTxt(e.sent))}</span></td>` : ''}
         <td data-th="Operator"><b>${esc(name(o.id))}</b></td>
         <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span>${o.incomplete ? '<span class="hint tbx-sub">Qisman natija</span>' : ''}${o.error && o.outcome !== 'timeout' ? `<span class="hint tbx-sub">${esc(o.error)}</span>` : ''}</td>
-        <td data-th="Vaqt" class="num">${(o.ms / 1000).toFixed(1)} s</td>
+        <td data-th="Vaqt" class="num">${(o.ms / 1000).toFixed(1)} s${waitSplit(o)}</td>
         <td data-th="Hisob" class="num">${esc(funnel)}${drop ? `<span class="hint tbx-sub">tushdi: ${esc(drop)}</span>` : ''}${k && k.cut ? `<span class="hint tbx-sub">chegara: ${k.cut} kesildi</span>` : ''}</td>
       </tr>`;
     }).join('')).join('');
@@ -1110,6 +1229,12 @@ ${(s.watch || []).length ? `
       else btn.disabled = false;
       return;
     }
+    // Yakka test: serverda faqat shu operator (tugma darhol o'chadi — ikki marta bosish ikkinchi so'rov yubormaydi)
+    if (what === 'ltOne') {
+      document.querySelectorAll('[data-do="ltOne"]').forEach(b => { b.disabled = true; });
+      if (!await ltStart([ltItem(id)])) draw();
+      return;
+    }
     const op = state.ops && state.ops.find(o => o.id === id);
     if ((what === 'opToggle' || what === 'opOpen' || what === 'opDelete') && op) {
       if (what === 'opDelete' && !confirm(op.name + ' katalogdan olib tashlansinmi?\n' + (op.agencies ? op.agencies + ' ta firmaning shu operator uchun logini ham o\'chiriladi.' : ''))) return;
@@ -1251,6 +1376,10 @@ ${(s.watch || []).length ? `
     if (el.id === 'bproduct' && e.type === 'change') { state.bproduct = el.value; draw(); }
     if (el.id === 'ag-oq' && e.type === 'input') { state.ag.oq = el.value; draw(); }
     if (el.id === 'ag-cmd') state.ag.draft = el.value;
+    // Operatorlarni sinash: mezonlar, har operator yo'nalishi va navbatga belgisi (qayta chizishda saqlanadi)
+    if (el.dataset && el.dataset.ltF) ltForm()[el.dataset.ltF] = el.value;
+    if (el.dataset && el.dataset.ltRoute) state.lt.routes[el.dataset.ltRoute] = el.value;
+    if (el.dataset && el.dataset.ltSel) state.lt.sel[el.dataset.ltSel] = el.checked;
     // Operatorni yoqish / o'chirish
     if (el.matches('input[data-site]') && e.type === 'change') {
       const on = el.checked;
@@ -1295,6 +1424,14 @@ ${(s.watch || []).length ? `
     if (kind === 'tariff') {
       r = await act(() => api('/tariffs', { id: form.dataset.id, price: Number(data.price), active: !!data.active }));
       if (r) toast(tariffName(r.months) + ' tarif saqlandi.');
+    }
+    // Navbat bilan sinash: belgilangan operatorlar birin-ketin (serverda bitta ish; biri tugagach keyingisi)
+    if (kind === 'ltRun') {
+      const items = ltOps(state.ops).filter(o => state.lt.sel[o.id] !== false).map(o => ltItem(o.id));
+      if (!items.length) { toast('Kamida bitta operatorni belgilang.'); if (submit) submit.disabled = false; return; }
+      if (document.activeElement) document.activeElement.blur();
+      if (!await ltStart(items) && submit) submit.disabled = false;
+      return;
     }
     if (kind === 'opLimit') {
       const res = await act(() => api('/live-budget', { id: form.dataset.id, limit: Number(data.limit) }));
@@ -1439,8 +1576,10 @@ ${(s.watch || []).length ? `
   // Operatorlar katalogi (Operatorlar bo'limi va firma oynasidagi ro'yxat uchun)
   async function loadOps() {
     try {
-      const [r, bud, log] = await Promise.all([api('/operators'), api('/live-budget').catch(() => null), api('/live-searches').catch(() => null)]);
+      const [r, bud, log, lt] = await Promise.all([api('/operators'), api('/live-budget').catch(() => null), api('/live-searches').catch(() => null),
+        api('/live-test').catch(() => null)]);
       state.ops = r.operators; state.opsError = ''; state.budget = bud; state.searches = log && log.searches;
+      if (lt) { state.lt.data = lt; if (ltRunning() && !state.lt.timer) ltPoll(); }
     } catch (err) {
       if (err.status === 401) { showLogin('Sessiya tugadi, qayta kiring.'); return; }
       state.opsError = ERR[err.code] || (err.status === 404 || !err.status

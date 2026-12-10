@@ -86,7 +86,9 @@ test('a dead site (3 timeouts in a row) is not waited for 10 minutes; other oper
   for (const d of ['2026-12-10', '2026-12-11', '2026-12-12']) assert.strictEqual((await live.searchOne('tours', 'malva', params(d))).error, 'timeout');
   assert.strictEqual(malvaCalls, 3);
   const skipped = await live.searchOne('tours', 'malva', params('2026-12-13'));
-  assert.strictEqual(skipped.error, 'timeout');
+  // Pauzadagi sayt: "vaqt tugadi" emas — so'rov yuborilmagani aniq ko'rinadi
+  assert.strictEqual(skipped.error, 'site_down');
+  assert.strictEqual(skipped.sent, false);
   assert.strictEqual(malvaCalls, 3, '4th search does not wait for the dead site');
   clock += 11 * MIN;
   await live.searchOne('tours', 'malva', params('2026-12-14'));
@@ -128,13 +130,15 @@ test('a dead site stays skipped after a restart (state in the budget file)', asy
     searches: { tours: async () => { calls++; throw Object.assign(new Error('t'), { name: 'AbortError' }); }, hotels: async () => ({ offers: [] }), flights: async () => ({ offers: [] }) },
     config: CONFIG
   });
+  // Sanalar haqiqiy soatga nisbatan kelajakda (qattiq 2026-12-10 shu kuni o'tmishga aylanib, so'rov rad etilardi)
+  const day = (n) => new Date(clock + n * 86400000).toISOString().slice(0, 10);
   const first = make(createBudget({ env: { LIVE_OP_MIN_GAP_MS: '0' }, file, now: () => clock }));
-  for (const d of ['2026-12-10', '2026-12-11', '2026-12-12']) await first.searchOne('tours', 'malva', { country: 'tr', date: d, nights: '7', adults: '2', window: '0' });
+  for (const d of [day(10), day(11), day(12)]) await first.searchOne('tours', 'malva', { country: 'tr', date: d, nights: '7', adults: '2', window: '0' });
   first.stop();
   await new Promise(r => setTimeout(r, 1200));                     // budget fayli yozilsin
   const second = make(createBudget({ env: { LIVE_OP_MIN_GAP_MS: '0' }, file, now: () => clock }));   // "deploy"
-  const r = await second.searchOne('tours', 'malva', { country: 'tr', date: '2026-12-13', nights: '7', adults: '2', window: '0' });
-  assert.strictEqual(r.error, 'timeout');
+  const r = await second.searchOne('tours', 'malva', { country: 'tr', date: day(13), nights: '7', adults: '2', window: '0' });
+  assert.strictEqual(r.error, 'site_down');
   assert.strictEqual(calls, 3, 'not asked again after restart');
   second.stop();
 });

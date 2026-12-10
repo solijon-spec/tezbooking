@@ -356,7 +356,9 @@ const fx = require('./fx').createFx({
 });
 if (process.env.FX_FETCH !== '0') fx.start();
 accounts.setFx(fx);
-adminApi = require('./admin').createAdminApi({ db, sendJson, readBody, notify: bookingsApi.notify, password: process.env.ADMIN_PASSWORD || '', accounts, shield, operators: operatorLinks, live, fx,
+// Operatorlarni bittadan sinash (owner panel → Operatorlar): yakka test va navbat bilan sinash — faqat admin sessiyasi bilan
+const liveTester = require('./live/tester').createLiveTester({ live });
+adminApi = require('./admin').createAdminApi({ db, sendJson, readBody, notify: bookingsApi.notify, password: process.env.ADMIN_PASSWORD || '', accounts, shield, operators: operatorLinks, live, fx, liveTester,
   botStatus: () => (telegramBot ? telegramBot.status() : { ok: false, error: 'off', username: '' }) });
 // Telegram bot (TELEGRAM_BOT_TOKEN bo'lsa): tur agentliklar uchun kanalga post tayyorlaydi (server/telegram/bot.js)
 let telegramBot = null;

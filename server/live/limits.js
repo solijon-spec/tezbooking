@@ -20,6 +20,8 @@ function createConcurrencyLimiter({ globalLimit, perKeyLimit, maxQueue }) {
       if (index < 0) return;
 
       const job = queue.splice(index, 1)[0];
+      // Navbatdan chiqdi, operatorga so'rov endi boshlanadi (navbatda kutish va operatorni kutish alohida o'lchanadi)
+      if (job.onStart) { try { job.onStart(); } catch (e) { /* o'lchov ishni to'xtatmaydi */ } }
       active++;
       activeByKey.set(job.key, (activeByKey.get(job.key) || 0) + 1);
       Promise.resolve().then(job.work).then(job.resolve, job.reject).finally(() => {
@@ -33,14 +35,15 @@ function createConcurrencyLimiter({ globalLimit, perKeyLimit, maxQueue }) {
   }
 
   return {
-    run(key, work) {
+    // opts.onStart — ish navbatdan chiqib bajarila boshlaganda chaqiriladi
+    run(key, work, opts) {
       if (queue.length >= maxQueue && (active >= globalLimit || (activeByKey.get(key) || 0) >= perKeyLimit)) {
         return Promise.reject(new QueueFullError());
       }
       return new Promise((resolve, reject) => {
         // Ish navbatga qo'ygan chaqiruvning kontekstida bajarilsin (masalan, fon ishi belgisi — server/live/bg.js),
         // navbatni tasodifan bo'shatgan boshqa qidiruvnikida emas
-        queue.push({ key, work: AsyncResource.bind(work), resolve, reject });
+        queue.push({ key, work: AsyncResource.bind(work), resolve, reject, onStart: opts && opts.onStart });
         pump();
       });
     },
