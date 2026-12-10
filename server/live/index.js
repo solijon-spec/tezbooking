@@ -175,6 +175,8 @@ function createLive({
   dbFreshMs = 0,
   // Rejali yig'ish (bazani to'ldirish): { countries, nights, adults, centers, ... } yoki null (o'chiq)
   prefetch = null,
+  // Operator × yo'nalish matritsasi (server/live/coverage.js); null — yuritilmaydi
+  coverage = null,
   // Admin paneldan qo'shilgan operatorlar: () => [{ id, name, search, adapter, loginOnly, site }] (har chaqiruvda joriy ro'yxat)
   extraOperators = () => []
 }) {
@@ -418,11 +420,14 @@ function createLive({
     // queueMs — navbatda kutgan; opMs — operatorning o'zini kutgan; sent — operatorga so'rov umuman yuborildimi
     const timed = (r) => {
       const end = now();
-      return Object.assign(r, {
+      Object.assign(r, {
         queueMs: (timing.startedAt || end) - timing.queuedAt,
         opMs: timing.startedAt ? end - timing.startedAt : 0,
         sent: !!timing.startedAt
       });
+      // Operator × yo'nalish matritsasi: faqat turlar, faqat 1-sahifa qidiruvi ("yana yuklash" emas)
+      if (coverage && kind === 'tours' && !(Number(query.page) > 1)) coverage.record(query.country, r);
+      return r;
     };
     let result;
     // Operator ruxsati kerak (masalan Aqua yangi platformaga ko'chgan, ochiq qidiruv yo'q): so'rov yuborilmaydi, sababi aniq
@@ -507,6 +512,10 @@ function createLive({
         // Navbatdan chiqmagan bo'lsa — "navbatda vaqt tugadi" (operator so'ralmagan); chiqqan bo'lsa — operator javobini kutib bo'lmadi
         const t = now();
         const queued = !timing.startedAt;
+        // Navbatda qolgan (operator so'ralmagan) — matritsada navbat muammosi sifatida (operator javobi keyin o'zi yoziladi)
+        if (queued && coverage && kind === 'tours' && !(Number(query.page) > 1)) {
+          coverage.record(query.country, { id: operator.id, status: 'error', error: 'queue_timeout', count: 0, sent: false });
+        }
         resolve(withStale(kind, operator, query, { id: operator.id, status: 'error', error: queued ? 'queue_timeout' : 'timeout', count: 0, ms: siteWaitMs, offers: [],
           queueMs: (timing.startedAt || t) - timing.queuedAt, opMs: queued ? 0 : t - timing.startedAt, sent: !queued }));
       }, siteWaitMs); });
@@ -549,7 +558,7 @@ function createLive({
   // Holat — aniq nom: ok | stale (eski natija) | empty (operator muvaffaqiyatli javob berdi, paket yo'q) | no_route (yo'nalish
   // moslanmagan: no_country/no_departure/no_city/no_hotel) | timeout | no_answer | auth (login kerak / rad etildi) |
   // manual (CAPTCHA — qo'lda tekshirish) | rejected | busy. partial — alohida belgi.
-  const NO_ROUTE = new Set(['no_country', 'no_departure', 'no_city', 'no_hotel', 'no_page']);
+  const NO_ROUTE = new Set(['no_country', 'no_departure', 'no_city', 'no_hotel', 'no_page', 'no_mapping']);
   // Jurnal/sayt/test uchun operator holati (offers'siz): vaqtlar — navbatda (queueMs) va operatorni (opMs) kutish alohida
   const opView = ({ id, status, count, ms, error, detail, more, next, cityApplied, stale, staleAt, dbAt, incomplete, stoppedBy, stats, queueMs, opMs, sent, paused }) =>
     ({ id, status, count, ms, error, detail, more, next, cityApplied, stale, staleAt, dbAt, incomplete: !!incomplete, stoppedBy, stats, queueMs, opMs, sent, paused });
@@ -835,7 +844,7 @@ function createLive({
     try {
       const r = await runBackground(() => runOperator('tours', op, job.query, { fresh: true }));
       s.last = { at: now(), country: job.item.country, date: job.query.date, status: r.status, error: r.error || null, count: r.stale ? 0 : r.count };
-      if (r.status === 'no_country' || r.status === 'no_departure') s.skip.set(job.item.country, now() + 24 * 3600000);
+      if (r.status === 'no_country' || r.status === 'no_departure' || r.status === 'no_mapping') s.skip.set(job.item.country, now() + 24 * 3600000);
     } catch (e) { s.last = { at: now(), country: job.item.country, date: job.query.date, status: 'error', error: 'failed', count: 0 }; }
     finally { s.busy = false; }
   }
@@ -1025,6 +1034,8 @@ function createLive({
   return {
     handle, search, searchOne, testOne, checkQuery, authStatus, OPERATORS: enabledOperators, allOperators, stats: () => limiter.stats(), verifyOffer,
     refreshTick, refreshMs, forgetAgency, searchLog,
+    // Owner panel → Operatorlar: operator × yo'nalish matritsasi (faqat haqiqiy qidiruvlardan)
+    coverageMatrix: () => (coverage ? coverage.matrix(allOperators().map(op => ({ id: op.id, name: op.name }))) : null),
     // Owner panel → Operatorlar: so'rovlar soni (1 soat / 24 soat), limit, CAPTCHA'lar, pauza
     budgetStats: () => ({
       settings: budget ? budget.settings : null,
@@ -1038,6 +1049,7 @@ function createLive({
     prefetchTick, prefetchStats,
     stop: () => {
       if (refreshTimer) clearInterval(refreshTimer); refreshTimer = null;
+      if (coverage) coverage.stop();
       if (pfStart) clearTimeout(pfStart); if (pfTimer) clearInterval(pfTimer); pfStart = pfTimer = null;
       lastGood.close();
     }

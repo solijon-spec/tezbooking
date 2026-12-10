@@ -212,7 +212,7 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
     const dep = depIds[0];
     const countryIds = idsByName(names, COUNTRY_RU[q.country] || []);
     const direction = directions.find(d => d.dli === dep && countryIds.includes(d.dci));
-    if (!direction) return { offers: [], note: 'no_country' };
+    if (!direction) return { offers: [], note: (COUNTRY_RU[q.country] || []).length ? 'no_country' : 'no_mapping' };
     const tomorrow = shiftIso(new Date().toISOString().slice(0, 10), 1);
     const w = q.window || 0;
     // Jo'nash oralig'i (q.dateTo) — oraliqning har kuni to'liq (qo'shni kun emas); aks holda tanlangan kun ± window.

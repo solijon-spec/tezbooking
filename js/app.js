@@ -670,7 +670,7 @@
     // operator "javob bermadi" emas, unga so'rov umuman yuborilmagan
     // queue — navbatda vaqt tugadi: operatorga so'rov hali yuborilmagan edi (boshqalar band), operator aybi emas
     const rank = { ok: 9, stale: 8, empty: 7, noroute: 6, timeout: 1, queue: 1, auth: 1, manual: 1, rejected: 1, blocked: 1, busy: 1, error: 0 };
-    const NOROUTE = { no_country: 1, no_departure: 1, no_city: 1, no_hotel: 1, no_page: 1 };
+    const NOROUTE = { no_country: 1, no_departure: 1, no_city: 1, no_hotel: 1, no_page: 1, no_mapping: 1 };
     const kindOf = (o) => {
       if (o.status === 'ok') return o.stale ? 'stale' : o.count > 0 ? 'ok' : 'empty';
       if (NOROUTE[o.status]) return 'noroute';

@@ -589,7 +589,8 @@ async function search(op, q) {
     const metaMs = Date.now() - started;
     phase = 'search';
     const timed = (stats, t) => Object.assign(stats, { timing: Object.assign({ metaMs }, t || {}, { totalMs: Date.now() - started }) });
-    if (!st) return { offers: [], note: 'no_country', stats: timed({}, null) };
+    // Bizda bu davlat nomining moslamasi yo'q — "operator sotmaydi" emas (no_mapping); bor bo'lsa-yu ro'yxatda yo'q — no_country
+    if (!st) return { offers: [], note: want.length ? 'no_country' : 'no_mapping', stats: timed({}, null) };
     // Mehmonxona nomi berilgan bo'lsa — operatorning o'zida shu mehmonxonalar bo'yicha qidiruv (natija 1-sahifaga sig'adi)
     const matchHotel = q.hotel ? hotelMatcher(q.hotel) : null;
     let hotelIds = null;

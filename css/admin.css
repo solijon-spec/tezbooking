@@ -66,6 +66,10 @@ code { font-size: 13px; background: #E9EDF3; padding: 1px 6px; border-radius: 6p
 .tbx-empty { padding: 24px 0; text-align: center; margin: 0; }
 
 .tbx-status { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+/* Operator × yo'nalish matritsasi: katak — holat belgisi (bosilsa yakka test) */
+.tbx-cov { padding: 0; border: 0; background: none; min-height: 0; cursor: pointer; }
+.tbx-cov:disabled { cursor: default; opacity: .7; }
+.tbx-cov-table td { vertical-align: top; }
 .tbx-s-ok { background: #E0F5EC; color: #0B5D3B; }
 .tbx-s-now { background: #FFF1DB; color: #6B3A00; }
 .tbx-s-past { background: #E9EDF3; color: #3D4A5C; }

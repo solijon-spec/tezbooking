@@ -415,7 +415,7 @@ ${viewBot(s.bot)}
     if (state.opsError) return `<section class="card tbx-table-card"><p class="tbx-error">${esc(state.opsError)}</p></section>`;
     const list = state.ops;
     if (!list) return '<section class="card tbx-table-card"><p class="muted">Yuklanmoqda…</p></section>';
-    return viewTester(list) + viewSearchLog(list) + viewPrefetch(list) + viewBudget(list) + `
+    return viewCoverage() + viewTester(list) + viewSearchLog(list) + viewPrefetch(list) + viewBudget(list) + `
 <section class="card tbx-table-card" aria-labelledby="h-opnew">
   <h1 id="h-opnew" class="h2">Yangi operator qo'shish</h1>
   <p class="hint">Operatorning agentlik kabineti manzilini kiriting. <b>SAMO-Tour</b> saytlari (manzilida odatda <code>search_tour</code> yoki <code>cl_refer</code> bo'ladi)
@@ -573,6 +573,44 @@ ${viewBot(s.bot)}
   ${rows ? `<div class="tbx-scroll"><table class="tbx-table"><thead><tr><th>Qidiruv ID</th><th>Operator</th><th>Yuborildi</th><th>Holat</th><th class="num">Kutish</th><th class="num">Hisob</th><th>Taqqoslash</th><th>Namuna (operator summasi)</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
 </section>`;
   }
+  // ---------- Operator × yo'nalish matritsasi: faqat haqiqiy qidiruvlardan (sayt, bot, fon, rejali yig'ish, sinov) ----------
+  const COV = {
+    SUCCESS: ['ok', 'Paket bor'], NO_RESULTS: ['wait', 'Paket yo\'q'], UNSUPPORTED: ['past', 'Yo\'nalish yo\'q'], DEPARTURE_UNSUPPORTED: ['past', 'Jo\'nash shahri yo\'q'],
+    MAPPING_MISSING: ['wait', 'Moslama yo\'q'], QUEUE_TIMEOUT: ['wait', 'Navbatda qoldi'], OPERATOR_TIMEOUT: ['off', 'Javob bermadi'],
+    AUTH_REQUIRED: ['off', 'Ruxsat/login kerak'], CAPTCHA_REQUIRED: ['off', 'CAPTCHA'], SOURCE_BLOCKED: ['off', 'Manba bloklangan'],
+    RATE_LIMITED: ['wait', 'Limit'], REJECTED: ['off', 'Rad etdi'], OPERATOR_ERROR: ['off', 'Operator xatosi'], NOT_TESTED: ['past', 'Sinalmagan']
+  };
+  function covCell(opId, cc, c) {
+    const st = COV[c.code] || ['past', c.code];
+    const l = c.last || {};
+    const tip = [c.code, l.at ? 'oxirgi: ' + stamp(l.at) + (l.sent === false ? ' (so\'ralmadi)' : '') : '', l.reason ? 'sabab: ' + l.reason : '',
+      c.lastOk ? 'oxirgi muvaffaqiyat: ' + stamp(c.lastOk.at) + ', ' + c.lastOk.count + ' ta' + (c.lastOk.partial ? ' (qisman)' : '') : '',
+      c.lastFail ? 'oxirgi xato: ' + stamp(c.lastFail.at) + ' ' + c.lastFail.code + (c.lastFail.reason ? ' (' + c.lastFail.reason + ')' : '') : '',
+      c.runs ? `muvaffaqiyat: ${c.successRate}% (${c.runs} ta so'rov)` : '', c.medianMs != null ? 'vaqt: mediana ' + sec1(c.medianMs) + ', P95 ' + sec1(c.p95Ms) : '',
+      c.queueTimeouts ? 'navbatda qolgan: ' + c.queueTimeouts + ' marta' : ''].filter(Boolean).join('\n');
+    const sub = c.code === 'NOT_TESTED' ? '' : [l.count ? l.count + ' ta' : '', c.medianMs != null ? sec1(c.medianMs) : '', c.runs ? c.successRate + '%' : ''].filter(Boolean).join(' · ');
+    return `<td data-th="${esc(cc.toUpperCase())}" title="${esc(tip)}"><button type="button" class="btn btn-sm tbx-cov" data-do="covTest" data-id="${esc(opId)}" data-cc="${esc(cc)}" ${ltRunning() ? 'disabled' : ''}
+      aria-label="${esc(opId + ' ' + cc.toUpperCase() + ': ' + st[1] + '. Yakka test')}"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span></button>${sub ? `<span class="hint tbx-sub">${esc(sub)}</span>` : ''}</td>`;
+  }
+  function viewCoverage() {
+    const m = state.coverage;
+    if (!m || !m.rows || !m.rows.length) return '';
+    const label = (cc) => (COUNTRY_OPTS.find(([v]) => v === cc) || [cc, cc.toUpperCase()])[1];
+    return `
+<section class="card tbx-table-card" aria-labelledby="h-cov">
+  <h1 id="h-cov" class="h2">Operator × yo'nalish</h1>
+  <p class="hint">Har katakda — shu operator va davlat bo'yicha oxirgi <b>haqiqiy</b> qidiruv natijasi (sayt, bot, fon yangilash, rejali yig'ish, sinov).
+    Bazadan berilgan javoblar hisoblanmaydi, soxta ma'lumot yo'q. «Sinalmagan» — hali so'ralmagan. Foiz — operator javob bergan so'rovlar ulushi
+    («yo'nalish yo'q» xato emas; xato «paket yo'q» deb sanalmaydi). Tafsilot — katak ustida turing. Katakni bosish — shu yo'nalishda yakka test
+    (sana, tunlar va mehmonlar «Operatorlarni sinash» formasidan).</p>
+  <div class="tbx-scroll"><table class="tbx-table tbx-cov-table">
+    <thead><tr><th>Operator</th>${m.countries.map(cc => `<th>${esc(label(cc))}</th>`).join('')}</tr></thead>
+    <tbody>${m.rows.map(r => `<tr><td data-th="Operator"><b>${esc(r.name)}</b></td>${m.countries.map(cc => covCell(r.id, cc, r.cells[cc] || { code: 'NOT_TESTED' })).join('')}</tr>`).join('')}</tbody>
+  </table></div>
+  <p class="hint">Yangilangan: ${esc(stamp(m.at))}</p>
+</section>`;
+  }
+
   // Sinov elementi: umumiy mezonlar + shu operatorning yo'nalishi
   function ltItem(id) {
     const f = ltForm();
@@ -1248,8 +1286,16 @@ ${(s.watch || []).length ? `
     }
     // Yakka test: serverda faqat shu operator (tugma darhol o'chadi — ikki marta bosish ikkinchi so'rov yubormaydi)
     if (what === 'ltOne') {
-      document.querySelectorAll('[data-do="ltOne"]').forEach(b => { b.disabled = true; });
+      document.querySelectorAll('[data-do="ltOne"], [data-do="covTest"]').forEach(b => { b.disabled = true; });
       if (!await ltStart([ltItem(id)])) draw();
+      return;
+    }
+    // Matritsa katagi: shu operator, shu davlat — yakka test (bir vaqtda bitta sinov)
+    if (what === 'covTest') {
+      const cc = String(btn.dataset.cc || '');
+      if (!/^[a-z]{2}$/.test(cc)) return;
+      document.querySelectorAll('[data-do="ltOne"], [data-do="covTest"]').forEach(b => { b.disabled = true; });
+      if (!await ltStart([Object.assign(ltItem(id), { country: cc })])) draw();
       return;
     }
     const op = state.ops && state.ops.find(o => o.id === id);
@@ -1593,9 +1639,9 @@ ${(s.watch || []).length ? `
   // Operatorlar katalogi (Operatorlar bo'limi va firma oynasidagi ro'yxat uchun)
   async function loadOps() {
     try {
-      const [r, bud, log, lt] = await Promise.all([api('/operators'), api('/live-budget').catch(() => null), api('/live-searches').catch(() => null),
-        api('/live-test').catch(() => null)]);
-      state.ops = r.operators; state.opsError = ''; state.budget = bud; state.searches = log && log.searches;
+      const [r, bud, log, lt, cov] = await Promise.all([api('/operators'), api('/live-budget').catch(() => null), api('/live-searches').catch(() => null),
+        api('/live-test').catch(() => null), api('/live-coverage').catch(() => null)]);
+      state.ops = r.operators; state.opsError = ''; state.budget = bud; state.searches = log && log.searches; state.coverage = cov;
       if (lt) { state.lt.data = lt; if (ltRunning() && !state.lt.timer) ltPoll(); }
     } catch (err) {
       if (err.status === 401) { showLogin('Sessiya tugadi, qayta kiring.'); return; }
