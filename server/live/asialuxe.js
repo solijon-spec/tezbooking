@@ -117,8 +117,14 @@ async function citiesFor(op, from, country, signal, fetchImpl, city) {
   // olinardi va qolganlari (masalan Malayziya: Kuala-Lumpur olinib, Langkavi yo'q) jimgina tushib qolardi — natija "to'liq"
   // ko'rinardi. Endi kesilgan shaharlar bo'lsa natija "qisman" (truncated) va qaysi shaharlar so'ralmagani aytiladi.
   const picked = ordered.slice(0, COUNTRY_CITIES);
-  return { note: '', cities: picked, skipped: ordered.slice(COUNTRY_CITIES).map(c => String(c.code).toUpperCase()) };
+  return { note: '', cities: picked, skipped: ordered.slice(COUNTRY_CITIES).map(c => String(c.code).toUpperCase()), rest: ordered.slice(COUNTRY_CITIES) };
 }
+
+// "Yana yuklash" kursori (butun davlat qidiruvi, 1 soat): qaysi shaharda keyingi sahifa bor va qaysi shaharlar hali
+// so'ralmagan. Har "Yana yuklash": davomi bor shaharlarning keyingi sahifasi + so'ralmaganlardan navbatdagi COUNTRY_CITIES tasi
+// (1-sahifa). Shu tarzda chegaradan tashqaridagi shaharlar (masalan Vyetnamning 5-shahri) ham olib kelinadi, cheksiz emas.
+const cursors = new Map();
+const CURSOR_TTL = 3600000;
 
 // ---------- Natijalar ----------
 // cityName — qidirilgan shahar (Стамбул, Дубай): Asialuxe mehmonxona joyini tuman bilan yozadi (SULTANAHMET, FATIH),
@@ -238,15 +244,35 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
   try {
     const signal = ctl.signal;
     const fromCode = String(q.from || 'tas').toUpperCase();
-    const { note, cities, skipped = [] } = await citiesFor(op, fromCode, String(q.country).toUpperCase(), signal, fetchImpl, q.city);
+    const found = await citiesFor(op, fromCode, String(q.country).toUpperCase(), signal, fetchImpl, q.city);
+    const { note } = found;
+    let { cities, skipped = [] } = found;
     if (!cities.length) return { offers: [], note };
     const qq = Object.assign({}, q, { fromCode });
     const matchHotel = q.hotel ? hotelMatcher(q.hotel) : null;
     const page = matchHotel ? 1 : Math.max(1, q.page || 1);
+    // Butun davlat, "Yana yuklash": kursor bo'yicha — davomi bor shaharlar (keyingi sahifa) + navbatdagi so'ralmagan shaharlar
+    const ckey = [op.authKey || op.id, fromCode, q.country, q.date, q.nights, q.adults, (q.childAges || []).join('.')].join('|');
+    const country = !q.city && !matchHotel;
+    let pageOf = () => page;
+    let rest = found.rest || [];
+    if (country && page > 1) {
+      const cur = cursors.get(ckey);
+      if (cur && Date.now() - cur.at < CURSOR_TTL) {
+        const cont = cur.cities.filter(c => c.next);
+        const fresh = cur.rest.slice(0, COUNTRY_CITIES);
+        rest = cur.rest.slice(COUNTRY_CITIES);
+        const byCode = new Map(cont.map(c => [c.code, c.next]));
+        cities = cont.map(c => c.city).concat(fresh);
+        pageOf = (city) => byCode.get(city.code) || 1;
+        skipped = rest.map(c => String(c.code).toUpperCase());
+      }
+    }
     const results = await Promise.all(cities.map(async city => {
       try {
         // Reys (preset) shahar va so'rov bo'yicha eslab qolinadi: keyingi sahifalar o'sha reys bilan
         const pkey = [op.id, fromCode, city.code, q.date, q.nights, q.adults, (q.childAges || []).join('.')].join('|');
+        const page = pageOf(city);
         if (page > 1) {
           let preset = presets.get(pkey);
           if (!preset || Date.now() - preset.at > PRESET_TTL) {
@@ -289,9 +315,17 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
     if (!offers.length) {
       const failed = results.filter(r => r.error);
       if (failed.length === results.length) throw failed[0].error;     // hamma shahar xato — operator xatosi
-      return { offers: [], note: results.every(r => r.noHotel) ? 'no_hotel' : 'empty', incomplete: partial, stats };
+      if (country) cursors.set(ckey, { at: Date.now(), rest, cities: cities.map((city, i) => ({ city, code: city.code, next: results[i].more ? pageOf(city) + 1 : 0 })) });
+      const moreLeft = country && rest.length > 0;
+      return { offers: [], note: results.every(r => r.noHotel) ? 'no_hotel' : 'empty', incomplete: partial, stats,
+        more: moreLeft || undefined, next: moreLeft ? page + 1 : undefined };
     }
-    const more = results.some(r => r.more);
+    // Kursor yangilanadi: davomi bor shaharlar keyingi sahifasi bilan, so'ralmaganlar navbati
+    if (country) {
+      cursors.set(ckey, { at: Date.now(), rest, cities: cities.map((city, i) => ({ city, code: city.code, next: results[i].more ? pageOf(city) + 1 : 0 })) });
+      if (cursors.size > 500) cursors.delete(cursors.keys().next().value);
+    }
+    const more = results.some(r => r.more) || (country && rest.length > 0);
     return { offers, note: '', more, next: more ? page + 1 : undefined, cityApplied: !!q.city, incomplete: partial, stats };
   } finally { clearTimeout(timer); }
 }

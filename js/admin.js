@@ -32,6 +32,9 @@
   };
   const ERR = {
     bad_login: 'Login 3–32 belgi bo\'lsin: lotin harflari, raqamlar, nuqta, chiziqcha.',
+    weak_admin_password: 'Admin paroli kamida 10 belgi bo\'lsin (128 gacha).', login_taken_admin: 'Bu login band.',
+    last_admin: 'Oxirgi faol admin o\'chirilmaydi.', self: 'O\'zingizni o\'chira olmaysiz.', personal_only: '2FA faqat shaxsiy akkaunt uchun: o\'z loginingiz bilan kiring.',
+    bad_code: 'Kod noto\'g\'ri. Ilovadagi joriy 6 xonali kodni yozing.', no_pending: '2FA sozlash muddati o\'tdi — «2FA ni yoqish»ni qayta bosing.',
     weak_password: 'Parol 8–128 belgi bo\'lsin.',
     login_taken: 'Bu login band. Boshqasini yozing.', bad_name: 'Firma nomini yozing.', bad_price: 'Narx dollarda yozilsin: 0 dan 100 000 gacha butun son.',
     no_change: 'Holat allaqachon o\'zgargan. Sahifa yangilandi.', bad_tariff: 'Tarif topilmadi yoki o\'chirilgan.',
@@ -163,27 +166,49 @@
   </div>
 </main>`;
   }
-  function showLogin(error) {
+  // Kirish: shaxsiy akkaunt (login + parol + 2FA kodi) yoki — akkaunt hali yaratilmagan bo'lsa — .env dagi umumiy parol
+  let loginInfo = { accounts: false, legacy: true };
+  function showLogin(error, keep) {
     // Onlayn demo (GitHub Pages, ?demo): server yo'q, .env ham yo'q — demo parolini ko'rsatamiz
     const demoPw = window.TezDemo && window.TezDemoSeed && window.TezDemoSeed.LOGINS && window.TezDemoSeed.LOGINS.admin;
+    const k = keep || {};
     const hint = demoPw
       ? 'Bu demo versiya. Demo paroli: <code>' + esc(demoPw) + '</code> (haqiqiy serverdagi parol bu yerda ishlamaydi).'
-      : 'Parol <code>.env</code> faylidagi <code>ADMIN_PASSWORD</code> qatorida.';
+      : loginInfo.accounts ? 'O\'z loginingiz va parolingiz bilan kiring. 2FA yoqilgan bo\'lsa — ilovadagi 6 xonali kod ham so\'raladi.'
+        : 'Parol <code>.env</code> faylidagi <code>ADMIN_PASSWORD</code> qatorida. Kirgach, Xavfsizlik bo\'limida o\'z akkauntingizni yarating.';
     screen('Owner panelga kirish', hint, `
     <form class="tbx-form" id="login" novalidate>
+      ${loginInfo.accounts ? `<label class="label" for="lg">Login</label>
+      <input id="lg" class="input" autocomplete="username" required value="${esc(k.login || '')}">` : ''}
       <label class="label" for="pw">Parol</label>
       <input id="pw" class="input" type="password" autocomplete="current-password" required>
+      ${k.needCode ? `<label class="label" for="otp">2FA kodi (ilovadagi 6 raqam)</label>
+      <input id="otp" class="input" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>` : ''}
       <p class="tbx-error" role="alert">${esc(error || '')}</p>
       <button class="btn btn-dark" type="submit">Kirish</button>
     </form>`);
     const form = document.getElementById('login'), pw = document.getElementById('pw');
-    pw.focus();
+    const lg = document.getElementById('lg'), otp = document.getElementById('otp');
+    if (k.password) pw.value = k.password;
+    (otp || (lg && !lg.value ? lg : pw)).focus();
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (!pw.value) { showLogin('Parolni kiriting.'); return; }
+      const body = { password: pw.value };
+      if (lg) body.login = lg.value.trim();
+      if (otp) body.code = otp.value.trim();
+      if (lg && !body.login) { showLogin('Loginni kiriting.', k); return; }
+      if (!pw.value) { showLogin('Parolni kiriting.', { login: body.login, needCode: k.needCode }); return; }
       form.querySelector('button').disabled = true;
-      try { await api('/login', { password: pw.value }); start(); }
-      catch (err) { showLogin(err.status === 429 ? 'Juda ko\'p urinish. Bir daqiqadan keyin qayta urinib ko\'ring.' : err.status === 401 ? 'Parol noto\'g\'ri.' : 'Server bilan aloqa yo\'q.'); }
+      try { await api('/login', body); start(); }
+      catch (err) {
+        if (err.code === 'code_required') return showLogin('', { login: body.login, password: body.password, needCode: true });
+        const msg = err.status === 429 ? 'Juda ko\'p urinish. Bir daqiqadan keyin qayta urinib ko\'ring.'
+          : err.code === 'bad_code' ? '2FA kodi noto\'g\'ri yoki eskirgan. Ilovadagi yangi kodni yozing.'
+          : err.code === 'login_required' ? 'Umumiy parol endi ishlamaydi — o\'z loginingiz bilan kiring.'
+          : err.status === 401 ? (lg ? 'Login yoki parol noto\'g\'ri.' : 'Parol noto\'g\'ri.') : 'Server bilan aloqa yo\'q.';
+        if (err.code === 'login_required') loginInfo.accounts = true;
+        showLogin(msg, { login: body.login, needCode: err.code === 'bad_code' });
+      }
     });
   }
 
@@ -739,6 +764,7 @@ ${viewBot(s.bot)}
     const bans = (s.bans || []).filter(b => b.active).concat((s.bans || []).filter(b => !b.active).slice(0, 20));
     return `
 ${s.demo ? '<div class="tbx-banner">Brauzer demosi: xavfsizlik qalqoni faqat serverda (npm start) ishlaydi.</div>' : !s.enabled ? '<div class="tbx-banner">Qalqon o\'chirilgan (.env: SHIELD=off). Yoqish tavsiya etiladi.</div>' : ''}
+${viewAdmins()}
 ${tiles(kpi)}
 <section class="card tbx-table-card" aria-labelledby="h-sec">
   <h1 id="h-sec" class="h2">Xavfsizlik qalqoni</h1>
@@ -798,7 +824,56 @@ ${(s.watch || []).length ? `
   </table></div>`}
 </section>`;
   }
+  // ---------- Admin akkauntlari va 2FA ----------
+  // Har admin — o'z logini, paroli va 2FA (Google Authenticator va h.k.). Birinchi akkaunt yaratilgach umumiy
+  // ADMIN_PASSWORD bilan kirish yopiladi. Jurnalda har amal kim tomonidan qilingani yoziladi.
+  function viewAdmins() {
+    const a = state.admins;
+    if (!a) return '';
+    const me = a.me || '';
+    const mine = a.admins.find(x => x.login === me);
+    const setup = state.totpSetup;
+    return `
+<section class="card tbx-table-card" aria-labelledby="h-admins">
+  <h1 id="h-admins" class="h2">Admin akkauntlari va 2FA</h1>
+  ${!a.admins.length ? '<div class="tbx-banner">Hozir umumiy parol (<code>ADMIN_PASSWORD</code>) bilan kirilyapti. Har bir admin uchun alohida akkaunt yarating — birinchi akkaunt yaratilgach umumiy parol bilan kirish yopiladi.</div>'
+    : !mine ? '<div class="tbx-banner">Siz umumiy parol bilan kirgansiz. O\'z akkauntingiz bilan qayta kiring va 2FA ni yoqing.</div>'
+    : !mine.totp ? '<div class="tbx-banner">2FA yoqilmagan: parol o\'g\'irlansa, panelga kirib bo\'ladi. Pastdagi «2FA ni yoqish» tugmasini bosing.</div>' : ''}
+  ${a.admins.length ? `<div class="tbx-scroll"><table class="tbx-table">
+    <thead><tr><th>Login</th><th>2FA</th><th>Holat</th><th>Oxirgi kirish</th><th></th></tr></thead>
+    <tbody>${a.admins.map(u => `
+      <tr class="${u.disabled ? 'is-off' : ''}"><td data-th="Login"><code>${esc(u.login)}</code>${u.login === me ? ' <span class="hint">(siz)</span>' : ''}</td>
+      <td data-th="2FA">${u.totp ? '<span class="tbx-status tbx-s-ok">yoqilgan</span>' : '<span class="tbx-status tbx-s-off">yo\'q</span>'}</td>
+      <td data-th="Holat">${u.disabled ? 'o\'chirilgan' : 'faol'}</td>
+      <td data-th="Oxirgi kirish" class="nowrap">${u.lastLogin ? esc(stamp(u.lastLogin)) : '—'}</td>
+      <td class="tbx-actions">
+        ${u.login === me && !u.totp ? '<button type="button" class="btn btn-sm btn-dark" data-do="totpStart">2FA ni yoqish</button>' : ''}
+        ${u.totp && u.login !== me ? `<button type="button" class="btn btn-sm" data-do="totpReset" data-id="${u.id}" title="Telefonini yo'qotgan admin: 2FA o'chiriladi, keyin o'zi qayta yoqadi">2FA ni tiklash</button>` : ''}
+        <button type="button" class="btn btn-sm" data-do="adminPassword" data-id="${u.id}">Parol</button>
+        ${u.login !== me ? `<button type="button" class="btn btn-sm" data-do="adminDisable" data-id="${u.id}" data-off="${u.disabled ? '0' : '1'}">${u.disabled ? 'Yoqish' : 'O\'chirish'}</button>` : ''}
+      </td></tr>`).join('')}</tbody>
+  </table></div>` : ''}
+  ${setup ? `
+  <div class="tbx-notice card">
+    <p><b>2FA ni yoqish.</b> Telefoningizdagi ilovaga (Google Authenticator, Microsoft Authenticator, 1Password va h.k.) «kalitni qo'lda kiritish» orqali qo'shing:</p>
+    <p>Hisob: <code>TezBooking:${esc(me)}</code> · Kalit: <code class="tbx-secret">${esc(setup.secret.replace(/(.{4})/g, '$1 ').trim())}</code> · Turi: vaqt bo'yicha (30 s)</p>
+    <p class="hint">Yoki telefonda shu havolani oching: <a href="${esc(setup.uri)}">otpauth havolasi</a>. Kalitni hech kimga bermang.</p>
+    <form class="tbx-inline" data-form="totpConfirm" autocomplete="off">
+      <label><span class="label">Ilovadagi 6 xonali kod</span><input class="input input-sm" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
+      <button class="btn btn-sm btn-dark" type="submit">Tasdiqlash</button>
+    </form>
+  </div>` : ''}
+  <h2 class="h2" style="font-size:16px;margin-top:14px">Yangi admin</h2>
+  <form class="tbx-inline" data-form="adminCreate" autocomplete="off">
+    <label><span class="label">Login</span><input class="input input-sm" name="login" required pattern="[A-Za-z0-9._\\-]{3,32}" maxlength="32" autocomplete="off"></label>
+    <label><span class="label">Parol (kamida 10 belgi)</span><input class="input input-sm" name="password" type="password" minlength="10" maxlength="128" required autocomplete="new-password"></label>
+    <button class="btn btn-sm btn-dark" type="submit">Qo'shish</button>
+  </form>
+  <p class="hint">Har admin keyin o'z akkaunti bilan kirib, 2FA ni o'zi yoqadi. Akkauntga kira olmay qolinsa — serverda <code>ADMIN_LEGACY_LOGIN=1</code> (vaqtincha) umumiy parol bilan kirishni qaytaradi.</p>
+</section>`;
+  }
   async function loadSecurity() {
+    try { state.admins = await api('/admins'); } catch (err) { if (err.status === 401) { showLogin('Sessiya tugadi, qayta kiring.'); return; } }
     try { state.sec = await api('/security'); }
     catch (err) { if (err.status === 401) { showLogin('Sessiya tugadi, qayta kiring.'); return; } }
     if (state.tab === 'security' && document.getElementById('view') && !editing()) draw();
@@ -1208,6 +1283,28 @@ ${(s.watch || []).length ? `
     const id = btn.dataset.id, what = btn.dataset.do;
     const agency = state.agencies.find(a => a.id === id);
     const booking = state.bookings.find(b => b.id === id);
+    if (what === 'totpStart') {
+      const r = await act(() => api('/admins/totp/start', {}));
+      if (r) { state.totpSetup = r; draw(); }
+      return;
+    }
+    if (what === 'totpReset' || what === 'adminDisable' || what === 'adminPassword') {
+      const u = state.admins && state.admins.admins.find(x => String(x.id) === String(id));
+      if (!u) return;
+      let r = null;
+      if (what === 'totpReset' && confirm(u.login + ' uchun 2FA o\'chirilsinmi? U keyingi kirishda faqat parol bilan kiradi va 2FA ni qayta yoqishi kerak.')) r = await act(() => api('/admins/totp/reset', { id: u.id }));
+      if (what === 'adminDisable') {
+        const off = btn.dataset.off === '1';
+        if (confirm(u.login + (off ? ' akkaunti o\'chirilsinmi? U darhol paneldan chiqariladi.' : ' akkaunti qayta yoqilsinmi?'))) r = await act(() => api('/admins/disable', { id: u.id, disabled: off }));
+      }
+      if (what === 'adminPassword') {
+        const pw = prompt(u.login + ' uchun yangi parol (kamida 10 belgi):');
+        if (pw) r = await act(() => api('/admins/password', { id: u.id, password: pw }));
+        if (r) toast('Parol yangilandi.');
+      }
+      if (r) { state.admins = Object.assign({}, state.admins, { admins: r.admins }); draw(); }
+      return;
+    }
     if (what === 'afilter') { state.afilter = id; return draw(); }
     if (what === 'pfilter') { state.pfilter = id; return draw(); }
     if (what === 'bstatus') { state.bstatus = id; return draw(); }
@@ -1412,6 +1509,14 @@ ${(s.watch || []).length ? `
         r = await act(() => api('/agencies/extend', { id: a.id, tariff: t.id }));
         if (r) toast(a.name + ': tarif ' + dateOf(r.to) + ' gacha faol.');
       }
+    }
+    if (kind === 'adminCreate') {
+      r = await act(() => api('/admins/create', data));
+      if (r) { form.reset(); state.admins = Object.assign({}, state.admins, { admins: r.admins }); toast('Admin qo\'shildi: ' + data.login + '. U o\'z akkaunti bilan kirib, 2FA ni yoqsin.'); draw(); }
+    }
+    if (kind === 'totpConfirm') {
+      r = await act(() => api('/admins/totp/confirm', { code: data.code }));
+      if (r) { state.totpSetup = null; state.admins = Object.assign({}, state.admins, { admins: r.admins }); toast('2FA yoqildi. Endi kirishda ilovadagi kod ham so\'raladi.'); draw(); }
     }
     if (kind === 'editAgency') {
       r = await act(() => api('/agencies/update', Object.assign({ id: form.dataset.id }, data)));
@@ -1618,6 +1723,7 @@ ${(s.watch || []).length ? `
     try {
       const me = await api('/me');
       clearTimeout(slow);
+      loginInfo = { accounts: !!me.accounts, legacy: me.legacy !== false };
       if (me.siteUrl) siteUrl = me.siteUrl;
       if (me.fx) state.fx = me.fx;
       if (me.authed) start(); else showLogin();

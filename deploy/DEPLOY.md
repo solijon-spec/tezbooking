@@ -86,8 +86,11 @@ and `/var/lib/tezbooking/backups/*-2026-12-01.db`.
 Agency cabinet logins were added to `/etc/tezbooking.env` (mode 640, never in
 git) for Prestige, Kazunion, Selfie, Vietra, FS Travel, Fly Khiva, Crystal
 Bay, Easybooking, Centrum and Aqua, alongside the existing Kompas, Pegas and
-Asialuxe logins; each was verified by one login from the VPS. Aqua now uses its
-SAMO cabinet at `online.aquatravelplus.com`. Savtour, Malva, Best Service and
+Asialuxe logins; each was verified by one login from the VPS. Aqua used its
+SAMO cabinet at `online.aquatravelplus.com` until 2026-12; that address now redirects
+to a new login-only B2B portal (`agency.aqua-travelgroup.com`, not SAMO), so Aqua is marked
+`off` in `server/live/index.js` and is no longer queried (an `aqua` entry in
+`LIVE_ENABLED_OPERATORS` is still accepted). Savtour, Malva, Best Service and
 Bestway rejected the supplied logins and were not stored. Kazunion UAE, the old
 Aqua site and Mir Jahon are not SAMO; Buxariy and Etihad were unreachable from
 the VPS. Env backup before this change:

@@ -217,7 +217,20 @@ const MIGRATIONS = [
      target TEXT NOT NULL DEFAULT '',
      ok     INTEGER NOT NULL DEFAULT 1
    );
-   CREATE INDEX IF NOT EXISTS admin_log_at ON admin_log(at);`
+   CREATE INDEX IF NOT EXISTS admin_log_at ON admin_log(at);`,
+  // 10: owner panel admin akkauntlari (2026-12-11 audit): har admin — o'z logini, paroli (scrypt) va 2FA (TOTP). Birinchi
+  // akkaunt yaratilgach umumiy ADMIN_PASSWORD bilan kirish yopiladi (server/admin.js).
+  `CREATE TABLE IF NOT EXISTS admin_users (
+     id          INTEGER PRIMARY KEY AUTOINCREMENT,
+     login       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+     pass_hash   TEXT NOT NULL,
+     totp_secret TEXT NOT NULL DEFAULT '',
+     totp_on     INTEGER NOT NULL DEFAULT 0,
+     totp_last   INTEGER NOT NULL DEFAULT 0,
+     disabled    INTEGER NOT NULL DEFAULT 0,
+     created_at  INTEGER NOT NULL,
+     last_login  INTEGER
+   );`
 ];
 
 const PRODUCTS = ['tour', 'hotel', 'flight'];
@@ -396,6 +409,20 @@ function open(file) {
       db.prepare('INSERT INTO admin_log (at, ip, action, target, ok) VALUES (?, ?, ?, ?, ?)')
         .run(now, String(ip).slice(0, 64), String(action).slice(0, 80), String(target || '').slice(0, 160), ok ? 1 : 0);
       if (Math.random() < 0.02) db.prepare('DELETE FROM admin_log WHERE at < ?').run(now - 180 * 86400000);
+    },
+    // Owner panel admin akkauntlari (parol xeshi va 2FA siri panelga qaytmaydi — faqat view)
+    adminUsers: {
+      count: () => db.prepare('SELECT COUNT(*) AS n FROM admin_users WHERE disabled = 0').get().n,
+      byLogin: (login) => db.prepare('SELECT * FROM admin_users WHERE login = ?').get(String(login)) || null,
+      byId: (id) => db.prepare('SELECT * FROM admin_users WHERE id = ?').get(Number(id)) || null,
+      list: () => db.prepare('SELECT * FROM admin_users ORDER BY id').all().map(u => ({ id: u.id, login: u.login, totp: !!u.totp_on,
+        disabled: !!u.disabled, createdAt: u.created_at, lastLogin: u.last_login || null })),
+      create: (login, passHash) => Number(db.prepare('INSERT INTO admin_users (login, pass_hash, created_at) VALUES (?, ?, ?)').run(login, passHash, Date.now()).lastInsertRowid),
+      setPassword: (id, passHash) => db.prepare('UPDATE admin_users SET pass_hash = ? WHERE id = ?').run(passHash, id).changes > 0,
+      setTotp: (id, secret, on) => db.prepare('UPDATE admin_users SET totp_secret = ?, totp_on = ?, totp_last = 0 WHERE id = ?').run(secret, on ? 1 : 0, id).changes > 0,
+      useCounter: (id, counter) => db.prepare('UPDATE admin_users SET totp_last = ? WHERE id = ? AND totp_last < ?').run(counter, id, counter).changes > 0,
+      setDisabled: (id, disabled) => db.prepare('UPDATE admin_users SET disabled = ? WHERE id = ?').run(disabled ? 1 : 0, id).changes > 0,
+      touchLogin: (id) => db.prepare('UPDATE admin_users SET last_login = ? WHERE id = ?').run(Date.now(), id)
     },
     adminLogList: (limit = 200) => db.prepare('SELECT at, ip, action, target, ok FROM admin_log ORDER BY id DESC LIMIT ?')
       .all(Math.max(1, Math.min(1000, limit | 0))).map(r => ({ at: r.at, ip: r.ip, action: r.action, target: r.target, ok: !!r.ok })),

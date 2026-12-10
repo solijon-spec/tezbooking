@@ -244,3 +244,50 @@ test('sayt: bir javobda bir xil belgili, lekin boshqa narxli ikki qator — ikka
   assert.equal(new Set(offers.map(o => o.key)).size, 2);
   assert.deepEqual(Array.from(e.searchIds), ['abc123def456']);
 });
+
+test('Asialuxe: "Yana yuklash" chegaradan tashqaridagi shaharlarni ham olib keladi (navbat bilan, cheksiz emas)', async () => {
+  const asialuxe = require('../server/live/asialuxe');
+  const codes = ['CXR', 'PQC', 'DAD', 'SGN', 'HAN', 'VCA'];
+  const cities = codes.map((code, i) => ({ code, name: code, location_id: i + 1 }));
+  const asked = [];
+  const json = (x) => new Response(JSON.stringify(x), { status: 200 });
+  const fetchImpl = async (url, opts) => {
+    const u = String(url);
+    if (u.endsWith('/v1/user/b2b-sign-in')) return json({ data: { token: 't' } });
+    if (u.includes('/v2/location/airports')) return json({ from: [{ cities: [{ code: 'TAS', to: [{ country: 'VN', cities }] }] }] });
+    if (u.includes('/v2/tour/directions')) return json({ directions: [] });
+    if (u.includes('/v2/tour/list')) {
+      const b = JSON.parse(opts.body);
+      asked.push(b.arrive + ':' + b.page);
+      // CXR da 2 sahifa, qolganlarida 1 sahifa
+      const more = b.arrive === 'CXR' && b.page === 1;
+      return json({ hotels: [{ id: b.arrive + b.page, name: 'Hotel ' + b.arrive + ' p' + b.page, currency: 'USD', nights: 7,
+        rooms: [{ name: 'Std', board: 'BB', package_total: 900 + b.page, room_code: 'S', board_code: 'BB', currency: 'USD' }] }],
+        pagination: { page: b.page, has_more: more } });
+    }
+    throw new Error('unexpected ' + u);
+  };
+  asialuxe.resetAuth();
+  const op = { id: 'asialuxe-cursor', creds: { login: 'x', password: 'y' } };
+  const q = { country: 'vn', from: 'tas', date: D(0), nights: 7, adults: 2, childAges: [] };
+  const p1 = await asialuxe.search(op, q, { fetchImpl });
+  assert.deepEqual(asked.sort(), ['CXR:1', 'DAD:1', 'PQC:1', 'SGN:1']);
+  assert.equal(p1.more, true, 'so\'ralmagan shaharlar bor — davomi bor');
+  assert.equal(p1.incomplete, true);
+  asked.length = 0;
+  const p2 = await asialuxe.search(op, Object.assign({}, q, { page: p1.next }), { fetchImpl });
+  assert.deepEqual(asked.sort(), ['CXR:2', 'HAN:1', 'VCA:1'], 'CXR keyingi sahifasi + qolgan shaharlar');
+  assert.ok(p2.offers.some(o => o.hotel === 'Hotel HAN p1') && p2.offers.some(o => o.hotel === 'Hotel CXR p2'));
+  assert.ok(!p2.more, 'hammasi olindi — yana yuklash tugadi');
+});
+
+test('Aqua (yangi portalga ko\'chgan) qidiruvga yuborilmaydi; .env ro\'yxatida qolsa ham server ishga tushadi', () => {
+  const { createLive } = require('../server/live');
+  const base = { sendJson: () => {}, refreshMs: 0, config: { tourTickets: false } };
+  const a = createLive(Object.assign({}, base, { env: {} }));
+  const b = createLive(Object.assign({}, base, { env: { LIVE_ENABLED_OPERATORS: 'kompas,aqua' } }));
+  try {
+    assert.ok(!a.OPERATORS.some(o => o.id === 'aqua'));
+    assert.deepEqual(b.OPERATORS.map(o => o.id), ['kompas']);
+  } finally { a.stop(); b.stop(); }
+});

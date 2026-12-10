@@ -65,8 +65,10 @@ const OPERATORS = [
   { id: 'kompas', name: 'Kompas Tour', search: 'https://online.uz.kompastour.com/search_tour' },
   { id: 'centrum', name: 'Centrum Holidays', search: 'https://online.centrum-holidays.com/search_tour' },
   // anex: 2026-11 dan SAMO emas (yangi Next.js sayt, search_tour 404) — API kaliti bilan ulanadi
-  // Aqua: agentlik kabineti SAMO — online.aquatravelplus.com (agency.aqua-travelgroup.com SAMO emas)
-  { id: 'aqua', name: 'Aqua Travel Group', search: 'https://online.aquatravelplus.com/search_tour' },
+  // Aqua: 2026-12 da SAMO kabineti (online.aquatravelplus.com) yangi B2B portalga ko'chdi — agency.aqua-travelgroup.com
+  // (OnlineMes, ochiq qidiruvi yo'q, faqat hamkor logini). SAMO orqali qidirib bo'lmaydi: off — qidiruvga yuborilmaydi
+  // (har qidiruvda "manba bloklandi" bo'lib, vaqt olardi). .env dagi LIVE_ENABLED_OPERATORS da "aqua" qolsa ham server ishlaydi.
+  { id: 'aqua', name: 'Aqua Travel Group', search: 'https://online.aquatravelplus.com/search_tour', off: 'moved:https://agency.aqua-travelgroup.com/' },
   // loginOnly: ochiq qidiruvi yo'q, faqat agentlik logini bilan (.env: OPERATOR_PEGAS_*, OPERATOR_ASIALUXE_*,
   // yoki tur firmaning o'z logini — admin panel → Tur firmalar → Operatorlar).
   { id: 'pegas', name: 'Pegas Touristik', search: 'https://uz.pegast.asia/PackageSearch', adapter: 'pegas', loginOnly: true },
@@ -116,12 +118,13 @@ function configFromEnv(env = process.env) {
 
 function filterEnabledOperators(operators, env) {
   const raw = String(env.LIVE_ENABLED_OPERATORS || '').trim();
-  if (!raw) return operators.slice();
+  // off — operator qidiruvga yaroqsiz (masalan boshqa tizimga ko'chgan): ro'yxatda nomi ma'lum, lekin so'ralmaydi
+  if (!raw) return operators.filter(operator => !operator.off);
   const requested = new Set(raw.split(',').map(id => id.trim().toLowerCase()).filter(Boolean));
   const known = new Set(operators.map(operator => operator.id));
   const unknown = [...requested].filter(id => !known.has(id));
   if (unknown.length) throw new Error('LIVE_ENABLED_OPERATORS contains unknown operator IDs: ' + unknown.join(', '));
-  return operators.filter(operator => requested.has(operator.id));
+  return operators.filter(operator => requested.has(operator.id) && !operator.off);
 }
 
 function safeFailure(error) {

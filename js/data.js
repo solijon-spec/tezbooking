@@ -28,7 +28,7 @@
     { id: 'centrum', name: 'Centrum Holidays', site: 'https://online.centrum-holidays.com/search_tour', sys: 'samo', color: '#6D28D9', f: 1.015 },
     { id: 'prestige', name: 'Prestige', site: 'http://online.uz-prestige.com/', sys: 'samo', color: '#B8860B', f: 1.04 },
     { id: 'asialuxe', name: 'Asialuxe Travel', site: 'https://b2b.asialuxe.uz/login', sys: 'own', color: '#0F766E', f: 1.025 },
-    { id: 'aqua', name: 'Aqua Travel Group', site: 'https://online.aquatravelplus.com/search_tour', sys: 'samo', color: '#0EA5E9', f: 1.0 },
+    { id: 'aqua', name: 'Aqua Travel Group', site: 'https://agency.aqua-travelgroup.com/', sys: 'other', color: '#0EA5E9', f: 1.0 },   // 2026-12: yangi B2B portal, faqat login
     { id: 'flykhiva', name: 'FlyKhiva', site: 'https://b2b.flykhiva.travel/search_tour', sys: 'samo', color: '#C2410C', f: 0.985 },
     { id: 'easybooking', name: 'Easybooking', site: 'https://tours.easybooking.uz/search_tour', sys: 'samo', color: '#16A34A', f: 1.01 },
     { id: 'malva', name: 'Malva Tour', site: 'https://malvatouroperator.uz/search_tour', sys: 'samo', color: '#BE185D', f: 1.02 },

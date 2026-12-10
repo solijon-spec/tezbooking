@@ -53,6 +53,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const authUsers = require('./admin-auth');
 const { clientIp, secureAttr } = require('./net');
 
 const COOKIE = 'tb_admin';
@@ -84,26 +85,35 @@ function agencyProblems(agencies, now = Date.now()) {
   return out.sort((x, y) => rank[x.severity] - rank[y.severity]);
 }
 
-function createAdminApi({ db, sendJson, readBody, notify, password, accounts, shield, operators, live, fx, botStatus, liveTester }) {
-  const sessions = new Map();           // token -> muddati (ms)
+function createAdminApi({ db, sendJson, readBody, notify, password, accounts, shield, operators, live, fx, botStatus, liveTester, env = process.env }) {
+  const sessions = new Map();           // token -> { exp, login, userId } (userId null — umumiy parol bilan kirgan)
   const tries = new Map();              // ip -> [vaqtlar]
+  const pendingTotp = new Map();        // userId -> 2FA yoqilayotgan yangi sir (tasdiq kodi kelguncha)
 
-  const enabled = !!password;
+  // Admin akkauntlari (2026-12-11 audit): har adminning o'z logini, paroli va 2FA si. Birinchi faol akkaunt yaratilgach
+  // umumiy ADMIN_PASSWORD bilan kirish yopiladi. Akkauntga kira olmay qolinsa — serverda ADMIN_LEGACY_LOGIN=1 (vaqtincha).
+  const users = db && db.adminUsers ? db.adminUsers : null;
+  const enabled = !!password || !!(users && users.count() > 0);
   const hash = (s) => crypto.createHash('sha256').update(String(s)).digest();
-  const passHash = enabled ? hash(password) : null;
+  const passHash = password ? hash(password) : null;
+  const legacyOpen = () => !!passHash && (!users || users.count() === 0 || env.ADMIN_LEGACY_LOGIN === '1');
   const today = () => { const n = new Date(); return new Date(Date.UTC(n.getFullYear(), n.getMonth(), n.getDate())).toISOString().slice(0, 10); };
 
   function tokenOf(req) {
     const m = (req.headers.cookie || '').match(new RegExp('(?:^|;\\s*)' + COOKIE + '=([a-f0-9]{64})'));
     return m ? m[1] : null;
   }
-  function authed(req) {
+  function sessionOf(req) {
     const tok = tokenOf(req);
-    const exp = tok && sessions.get(tok);
-    if (!exp) return false;
-    if (exp < Date.now()) { sessions.delete(tok); return false; }
-    return true;
+    const s = tok && sessions.get(tok);
+    if (!s) return null;
+    if (s.exp < Date.now()) { sessions.delete(tok); return null; }
+    // Akkaunt o'chirilgan bo'lsa — sessiya ham tugaydi
+    if (s.userId && users) { const u = users.byId(s.userId); if (!u || u.disabled) { sessions.delete(tok); return null; } }
+    return s;
   }
+  const authed = (req) => !!sessionOf(req);
+  const dropSessions = (userId) => sessions.forEach((s, tok) => { if (s.userId === userId) sessions.delete(tok); });
   function tooMany(ip) {
     const now = Date.now();
     const list = (tries.get(ip) || []).filter(ts => now - ts < 60000);
@@ -126,9 +136,12 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
     return body;
   }
   // Owner panel jurnali (server/db.js → admin_log): kirish, chiqish, noto'g'ri parol va har bir o'zgartiruvchi amal
-  function audit(req, action, ok, target) {
+  function audit(req, action, ok, target, who) {
     if (!db || typeof db.adminLog !== 'function') return;
-    try { db.adminLog({ ip: clientIp(req), action, target: target != null ? target : (req.auditTarget || ''), ok }); }
+    const s = who === undefined ? sessionOf(req) : null;
+    const by = who !== undefined ? who : s ? s.login : '';
+    const t = target != null ? target : (req.auditTarget || '');
+    try { db.adminLog({ ip: clientIp(req), action, target: (by ? 'by=' + by + (t ? ' ' : '') : '') + t, ok }); }
     catch (e) { console.error('[admin] jurnalga yozilmadi:', e.message); }
   }
   const keyOf = (body) => (body && typeof body.key === 'string' && body.key.length <= 300 ? body.key : '');
@@ -143,18 +156,37 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
       const ip = clientIp(req);
       if (tooMany(ip)) { if (shield) shield.report(ip, 'rate_limited', 'admin_login'); return sendJson(res, 429, { error: 'rate_limited' }); }
       const body = await jsonBody(req);
-      const ok = body && typeof body.password === 'string' && body.password.length <= 256 && crypto.timingSafeEqual(hash(body.password), passHash);
-      if (!ok) {
+      const pw = body && typeof body.password === 'string' && body.password.length <= 256 ? body.password : null;
+      const login = body && typeof body.login === 'string' ? body.login.trim().slice(0, 64) : '';
+      const fail = (error, who) => {
         tries.get(ip).push(Date.now());
         if (shield) shield.report(ip, 'auth_fail', 'admin');
-        audit(req, 'login', false, '');
-        return sendJson(res, 401, { error: 'bad_password' });
+        audit(req, error === 'bad_code' ? 'login_2fa' : 'login', false, '', who || '');
+        return sendJson(res, 401, { error });
+      };
+      let session = null;
+      if (login && users) {
+        // Shaxsiy akkaunt: login + parol (+ 2FA kodi). Noma'lum login va noto'g'ri parol — bir xil javob.
+        const u = users.byLogin(login);
+        if (!pw || !u || u.disabled || !authUsers.verifyPassword(pw, u.pass_hash)) return fail('bad_password', login);
+        if (u.totp_on) {
+          if (!body.code) { tries.get(ip).push(Date.now()); return sendJson(res, 401, { error: 'code_required' }); }
+          const k = authUsers.verifyCode(u.totp_secret, body.code, { lastCounter: u.totp_last });
+          if (k == null || !users.useCounter(u.id, k)) return fail('bad_code', u.login);
+        }
+        users.touchLogin(u.id);
+        session = { login: u.login, userId: u.id, totp: !!u.totp_on };
+      } else {
+        // Umumiy parol — faqat hali akkaunt yo'q bo'lsa (yoki ADMIN_LEGACY_LOGIN=1)
+        if (!legacyOpen()) return fail(users && users.count() > 0 && !login ? 'login_required' : 'bad_password', login);
+        if (!pw || !crypto.timingSafeEqual(hash(pw), passHash)) return fail('bad_password');
+        session = { login: 'owner', userId: null, totp: false };
       }
       const tok = crypto.randomBytes(32).toString('hex');
-      sessions.set(tok, Date.now() + SESSION_MS);
+      sessions.set(tok, Object.assign({ exp: Date.now() + SESSION_MS }, session));
       res.setHeader('Set-Cookie', cookie(tok, SESSION_MS / 1000));
-      audit(req, 'login', true, '');
-      return sendJson(res, 200, { ok: true });
+      audit(req, 'login', true, '', session.login);
+      return sendJson(res, 200, { ok: true, login: session.login });
     }
     if (route === '/logout') {
       const tok = tokenOf(req);
@@ -164,7 +196,10 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
       return sendJson(res, 200, { ok: true });
     }
     if (route === '/me') {
-      const body = { authed: authed(req), siteUrl };
+      const sess = sessionOf(req);
+      // accounts — shaxsiy akkauntlar bormi (kirish formasida "Login" maydoni); me — kim kirgan, 2FA yoqilganmi
+      const body = { authed: !!sess, siteUrl, accounts: !!(users && users.count() > 0), legacy: legacyOpen() };
+      if (sess) body.me = { login: sess.login, personal: !!sess.userId, totp: !!(sess.userId && users && (users.byId(sess.userId) || {}).totp_on) };
       if (body.authed && fx) body.fx = fx.info();          // dollar kursi: narxlar $ va so'mda
       return sendJson(res, 200, body);
     }
@@ -228,6 +263,7 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
       }
       if (route === '/tariffs') return sendJson(res, 200, { tariffs: accounts.tariffs(false) });
       if (route === '/bookings') return sendJson(res, 200, { bookings: db.listAll(), today: today() });
+      if (route === '/admins') return sendJson(res, 200, { admins: users ? users.list() : [], me: (sessionOf(req) || {}).login || '' });
       if (route === '/security') {
         const journal = db && typeof db.adminLogList === 'function' ? db.adminLogList(200) : [];
         return sendJson(res, 200, Object.assign(shield ? shield.view() : { enabled: false, bans: [], events: [], watch: [] }, { you: clientIp(req), audit: journal }));
@@ -248,6 +284,64 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
       if (!b) return sendJson(res, 409, { error: 'no_change' });
       notify(route === '/cancel' ? 'cancelled' : route === '/restore' ? 'restored' : 'confirmed', b.agencyId);
       return sendJson(res, 200, { booking: b });
+    }
+
+    // Admin akkauntlari va 2FA
+    if (req.method === 'POST' && route.startsWith('/admins/') && users) {
+      const body = await jsonBody(req);
+      if (!body) return sendJson(res, 400, { error: 'bad_request' });
+      const me = sessionOf(req);
+      if (route === '/admins/create') {
+        if (!authUsers.validLogin(body.login)) return sendJson(res, 400, { error: 'bad_login' });
+        if (!authUsers.validPassword(body.password)) return sendJson(res, 400, { error: 'weak_admin_password' });
+        if (users.byLogin(body.login)) return sendJson(res, 409, { error: 'login_taken' });
+        const id = users.create(body.login, authUsers.hashPassword(body.password));
+        // Umumiy parol bilan kirgan sessiya birinchi akkaunt yaratilgach ham shu safar ishlab turadi (o'zini bloklamasin)
+        return sendJson(res, 200, { admins: users.list(), created: id });
+      }
+      const target = Number(body.id) || (me && me.userId) || 0;
+      const u = target ? users.byId(target) : null;
+      if (route === '/admins/password') {
+        if (!u) return sendJson(res, 404, { error: 'not_found' });
+        if (!authUsers.validPassword(body.password)) return sendJson(res, 400, { error: 'weak_admin_password' });
+        users.setPassword(u.id, authUsers.hashPassword(body.password));
+        if (!me || me.userId !== u.id) dropSessions(u.id);                   // boshqaning paroli almashdi — uning sessiyalari tugaydi
+        return sendJson(res, 200, { admins: users.list() });
+      }
+      if (route === '/admins/disable') {
+        if (!u) return sendJson(res, 404, { error: 'not_found' });
+        const off = body.disabled !== false;
+        if (off && users.count() <= 1 && !u.disabled) return sendJson(res, 409, { error: 'last_admin' });
+        if (off && me && me.userId === u.id) return sendJson(res, 409, { error: 'self' });
+        users.setDisabled(u.id, off);
+        if (off) dropSessions(u.id);
+        return sendJson(res, 200, { admins: users.list() });
+      }
+      if (route === '/admins/totp/reset') {
+        if (!u) return sendJson(res, 404, { error: 'not_found' });
+        users.setTotp(u.id, '', false);
+        return sendJson(res, 200, { admins: users.list() });
+      }
+      // 2FA ni yoqish — faqat o'zi uchun: avval sir (ilovaga kiritiladi), keyin ilova bergan kod bilan tasdiq
+      if (route === '/admins/totp/start') {
+        if (!me || !me.userId) return sendJson(res, 409, { error: 'personal_only' });
+        const secret = authUsers.newSecret();
+        pendingTotp.set(me.userId, { secret, exp: Date.now() + 10 * 60000 });
+        return sendJson(res, 200, { secret, uri: authUsers.otpauthUri(me.login, secret) });
+      }
+      if (route === '/admins/totp/confirm') {
+        if (!me || !me.userId) return sendJson(res, 409, { error: 'personal_only' });
+        const p = pendingTotp.get(me.userId);
+        if (!p || p.exp < Date.now()) return sendJson(res, 409, { error: 'no_pending' });
+        const k = authUsers.verifyCode(p.secret, body.code);
+        if (k == null) return sendJson(res, 400, { error: 'bad_code' });
+        pendingTotp.delete(me.userId);
+        users.setTotp(me.userId, p.secret, true);
+        users.useCounter(me.userId, k);
+        me.totp = true;
+        return sendJson(res, 200, { admins: users.list() });
+      }
+      return sendJson(res, 404, { error: 'not_found' });
     }
 
     if (req.method === 'POST') {
@@ -339,10 +433,10 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
   }
 
   // Muddati o'tgan sessiyalarni tozalash
-  setInterval(() => { const now = Date.now(); sessions.forEach((exp, tok) => { if (exp < now) sessions.delete(tok); }); }, 600000).unref();
+  setInterval(() => { const now = Date.now(); sessions.forEach((s, tok) => { if (s.exp < now) sessions.delete(tok); }); }, 600000).unref();
 
   // authed — agentlar API'si (/api/admin/agents) ham shu admin sessiyasi bilan himoyalanadi
-  return { handle, enabled, authed: (req) => enabled && authed(req) };
+  return { handle, get enabled() { return !!password || !!(users && users.count() > 0); }, authed: (req) => authed(req), who: (req) => (sessionOf(req) || {}).login || null };
 }
 
 module.exports = { createAdminApi, agencyProblems };
