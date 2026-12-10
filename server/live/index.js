@@ -308,9 +308,12 @@ function createLive({
   const STALE_ON = new Set(['verification_required', 'timeout', 'queue_timeout', 'site_down', 'throttled', 'busy', 'upstream_unavailable', 'source_blocked']);
 
   // fresh: true — bazaga qaramay operatorning o'zidan (rejali yig'ish)
-  async function runOperator(kind, operator, query, { fresh = false, timing } = {}) {
+  // explicit: foydalanuvchi "Qidirish"ni bosgan (fresh=1) — bazadagi natija faqat EXPLICIT_DB_MS dan yangi bo'lsa "yangi" deb beriladi;
+  // undan eskisi "aged" (eski deb belgilanadi, yangisi fonda olinadi, sayt ~65 s da qayta so'raydi).
+  // 2026-12-10: "45 daqiqa oldin olingan" natija yangi qidiruvda yangi deb chiqardi (dbFreshMs = 1 soat).
+  async function runOperator(kind, operator, query, { fresh = false, timing, explicit = false } = {}) {
     if (!fresh) {
-      const hit = fromDb(kind, operator, query);
+      const hit = fromDb(kind, operator, query, explicit ? Math.min(dbFreshMs, EXPLICIT_DB_MS) : dbFreshMs);
       if (hit) return hit;
       // Bazada bor, lekin eskirgan (1–6 soat): darhol beriladi, yangisi fonda olinadi (keyingi so'rovda yangi natija).
       // Foydalanuvchi 10–40 soniya kutmaydi; operatorga so'rov soni o'zgarmaydi (baribir so'ralardi). Saytda "olindi HH:MM" — eski vaqt.
@@ -323,6 +326,7 @@ function createLive({
     return withStale(kind, operator, query, await runOperatorFresh(kind, operator, query, timing));
   }
   const SWR_MAX_MS = Math.max(dbFreshMs, Number(env.LIVE_SWR_MAX_MS) || 6 * 3600000);
+  const EXPLICIT_DB_MS = Math.max(0, Number(env.LIVE_EXPLICIT_DB_MS) || 10 * 60000);
   const bgRefresh = new Set();        // fonda yangilanayotgan qidiruvlar (bir xil so'rov ikki marta ketmasin)
   function refreshInBackground(kind, operator, query) {
     const k = goodKey(kind, operator, query);
@@ -501,7 +505,7 @@ function createLive({
   }
 
   // ops — shu qidiruvdagi operatorlar (umumiy ro'yxat yoki bitta firmaning o'z kabinetlari)
-  async function searchAll(kind, query, ops, scope) {
+  async function searchAll(kind, query, ops, scope, { explicit = false } = {}) {
     // Sekin operator butun javobni ushlab turmasin: siteWaitMs dan keyin u "timeout" deb belgilanadi
     const capped = (operator) => {
       let timer;
@@ -519,7 +523,7 @@ function createLive({
         resolve(withStale(kind, operator, query, { id: operator.id, status: 'error', error: queued ? 'queue_timeout' : 'timeout', count: 0, ms: siteWaitMs, offers: [],
           queueMs: (timing.startedAt || t) - timing.queuedAt, opMs: queued ? 0 : t - timing.startedAt, sent: !queued }));
       }, siteWaitMs); });
-      return Promise.race([runOperator(kind, operator, query, { timing }), late]).finally(() => clearTimeout(timer));
+      return Promise.race([runOperator(kind, operator, query, { timing, explicit }), late]).finally(() => clearTimeout(timer));
     };
     // query.op — faqat shu operator (sayt: "Operatordan yana yuklash", query.page dan boshlab)
     const list = query.op ? ops.filter(op => op.id === query.op) : ops;
@@ -665,7 +669,7 @@ function createLive({
     const key = cacheKey(scope, kind, query);
     const startSearch = () => {
       const ops = scope.ops();
-      const promise = searchAll(kind, query, ops, scope);
+      const promise = searchAll(kind, query, ops, scope, { explicit: forceFresh });
       return { ops, promise };
     };
     let entry = cache.get(key);

@@ -235,9 +235,12 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
       if (!place) return { offers: [], note: 'no_city' };
     }
     const ages = (q.childAges || []).slice(0, 4);
+    // Tunlar oralig'i (moslashuvchan qidiruv): q.nights..q.nightsTo (ko'pi bilan 7 qiymat)
+    const nightsList = [];
+    for (let n = q.nights; n <= Math.min(Number(q.nightsTo) > q.nights ? Number(q.nightsTo) : q.nights, q.nights + 6); n++) nightsList.push(n);
     const body = (days, external) => Object.assign({
       DepartureLocationId: dep, ReturnLocationId: direction.rli || dep, DestinationCountryId: direction.dci, DestinationLocationId: null,
-      Adults: q.adults, ChildAges: ages.length ? ages : null, DepartureDates: days, DurationsInNights: [q.nights], ReturnDates: [],
+      Adults: q.adults, ChildAges: ages.length ? ages : null, DepartureDates: days, DurationsInNights: nightsList, ReturnDates: [],
       PackageId: null, PackageSpoTypeIds: null, BasicFares: null, PaymentCurrencyId: USD_ID, MinPrice: null, MaxPrice: null,
       HotelRegionIds: null, HotelLocationIds: null, HotelLocationAreaIds: null, HotelCategoryGroupIds: null, HotelMealGroupIds: null,
       HotelAttributeIds: null, HotelIds: hotelIds, AirlineIds: null, OutgoingFlightClassId: null, ReturnFlightClassId: null,
@@ -289,7 +292,7 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
     const drop = { date: 0, nights: 0, hotel: 0 };
     const result = offers.filter(o => { const day = o.depDate || o.checkIn;
       if (!(day >= beg && day <= end)) { drop.date++; return false; }
-      if (o.nights !== q.nights) { drop.nights++; return false; }
+      if (!nightsList.includes(o.nights)) { drop.nights++; return false; }
       if (matchHotel && !matchHotel(o.hotel)) { drop.hotel++; return false; }
       return true; });
     Object.keys(drop).forEach(k => { if (!drop[k]) delete drop[k]; });

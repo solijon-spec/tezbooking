@@ -611,6 +611,8 @@ async function search(op, q) {
                                      // saralash ("no_city" faqat operatorning shaharlar ro'yxati bor va unda bu shahar yo'q bo'lsa)
     }
     const ages = (q.childAges || []).slice(0, 4);
+    // Ko'pi bilan 7 qiymat (q.nights..q.nights+6): FUN&SUN kengrog'ini "Уменьшите интервал ... до 7" bilan rad etadi (2026-12-10)
+    const nightsTo = Number(q.nightsTo) > q.nights ? Math.min(Number(q.nightsTo), q.nights + 6) : q.nights;
     const shift = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
     const tomorrow = shift(new Date().toISOString().slice(0, 10), 1);
     const beg = shift(q.date, -(q.window || 0)) < tomorrow ? tomorrow : shift(q.date, -(q.window || 0));
@@ -618,7 +620,8 @@ async function search(op, q) {
     const qsFor = (from, till) => {
       const qs = new URLSearchParams({
         samo_action: 'PRICES', TOWNFROMINC: town.inc, STATEINC: st.inc, TOURINC: '0', FREIGHTTYPE: '0',
-        CHECKIN_BEG: ymd(from), CHECKIN_END: ymd(till), NIGHTS_FROM: String(q.nights), NIGHTS_TILL: String(q.nights),
+        // Tunlar oralig'i (moslashuvchan qidiruv): q.nightsTo — yo'q bo'lsa aynan q.nights
+        CHECKIN_BEG: ymd(from), CHECKIN_END: ymd(till), NIGHTS_FROM: String(q.nights), NIGHTS_TILL: String(nightsTo),
         ADULT: String(q.adults), CHILD: String(ages.length), CURRENCY: '2', PRICEPAGE: '1', DOLOAD: '1'
       });
       ages.forEach((a, i) => qs.set('AGES' + (i + 1), String(a)));
@@ -634,7 +637,7 @@ async function search(op, q) {
     // yo'q bo'lsa kirish sanasi) bo'yicha [date .. dateTo] ga filtrlanadi. Sahifalar vaqtida kelmasa — natija qisman.
     // Filtr bosqichlari (funnel): sana, tunlar, mehmonxona, shahar — har biri qancha paketni tushirgani alohida sanaladi
     const commonChecks = [
-      ['nights', o => o.nights === q.nights],
+      ['nights', o => o.nights >= q.nights && o.nights <= nightsTo],
       ['hotel', o => !matchHotel || matchHotel(o.hotel)],          // operator filtrni e'tiborsiz qoldirsa ham — faqat so'ralgan mehmonxona
       ['city', o => !cityByName || cityByName(o.city) || cityByName(o.hotel)]
     ];
@@ -863,5 +866,7 @@ async function searchFlights(op, q) {
 
 module.exports = {
   search, searchHotels, searchFlights, parseRows, parseTowns, townKeys, mealCode, seatsCode, seatsOf, COUNTRY_RU, FROM_RU, GDS_RE,
-  logon, authCookie, authStatus, resetAuth, mergeCookies, isVerificationChallenge, setBudget, supplierRejection, splitRange
+  logon, authCookie, authStatus, resetAuth, mergeCookies, isVerificationChallenge, setBudget, supplierRejection, splitRange,
+  // Diagnostika (operatorning o'z ro'yxatlari: jo'nash shaharlari, davlatlar)
+  departure, states
 };

@@ -96,6 +96,14 @@ function parseLiveQuery(kind, url, { countries, now = Date.now() }) {
     if (!validDate(dateTo) || dateTo < date || dateTo > addDays(date, RANGE_MAX_DAYS - 1)) return null;
     if (dateTo > date) query.dateTo = dateTo;
   }
+  // Tunlar oralig'i (moslashuvchan qidiruv, ixtiyoriy): nights..nightsTo, ko'pi bilan 7 qiymat (FUN&SUN chegarasi)
+  const ntValues = params.getAll('nightsTo');
+  if (ntValues.length > 1) return null;
+  if (ntValues.length && ntValues[0] !== '') {
+    const nightsTo = integerParam(params, 'nightsTo', 1, 30);
+    if (nightsTo === null || nightsTo < nights || nightsTo > nights + 6) return null;
+    if (nightsTo > nights) query.nightsTo = nightsTo;
+  }
   if (opValues.length) {
     const page = integerParam(params, 'page', 1, 100);
     if (!/^[a-z]{2,20}$/.test(opValues[0]) || page === null) return null;

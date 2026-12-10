@@ -450,7 +450,9 @@
   const liveSig = (country, q, dateIso) => [country, dateIso, q.nights, q.adults, (q.childAges || []).join('.'), tailOf(q)].join('|')
     + (q.dateTo && q.dateTo > dateIso ? '|to:' + q.dateTo : '')
     + (q.hotel ? '|h:' + String(q.hotel).toLowerCase().replace(/\s+/g, ' ').trim() : '')
-    + (q.city && cityCountry(q.city) === country ? '|c:' + q.city : '');
+    + (q.city && cityCountry(q.city) === country ? '|c:' + q.city : '')
+    // Moslashuvchan qidiruv natijasi — alohida (aniq qidiruv natijasiga aralashmaydi)
+    + (q.flex ? '|flex:' + q.flex + (q.nightsTo ? '-' + q.nightsTo : '') : '');
   const slug = (s) => String(s).toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, '');
   // Diqqat: nomi hash() emas — aks holda yuqoridagi hash() ni almashtirib, rnd() doim 0 qaytaradi (barcha demo takliflar yashirinadi)
   const hash36 = (s) => hash(String(s)).toString(36);
