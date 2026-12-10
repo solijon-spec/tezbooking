@@ -469,7 +469,8 @@
     const sig = liveSig(country, q, dateIso);
     const old = merge && live[sig];
     // srvAt — operatorlardan olingan vaqt (server javobidagi at): "HH:MM da yangilandi" va 5 daqiqalik yangilash shundan hisoblanadi
-    const entry = old || { at: Date.now(), srvAt: data.at || Date.now(), country, hotelIds: [], offers: {}, ops: data.operators || [], partial: !!data.partial };
+    // aged — server bazadagi eskirgan natijani berdi, yangisi fonda olinmoqda: sayt uni ~1 daqiqada qayta so'raydi
+    const entry = old || { at: Date.now(), srvAt: data.at || Date.now(), country, hotelIds: [], offers: {}, ops: data.operators || [], partial: !!data.partial, aged: !!data.aged };
     // Qo'shilayotgan operator holati yangilanadi (yana yuklash: more/next; xato bergan operator qayta so'ralganda: status ham)
     if (old) (data.operators || []).forEach(x => { const i = old.ops.findIndex(o => o.id === x.id); if (i >= 0) old.ops[i] = Object.assign({}, old.ops[i], x, { more: x.more, next: x.next }); });
     const seen = new Set();      // shu javobda yozilgan kalitlar

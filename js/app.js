@@ -592,6 +592,12 @@
   const livePending = {};          // sig -> true (so'rov ketgan)
   const LIVE_REFRESH_MS = 5 * 60000; // jonli natija shuncha vaqtdan keyin yangisi so'raladi (server ham shu davrda yangilaydi)
   const liveChecked = {};          // sig -> oxirgi yangilash tekshiruvi vaqti
+  // sig -> oxirgi yuborilgan so'rov raqami: eski so'rovning kech kelgan javobi yangisining ustiga yozilmaydi
+  const liveSeq = {};
+  // sig -> eskirgan (aged) natija necha marta qayta so'raldi. 2026-12-10: bazadagi 13:01 natijasi berilib, fondagi yangisi
+  // 5 daqiqa so'ralmasdi — sayt eski natijada qolardi. Endi ~65 s dan keyin qayta so'raladi (ko'pi bilan AGED_TRIES marta).
+  const liveAgedTries = {};
+  const AGED_RETRY_MS = 65000, AGED_TRIES = 3;
   const liveRequests = new Set();
   let refreshing = false;
   let initialLiveFetchDone = false;
@@ -766,12 +772,16 @@
       const failedIds = have ? have.ops.filter(o => o.status === 'error' || o.status === 'busy').map(o => o.id) : [];
       const ageStale = have && !have.partial && Date.now() - (have.srvAt || have.at) > LIVE_REFRESH_MS + 20000;
       const failedRetryDue = !ageStale && have && !have.partial && failedIds.length > 0 && Date.now() - have.at > 75000;
-      const stale = (ageStale || failedRetryDue) && !(Date.now() - (liveChecked[sig] || 0) < 60000);
+      const agedDue = have && !have.partial && have.aged && Date.now() - have.at > AGED_RETRY_MS && (liveAgedTries[sig] || 0) < AGED_TRIES;
+      const stale = (ageStale || failedRetryDue || agedDue) && !(Date.now() - (liveChecked[sig] || 0) < 60000);
       if ((have && !have.partial && !stale) || livePending[sig] || (!fresh && !stale && liveFailed[sig] && Date.now() - liveFailed[sig].at < 60000)) return;
       if (stale) {
         liveChecked[sig] = Date.now();
-        days.forEach(d => D.live.clear(c, q, d));
+        if (agedDue) liveAgedTries[sig] = (liveAgedTries[sig] || 0) + 1;
+        // Eski natija yangisi kelguncha ekranda qoladi (o'z vaqti "HH:MM da olindi" bilan) — bo'sh ekran ko'rsatilmaydi
+        if (!agedDue) days.forEach(d => D.live.clear(c, q, d));
       }
+      if (fresh) delete liveAgedTries[sig];
       if (fresh || stale) delete liveFailed[sig];
       const sigs = days.map(d => D.live.sig(c, q, d)).filter(s => !livePending[s]);
       sigs.forEach(s => { livePending[s] = true; delete liveFailed[s]; });
@@ -782,14 +792,17 @@
       if (q.dateTo) params.set('dateTo', q.dateTo);                 // jo'nash oralig'i (operatorlar o'zida shu oraliq bo'yicha)
       if (fresh || stale) params.set('fresh', '1');
       const base = state.date;
+      const seq = liveSeq[sig] = (liveSeq[sig] || 0) + 1;
       requests.push(trackLiveRequest(sync.request('/api/live/' + (hotelsOnly ? 'hotels' : 'tours') + '?' + params, {}, 60000).then(data => {
+        if (liveSeq[sig] !== seq) return;           // shu qidiruvga keyinroq yangi so'rov ketgan — eski javob yozilmaydi
+        if (data.aged) setTimeout(render, AGED_RETRY_MS + 1000);   // fondagi yangi natija uchun qayta so'rash (agedDue)
         days.forEach(d => {
           if (D.live.entry(c, q, d) && d !== base) return;
           // Qo'shni kunlar — faqat eng arzonlari (server tanlangan kunni to'liq, qolganlarini 1-sahifa bilan oladi)
           D.live.set(c, q, d, { operators: d === base ? data.operators : (data.operators || []).map(x => Object.assign({}, x, { more: false })),
             // Paketlar sanasi bo'yicha kesilmaydi: tanlangan kun/oraliqqa tushmaganlari (masalan 17-dek kechqurun uchib,
             // 18-dek mehmonxonaga kiradigan) "Yaqin sanalar" bo'limida ko'rsatiladi (computeTours, P.inDepartureRange)
-            offers: d === base ? (data.offers || []) : (data.offers || []).filter(o => P.dayOf(o) === d), partial: d !== base && !hotelsOnly,
+            offers: d === base ? (data.offers || []) : (data.offers || []).filter(o => P.dayOf(o) === d), partial: d !== base && !hotelsOnly, aged: !!data.aged,
             at: typeof data.age === 'number' ? Date.now() - data.age : data.at });
         });
       }).catch(err => {

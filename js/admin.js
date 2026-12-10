@@ -462,7 +462,24 @@ ${viewBot(s.bot)}
     auth: ['off', 'Login kerak'], manual: ['off', 'Qo\'lda tekshirish kerak (CAPTCHA)'], rejected: ['off', 'Operator so\'rovni rad etdi'],
     busy: ['wait', 'Limit / band'], blocked: ['off', 'Manba bloklandi (operator manzili o\'zgargan)']
   };
+  // Standart holat kodlari (jurnal va hisobotlar uchun bir xil nom)
+  const CODE = { ok: 'SUCCESS', empty: 'NO_RESULTS', no_route: 'NO_ROUTE', stale: 'STALE', timeout: 'OPERATOR_TIMEOUT', no_answer: 'OPERATOR_ERROR',
+    queue_timeout: 'QUEUE_TIMEOUT', down: 'OPERATOR_TIMEOUT · PAUSED', auth: 'AUTH_REQUIRED', manual: 'CAPTCHA_REQUIRED', rejected: 'REJECTED',
+    busy: 'RATE_LIMITED', blocked: 'SOURCE_BLOCKED' };
+  const codeNote = (o) => CODE[o.outcome] ? `<span class="hint tbx-sub"><code>${CODE[o.outcome]}</code></span>` : '';
   const DROP = { unreadable: 'o\'qilmadi', dup: 'takror', date: 'sana', nights: 'tunlar', hotel: 'mehmonxona', city: 'kurort' };
+  // "Qisman natija" — keyingi sahifalar nega olinmadi (server: stoppedBy)
+  const STOP = { verification_required: 'keyingi sahifada CAPTCHA — qo\'lda tekshirish kerak', timeout: 'keyingi sahifa vaqtida kelmadi',
+    deadline: 'vaqt chegarasi tugadi', empty_page: 'operator bo\'sh sahifa qaytardi', throttled: 'so\'rov limiti tugadi', error: 'keyingi sahifada operator xatosi' };
+  // Xato tafsiloti: qaysi bosqichda (sahifa/ro'yxatlar yoki narx sahifalari), operator HTTP holati, tarmoq kodi
+  const PHASE = { meta: 'sahifa va ro\'yxatlarni ochishda', search: 'narx sahifalarida' };
+  const detailNote = (o) => {
+    const d = o.detail;
+    if (!d) return '';
+    const parts = [d.phase ? PHASE[d.phase] || d.phase : '', d.phaseMs != null ? sec1(d.phaseMs) + ' dan keyin' : '', d.http ? 'HTTP ' + d.http : '', d.code || ''].filter(Boolean);
+    return parts.length ? `<span class="hint tbx-sub">${esc(parts.join(' · '))}</span>` : '';
+  };
+  const partialNote = (o) => o.incomplete ? `<span class="hint tbx-sub">Qisman natija${o.stoppedBy ? ': ' + esc(STOP[o.stoppedBy] || o.stoppedBy) : ''}</span>` : '';
   const sec1 = (ms) => (ms == null ? '—' : (ms / 1000).toFixed(1) + ' s');
   // Navbatda kutgan va operatorni kutgan vaqt (bazadan berilganida yo'q)
   const waitSplit = (o) => (o.queueMs != null ? `<span class="hint tbx-sub">navbat ${sec1(o.queueMs)} · operator ${sec1(o.opMs)}${o.sent === false ? ' · so\'ralmadi' : ''}</span>` : '');
@@ -505,7 +522,7 @@ ${viewBot(s.bot)}
       <td data-th="Qidiruv"><code>${esc(r.searchId)}</code><span class="hint tbx-sub">${esc(stamp(r.at).slice(11))}</span></td>
       <td data-th="Operator"><b>${esc(name(x.op))}</b></td>
       <td data-th="Yuborildi">${esc(sent)}</td>
-      <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span>${r.incomplete ? '<span class="hint tbx-sub">Qisman natija</span>' : ''}${r.error && ['timeout', 'manual', 'queue_timeout', 'down'].indexOf(r.outcome) < 0 ? `<span class="hint tbx-sub">${esc(r.error)}</span>` : ''}<span class="hint tbx-sub">${esc(src)}</span></td>
+      <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span>${codeNote(r)}${partialNote(r)}${detailNote(r)}${r.error && ['timeout', 'manual', 'queue_timeout', 'down'].indexOf(r.outcome) < 0 ? `<span class="hint tbx-sub">${esc(r.error)}</span>` : ''}<span class="hint tbx-sub">${esc(src)}</span></td>
       <td data-th="Kutish" class="num">navbat ${sec1(r.queueMs)}<span class="hint tbx-sub">operator ${sec1(r.opMs)}</span>${r.overSiteWait ? `<span class="hint tbx-sub">umumiy qidiruv chegarasidan (${sec1(r.siteWaitMs)}) uzun</span>` : ''}</td>
       <td data-th="Hisob" class="num">${esc(funnel)}${drop ? `<span class="hint tbx-sub">tushdi: ${esc(drop)}</span>` : ''}</td>
       <td data-th="Taqqoslash"><span class="hint">${esc(saved)}</span><span class="hint tbx-sub">${gen}</span></td>
@@ -594,7 +611,7 @@ ${viewBot(s.bot)}
       return `<tr>
         ${i === 0 ? `<td data-th="Qidiruv" rowspan="${e.operators.length}"><code>${esc(e.id)}</code><span class="hint tbx-sub">${esc(stamp(e.at).slice(11))} · ${esc(e.scope)}</span><span class="hint tbx-sub">${esc(sentTxt(e.sent))}</span></td>` : ''}
         <td data-th="Operator"><b>${esc(name(o.id))}</b></td>
-        <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span>${o.incomplete ? '<span class="hint tbx-sub">Qisman natija</span>' : ''}${o.error && o.outcome !== 'timeout' ? `<span class="hint tbx-sub">${esc(o.error)}</span>` : ''}</td>
+        <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span>${codeNote(o)}${partialNote(o)}${detailNote(o)}${o.error && o.outcome !== 'timeout' ? `<span class="hint tbx-sub">${esc(o.error)}</span>` : ''}</td>
         <td data-th="Vaqt" class="num">${(o.ms / 1000).toFixed(1)} s${waitSplit(o)}</td>
         <td data-th="Hisob" class="num">${esc(funnel)}${drop ? `<span class="hint tbx-sub">tushdi: ${esc(drop)}</span>` : ''}${k && k.cut ? `<span class="hint tbx-sub">chegara: ${k.cut} kesildi</span>` : ''}</td>
       </tr>`;

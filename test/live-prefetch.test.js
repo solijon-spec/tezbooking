@@ -117,6 +117,27 @@ test('an aged database answer (1–6 h) is returned at once and refreshed in the
   s.live.stop();
 });
 
+// 2026-12-10: sayt bazadagi 13:01 natijasida qolib ketdi (yangi qidiruv bosilsa ham). Server eskirgan natijani "aged" deb
+// belgilaydi; sayt ~65 s dan keyin fresh=1 bilan qayta so'raydi va fondagi yangi natijani oladi (yangi qidiruv ID bilan).
+test('aged answer is flagged for the site; the next fresh search gets the background result with a new search ID', async () => {
+  const s = setup();
+  const params = { country: 'tr', date: '2026-12-10', nights: '7', adults: '2', window: '0' };
+  const first = await s.live.search('tours', params);
+  const t0 = s.now();
+  s.tick(2 * 60 * MIN);
+  const aged = await s.live.search('tours', params, { fresh: true });
+  assert.strictEqual(aged.aged, true, 'site is told the answer is old');
+  assert.ok(aged.operators.some(o => o.dbAt === t0), 'real (old) fetch time travels with the operator');
+  await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r));
+  s.tick(66000);
+  const next = await s.live.search('tours', params, { fresh: true });
+  assert.ok(!next.aged, 'refreshed answer is not aged');
+  assert.notStrictEqual(next.searchId, aged.searchId, 'every search has its own ID');
+  assert.notStrictEqual(next.searchId, first.searchId);
+  assert.ok(next.operators.every(o => !o.dbAt || o.dbAt > t0), 'old fetch time is gone');
+  s.live.stop();
+});
+
 test('a dead site stays skipped after a restart (state in the budget file)', async t => {
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-down-'));

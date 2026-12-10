@@ -28,7 +28,8 @@ function row(x) {
 
 // Soxta SAMO operator: CHECKIN_BEG..CHECKIN_END bo'yicha, narx bo'yicha saralangan, pageSize qatorli sahifalar (pager bilan).
 // maxRange — operator shundan uzun kirish oralig'ini rad etadi (FUN&SUN: "Уменьшите интервал дат до 10").
-function fakeSamo(rows, { pageSize = 3, maxRange = 0, reject = '', loginWall = false, country = 'Малайзия' } = {}) {
+// captchaFrom — shu sahifadan boshlab operator CAPTCHA formasini qaytaradi (Easybooking serverda, 2026-12-10: 2 sahifadan keyin)
+function fakeSamo(rows, { pageSize = 3, maxRange = 0, reject = '', loginWall = false, country = 'Малайзия', captchaFrom = 0 } = {}) {
   const calls = [];
   const SEARCH = 'https://op.example/search_tour';
   const html = (s) => { const r = new Response(s, { status: 200, headers: { 'content-type': 'text/html' } }); Object.defineProperty(r, 'url', { value: SEARCH }); return r; };
@@ -46,6 +47,7 @@ function fakeSamo(rows, { pageSize = 3, maxRange = 0, reject = '', loginWall = f
       const page = +u.searchParams.get('PRICEPAGE');
       calls.push({ beg, end, page });
       if (reject) return notify(reject);
+      if (captchaFrom && page >= captchaFrom) return html('<div class="captcha-wrapper"><form id="captchaForm"></form></div>');
       const days = Math.round((Date.parse(end) - Date.parse(beg)) / 86400000) + 1;
       if (maxRange && days > maxRange) return notify('Уменьшите интервал дат до ' + maxRange);
       const all = rows.filter(r => r.checkIn >= beg && r.checkIn <= end).sort((a, b) => (a.price || 1e9) - (b.price || 1e9));
@@ -88,7 +90,11 @@ test('Kompas Langkavi 19-dek: 2-sahifa olinadi, PROMO/BLOCK alohida, 6+1, kasr, 
   // 3-sahifa "keyingisi yo'q" degani uchun hisobga olinmaydi.
   assert.deepEqual(op.calls.map(c => c.page).slice(0, 3), [1, 2, 3]);
   assert.equal(res.offers.length, KOMPAS.length, 'operator qaytargan hamma mos paket keldi');
-  assert.deepEqual(res.stats, { pages: 3, read: 7, parsed: 7, kept: 7, drop: {} });
+  const { timing, ...counts } = res.stats;
+  assert.deepEqual(counts, { pages: 3, read: 7, parsed: 7, kept: 7, drop: {} });
+  // Bosqich vaqtlari: sahifa/ro'yxatlar (meta), 1-sahifa, hamma sahifalar, tahlil, jami — hammasi son
+  for (const k of ['metaMs', 'firstPageMs', 'pagesMs', 'parseMs', 'totalMs']) assert.ok(Number.isFinite(timing[k]) && timing[k] >= 0, k);
+  assert.ok(timing.totalMs >= timing.metaMs && timing.pagesMs >= timing.firstPageMs);
   const malibest = res.offers.filter(o => o.hotel === 'Malibest Resort');
   assert.equal(malibest.length, 2, 'bitta xonadagi ikki tarif birlashmaydi');
   const promo = malibest.find(o => o.tariff === '501'), block = malibest.find(o => o.tariff === '502');
@@ -153,6 +159,39 @@ test('Ochiq sahifa o\'rniga kirish formasi (Centrum) — "login kerak", "javob b
   await assert.rejects(samo.search({ id: 'centrum-test', search: op.SEARCH }, Q({ country: 'lk', date: dec(19) })), e => e.code === 'LIVE_AUTH_REQUIRED');
 });
 
+test('Keyingi sahifada CAPTCHA (Easybooking serverda): olingan sahifalar qoladi, natija "qisman — CAPTCHA", qayta so\'ralmaydi', async () => {
+  const rows = Array.from({ length: 12 }, (_, i) => ({ dep: dec(19), checkIn: dec(19), hotel: 'Hotel ' + i + ' 4*', hotelKey: 5000 + i, spo: 1597153, price: 1415.38 + i }));
+  const op = fakeSamo(rows, { pageSize: 3, captchaFrom: 3 });
+  const samo = loadSamo(op.fetchImpl);
+  const res = await samo.search({ id: 'easybooking-test', search: op.SEARCH }, Q({ country: 'my', date: dec(19) }));
+  assert.equal(res.offers.length, 6, '1–2 sahifalar (6 paket) saqlanadi');
+  assert.equal(res.incomplete, true);
+  assert.equal(res.stoppedBy, 'verification_required');
+  assert.equal(res.stats.pages, 2);
+  assert.equal(res.offers.find(o => o.hotelKey === '5000').price, 1415.38, 'narx aynan');
+  // 1-sahifa yolg'iz, keyin 2–4 bir to'plamda; 3-sahifa CAPTCHA — keyingi to'plam (5+) yuborilmaydi
+  assert.ok(Math.max(...op.calls.map(c => c.page)) <= 4, 'CAPTCHA\'dan keyin yangi sahifa so\'ralmadi');
+});
+
+test('Keyingi sahifada CAPTCHA bo\'lsa — operator pauzaga oladi: keyingi qidiruvda so\'ralmaydi, jurnalda sababi bor', async () => {
+  let calls = 0;
+  const live = liveWith({
+    a: async (q) => { calls++; return { offers: [{ opId: 'a', hotel: 'H', checkIn: q.date, nights: 7, price: 1415.38, avail: 'ok', seats: 'ok' }],
+      note: '', incomplete: true, stoppedBy: 'verification_required', stats: { pages: 2, read: 1, parsed: 1, kept: 1, drop: {} } }; }
+  });
+  try {
+    const params = { country: 'tr', date: dec(19), nights: '7', adults: '2', from: 'tas', window: '0' };
+    const first = await live.search('tours', params);
+    assert.equal(first.operators[0].count, 1, 'olingan paketlar beriladi');
+    assert.equal(first.offers[0].price, 1415.38);
+    const log = live.searchLog({ id: first.searchId })[0].operators[0];
+    assert.deepEqual([log.outcome, log.incomplete, log.stoppedBy], ['ok', true, 'verification_required']);
+    const test2 = await live.testOne('tours', 'a', params);
+    assert.equal(calls, 1, 'CAPTCHA pauzasida operatorga qayta so\'rov ketmadi');
+    assert.deepEqual([test2.paused, test2.sent], ['captcha', false]);
+  } finally { live.stop(); }
+});
+
 // ---------- Server (createLive): bitta operator ishlamasa qolganlari natija beradi; holatlar alohida; qidiruv ID va jurnal ----------
 const { createLive } = require('../server/live');
 function liveWith(behaviour, opts = {}) {
@@ -195,6 +234,27 @@ test('Holatlar: paket bor / javob berdi-paket yo\'q / yo\'nalish yo\'q / vaqt tu
     assert.deepEqual(log.sent, { kind: 'tours', country: 'lk', from: 'tas', date: dec(19), nights: 7, adults: 2, children: 0 });
     assert.equal(byId.e.error, 'auth_required');
     assert.doesNotMatch(JSON.stringify(log), /password|cookie|token/i, 'jurnalda maxfiy ma\'lumot yo\'q');
+  } finally { live.stop(); }
+});
+
+test('Aqua (yangi platformaga ko\'chgan): so\'rov yuborilmaydi, holat "ruxsat kerak" va aniq sabab; boshqalar ishlaydi', async () => {
+  let aquaCalls = 0;
+  const live = createLive({
+    sendJson: () => {}, refreshMs: 0, siteWaitMs: 300, env: {}, config: { tourTickets: false },
+    operators: [{ id: 'aqua', name: 'aqua', search: 'https://aqua.example/search_tour', needsAuthorization: 'OPERATOR_MOVED_TO_NEW_PLATFORM' },
+      { id: 'a', name: 'a', search: 'https://a.example/search_tour' }],
+    searches: { tours: (op, q) => { if (op.id === 'aqua') aquaCalls++; return okOffers(2)(q); }, hotels: async () => ({ offers: [] }), flights: async () => ({ offers: [] }) }
+  });
+  try {
+    const data = await live.search('tours', { country: 'tr', date: dec(19), nights: '7', adults: '2', from: 'tas', window: '0' });
+    const aqua = data.operators.find(o => o.id === 'aqua');
+    assert.equal(aquaCalls, 0, 'operatorga so\'rov ketmadi');
+    assert.deepEqual([aqua.status, aqua.error, aqua.sent], ['error', 'authorization_required', false]);
+    assert.equal(aqua.detail, undefined, 'sayt javobida tafsilot yo\'q');
+    assert.equal(data.operators.find(o => o.id === 'a').count, 2, 'boshqa operator natija berdi');
+    const log = live.searchLog({ id: data.searchId })[0].operators.find(o => o.id === 'aqua');
+    assert.equal(log.outcome, 'auth');
+    assert.deepEqual(log.detail, { code: 'OPERATOR_MOVED_TO_NEW_PLATFORM' }, 'jurnalda aniq sabab');
   } finally { live.stop(); }
 });
 
