@@ -304,8 +304,20 @@ function createLive({
         return Object.assign(aged, { aged: true });
       }
     }
-    return withStale(kind, operator, query, await runOperatorFresh(kind, operator, query, timing));
+    // Bir xil qidiruv shu operatorga ketayotgan bo'lsa — o'sha natija kutiladi, ikkinchi so'rov yuborilmaydi
+    // (sayt sekin operatorni alohida so'raganda yoki ikki foydalanuvchi bir vaqtda qidirganda)
+    const k = goodKey(kind, operator, query);
+    const running = inflight.get(k);
+    if (running) {
+      if (timing) running.then(() => { if (!timing.startedAt) timing.startedAt = now(); }, () => {});
+      return running;
+    }
+    const p = runOperatorFresh(kind, operator, query, timing).then(result => withStale(kind, operator, query, result))
+      .finally(() => inflight.delete(k));
+    inflight.set(k, p);
+    return p;
   }
+  const inflight = new Map();
   const SWR_MAX_MS = Math.max(dbFreshMs, Number(env.LIVE_SWR_MAX_MS) || 6 * 3600000);
   const bgRefresh = new Set();        // fonda yangilanayotgan qidiruvlar (bir xil so'rov ikki marta ketmasin)
   function refreshInBackground(kind, operator, query) {
@@ -469,7 +481,13 @@ function createLive({
   }
 
   // ops — shu qidiruvdagi operatorlar (umumiy ro'yxat yoki bitta firmaning o'z kabinetlari)
-  async function searchAll(kind, query, ops, scope) {
+  // Sayt (opts.progressive): FIRST_WAIT_MS dan keyin kamida bitta operator javob bergan bo'lsa — tayyor natijalar darhol
+  // qaytariladi, qolganlari "pending" (javob kutilmoqda). Ular tugagach shu natija (kesh) va jurnal yangilanadi; sayt ularni
+  // alohida (op=…, page=1) so'raydi — operatorga ikkinchi so'rov ketmaydi (runOperator: ketayotgan qidiruvga qo'shiladi).
+  // Sekin operator (Asialuxe, Pegas — 1–3 daqiqa) boshqalarning tayyor natijasini ushlab turmaydi. Bot va agentlar to'liq
+  // natijani kutadi (data.settled).
+  const FIRST_WAIT_MS = Math.max(3000, Number(env.LIVE_FIRST_WAIT_MS) || 20000);
+  async function searchAll(kind, query, ops, scope, opts = {}) {
     // Sekin operator butun javobni ushlab turmasin: siteWaitMs dan keyin u "timeout" deb belgilanadi
     const capped = (operator) => {
       let timer;
@@ -489,18 +507,49 @@ function createLive({
     const list = query.op ? ops.filter(op => op.id === query.op) : ops;
     const searchId = newSearchId();
     const started = now();
-    const results = await Promise.all(list.map(capped));
-    const operators = results.map(opView);
-    logSearch({ id: searchId, at: started, ms: now() - started, kind, scope: !scope || scope.key === 'pub' ? 'pub' : 'agency', sent: sentOf(kind, query), operators });
-    return {
+    const results = new Array(list.length).fill(null);
+    let finished = 0;
+    const all = Promise.all(list.map((op, i) => capped(op).then(r => { results[i] = r; finished++; return r; })));
+    if (opts.progressive && list.length > 1) {
+      await new Promise(resolve => {
+        let timer = null;
+        const tick = () => { if (finished > 0) resolve(); else timer = setTimeout(tick, 1000); };
+        timer = setTimeout(tick, FIRST_WAIT_MS);
+        all.then(() => { clearTimeout(timer); resolve(); }, () => { clearTimeout(timer); resolve(); });
+      });
+    } else await all;
+    const pendingOf = (op) => ({ id: op.id, status: 'pending', count: 0, ms: now() - started, offers: [] });
+    const scopeKey = !scope || scope.key === 'pub' ? 'pub' : 'agency';
+    const operators = results.map((r, i) => opView(r || pendingOf(list[i])));
+    const data = {
       searchId,
       // aged — biror operator natijasi eskirgan bazadan (yangisi fonda olinmoqda): kesh tezroq (1 daqiqada) yangilanadi
-      aged: results.some(r => r.aged) || undefined,
-      offers: [].concat(...results.map(result => result.offers)),
+      aged: results.some(r => r && r.aged) || undefined,
+      offers: [].concat(...results.filter(Boolean).map(result => result.offers)),
       // incomplete — operator sahifalarining bir qismi kelmadi (vaqt/xato): sayt buni "hammasi" deb ko'rsatmaydi
       operators,
       at: now()
     };
+    const entry = { id: searchId, at: started, ms: now() - started, kind, scope: scopeKey, sent: sentOf(kind, query), operators };
+    logSearch(entry);
+    if (results.some(r => !r)) {
+      // Kutilayotganlar tugagach: shu natija (kesh yozuvi ham) va jurnal yozuvi to'ldiriladi
+      const settled = all.then(() => {
+        results.forEach(r => {
+          const at = data.operators.findIndex(o => o.id === r.id);
+          if (at < 0 || data.operators[at].status !== 'pending') return;
+          data.operators[at] = opView(r);
+          data.offers = data.offers.concat(r.offers);
+          const li = entry.operators.findIndex(o => o.id === r.id);
+          if (li >= 0) entry.operators[li] = Object.assign({ outcome: outcomeOf(r), source: r.stale ? 'stale' : r.dbAt ? 'db' : 'operator' }, opView(r));
+        });
+        if (results.some(r => r.aged)) data.aged = true;
+        entry.ms = now() - started;
+        return data;
+      }, () => data);
+      Object.defineProperty(data, 'settled', { value: settled, enumerable: false });
+    }
+    return data;
   }
 
   // ---------- Qidiruv jurnali (Owner/admin panel): har qidiruvga ID, har operator bo'yicha holat va hisob ----------
@@ -525,6 +574,7 @@ function createLive({
   const opView = ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt, incomplete, stats, queueMs, opMs, sent, paused }) =>
     ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt, incomplete: !!incomplete, stats, queueMs, opMs, sent, paused });
   function outcomeOf(s) {
+    if (s.status === 'pending') return 'pending';          // sayt tayyor natijalarni oldin oldi, bu operator javobi kutilmoqda
     if (s.status === 'ok') return s.stale ? 'stale' : s.count > 0 ? 'ok' : 'empty';
     if (NO_ROUTE.has(s.status)) return 'no_route';
     if (s.status === 'empty' || s.status === 'closed') return 'empty';
@@ -600,8 +650,8 @@ function createLive({
 
     const forceFresh = url.searchParams.get('fresh') === '1';
     const [pub, mine] = await Promise.all([
-      cachedSearch(kind, query, forceFresh, PUBLIC),
-      own ? cachedSearch(kind, query, forceFresh, own) : null
+      cachedSearch(kind, query, forceFresh, PUBLIC, { progressive: true }),
+      own ? cachedSearch(kind, query, forceFresh, own, { progressive: true }) : null
     ]);
     let data = pub.data, entry = pub.entry;
     if (mine) {
@@ -622,18 +672,20 @@ function createLive({
   const cacheKey = (scope, kind, query) => scope.key + '|' + kind + JSON.stringify(query);
   // Kesh orqali qidiruv (sayt va Telegram bot uchun umumiy: bir xil so'rov operatorlarga ikki marta yuborilmaydi).
   // scope: PUBLIC (hamma uchun) yoki bitta firmaning o'z kabinetlari — ularning natijasi boshqa firmaga berilmaydi.
-  async function cachedSearch(kind, query, forceFresh = false, scope = PUBLIC) {
+  // opts.progressive — sayt: sekin operatorlar "pending" bo'lib qolishi mumkin. Boshqa chaqiruvchilar to'liq natijani kutadi.
+  async function cachedSearch(kind, query, forceFresh = false, scope = PUBLIC, opts = {}) {
+    const full = (d) => (!opts.progressive && d && d.settled ? d.settled : d);
     const key = cacheKey(scope, kind, query);
     const startSearch = () => {
       const ops = scope.ops();
-      const promise = searchAll(kind, query, ops, scope);
+      const promise = searchAll(kind, query, ops, scope, { progressive: !!opts.progressive });
       return { ops, promise };
     };
     let entry = cache.get(key);
     if (forceFresh) {
       if (entry && entry.freshPromise) {
         entry.usedAt = now();
-        return { entry, data: await entry.freshPromise };
+        return { entry, data: await full(await entry.freshPromise) };
       }
       const s = startSearch();
       entry = { at: now(), usedAt: now(), kind, query, scope, ops: s.ops, refreshing: true, promise: s.promise };
@@ -646,7 +698,7 @@ function createLive({
         entry.at = now();
         entry.refreshing = false;
         entry.freshPromise = null;
-        return { entry, data };
+        return { entry, data: await full(data) };
       } catch (error) {
         entry.refreshing = false;
         entry.freshPromise = null;
@@ -673,7 +725,7 @@ function createLive({
       }, () => cache.delete(key));
     }
     entry.usedAt = now();
-    const data = entry.data || await entry.promise;
+    const data = await full(entry.data || await entry.promise);
     return { entry, data };
   }
 

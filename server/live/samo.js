@@ -401,9 +401,10 @@ const countRows = (html) => (html.match(/<tr\s+class="[^"]*\bprice_info\b/g) || 
 // samoPage — operator sahifasi: search_tour (sukut) yoki search_hotel (faqat mehmonxona)
 // gate — 2-sahifadan boshlab keyingi sahifalar shu va'da bajarilguncha kutadi (ko'pi bilan deadline gacha): avval qo'shni
 // kunlarning eng arzonlari olinadi, keyin tanlangan kunning qimmatroq sahifalari.
-async function pages(op, qs, start, count, signal, deadline, onFirst, samoPage, gate) {
+// opts: { keep(pageRows) — false bo'lsa keyingi sahifalar so'ralmaydi (sahifada tanlangan kunga jo'naydigan paket deyarli yo'q) }
+async function pages(op, qs, start, count, signal, deadline, onFirst, samoPage, gate, opts) {
   // onFirst har qanday chiqishda chaqiriladi (xato, "временно недоступен") — kutib turgan so'rov osilib qolmasin
-  try { return await pagesLoop(op, qs, start, count, signal, deadline, () => { if (onFirst) { const f = onFirst; onFirst = null; f(); } }, samoPage, gate); }
+  try { return await pagesLoop(op, qs, start, count, signal, deadline, () => { if (onFirst) { const f = onFirst; onFirst = null; f(); } }, samoPage, gate, opts || {}); }
   finally { if (onFirst) onFirst(); }
 }
 // Va'dani kutish, lekin deadline dan oshmay (signal bekor qilinsa — darhol)
@@ -416,8 +417,9 @@ function waitGate(gate, deadline, signal) {
     Promise.resolve(gate).then(done, done);
   });
 }
-async function pagesLoop(op, qs, start, count, signal, deadline, onFirst, samoPage, gate) {
+async function pagesLoop(op, qs, start, count, signal, deadline, onFirst, samoPage, gate, opts = {}) {
   const rows = [], seen = new Set();
+  let useless = false;          // opts.keep: oxirgi sahifa foydasiz edi — keyingi to'plam so'ralmaydi
   // Birinchi sahifa doim yolg'iz so'raladi: sekin operatorda (Kompas BAA ~15 s/sahifa) 3 ta sahifa birdan so'ralsa,
   // birinchisi ham sekinlashib vaqt chegarasidan oshardi va butun qidiruv bekor bo'lardi. Keyingilari — PAGE_BATCH tadan
   // (sahifasi katta bo'lsa — FS Travel 1000 qator — bittadan).
@@ -455,15 +457,19 @@ async function pagesLoop(op, qs, start, count, signal, deadline, onFirst, samoPa
       // sahifalagich yo'q va sahifa to'la bo'lsa — davomi bor deb olinadi (bo'sh keyingi sahifa "yo'q" deb tugatadi)
       more = n > 0 && (/class="pager"/.test(g.html) ? hasNextPage(g.html, g.p) : n >= BIG_PAGE);
       if (more) PAGE_SIZE.set(op.id, Math.max(n, PAGE_SIZE.get(op.id) || 0));
+      // Sahifada tanlangan kunga jo'naydigan paket deyarli yo'q (narx bo'yicha saralangan — keyingilarida ham) — to'plamdagi
+      // qolgan (allaqachon kelgan) sahifalar o'qiladi, keyingi to'plam so'ralmaydi
+      if (opts.keep && !opts.keep(all)) useless = true;
       if (!more) break;
     }
     onFirst();
     batch = after();
     if (halted) { incomplete = true; break; }
+    if (useless) break;
   }
   // incomplete — rejadagi sahifalar xato/vaqt tufayli olinmay qoldi (ataylab cheklangan sahifalar emas): bunday natija bazada
-  // qisqa muddat "yangi" hisoblanadi (server/live/index.js)
-  return { rows, more, next, incomplete, pages: fetched, read, parsed };
+  // qisqa muddat "yangi" hisoblanadi (server/live/index.js). useless — ataylab to'xtatildi (keep), operatorda davomi bo'lishi mumkin
+  return { rows, more, next, incomplete, pages: fetched, read, parsed, useless };
 }
 
 // Kirish oralig'i [from..till] operatorning ruxsat etilgan oralig'idan (LIVE_RANGE_LIMIT) uzun bo'lsa — bo'laklarga bo'lib.
@@ -556,6 +562,29 @@ function funnel(st, rows, checks) {
   return { kept, stats: { pages: pagesN, read, parsed, kept: kept.length, drop } };
 }
 
+// Davlat: operator ro'yxatidagi mos yozuvlar — aniq nom ("Малайзия") va uning bo'laklari ("Малайзия (Лангкави)",
+// "Вьетнам - Фукуок"). 2026-12-11 gacha faqat birinchi aniq mos yozuv olinardi: operator davlatni bir nechta yo'nalishga
+// bo'lsa, qolganlari umuman so'ralmasdi. Endi hammasi (ko'pi bilan MAX_STATES); nomi boshqa so'z bilan boshlanadigan
+// (boshqa davlat) olinmaydi.
+const MAX_STATES = 3;
+function statesFor(list, country) {
+  const want = (COUNTRY_RU[country] || []).map(norm);
+  const exact = list.filter(s => want.includes(norm(s.title)));
+  const variant = list.filter(s => !exact.includes(s) && want.some(w => norm(s.title).startsWith(w + ' ')));
+  const all = exact.concat(variant);
+  return { use: all.slice(0, MAX_STATES), skipped: all.slice(MAX_STATES) };
+}
+const sumStats = (list) => {
+  const out = { pages: 0, read: 0, parsed: 0, kept: 0, drop: {} };
+  list.forEach(st => {
+    if (!st) return;
+    ['pages', 'read', 'parsed', 'kept'].forEach(k => { out[k] += st[k] || 0; });
+    Object.entries(st.drop || {}).forEach(([k, v]) => { out.drop[k] = (out.drop[k] || 0) + v; });
+    if (st.streams) out.streams = (out.streams || []).concat(st.streams);
+  });
+  return out;
+};
+
 async function search(op, q) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), TIMEOUT);
@@ -563,9 +592,35 @@ async function search(op, q) {
   try {
     const town = await departure(op, q.from, ctl.signal);
     if (!town) return { offers: [], note: 'no_departure' };
-    const want = (COUNTRY_RU[q.country] || []).map(norm);
-    const st = (await states(op, town.inc, ctl.signal)).find(s => want.includes(norm(s.title)));
-    if (!st) return { offers: [], note: 'no_country' };
+    const { use, skipped } = statesFor(await states(op, town.inc, ctl.signal), q.country);
+    if (!use.length) return { offers: [], note: 'no_country' };
+    if (use.length === 1 && !skipped.length) return await searchState(op, q, town, use[0], ctl, started);
+    // Bir nechta yo'nalish: har biri alohida; bittasi xato bersa — qolganlari natijasi qoladi (qisman)
+    const parts = await Promise.all(use.map(st => searchState(op, q, town, st, ctl, started).then(r => ({ r }), error => ({ error }))));
+    const ok = parts.filter(p => p.r).map(p => p.r);
+    if (!ok.length) throw parts[0].error;
+    const offers = [].concat(...ok.map(r => r.offers));
+    const more = ok.some(r => r.more);
+    const notes = ok.map(r => r.note);
+    const stats = Object.assign(sumStats(ok.map(r => r.stats)), { states: use.map(s => s.title), statesSkipped: skipped.map(s => s.title) });
+    const note = offers.length ? '' : notes.every(n => n === 'closed') ? 'closed' : notes.every(n => n === 'no_hotel') ? 'no_hotel'
+      : notes.every(n => n === 'no_city') ? 'no_city' : 'empty';
+    return { offers, note, more, next: more ? Math.max(...ok.filter(r => r.more).map(r => r.next || 2)) : undefined,
+      cityApplied: ok.every(r => r.cityApplied), incomplete: ok.some(r => r.incomplete) || parts.some(p => p.error) || skipped.length > 0, stats };
+  } finally {
+    clearTimeout(timer);
+    ctl.abort();          // xato bilan chiqilganda ortda qolgan so'rovlar (qo'shni kunlar) ham to'xtaydi
+  }
+}
+
+// "Yana yuklash" uchun: bitta kun qidiruvida qaysi oqimlar (kirish = kun / kun+1) faol edi (1 soat)
+const plans = new Map();
+const PLAN_TTL = 3600000;
+const planKey = (op, q, st) => [op.authKey || op.id, q.from, q.country, st.inc, q.date, q.nights, q.adults, (q.childAges || []).join('.'), q.hotel || '', q.city || ''].join('|');
+
+// Bitta yo'nalish (SAMO STATEINC) bo'yicha qidiruv
+async function searchState(op, q, town, st, ctl, started) {
+  {
     // Mehmonxona nomi berilgan bo'lsa — operatorning o'zida shu mehmonxonalar bo'yicha qidiruv (natija 1-sahifaga sig'adi)
     const matchHotel = q.hotel ? hotelMatcher(q.hotel) : null;
     let hotelIds = null;
@@ -635,8 +690,34 @@ async function search(op, q) {
     const wantNeighbors = page === 1 && !!q.window && dayOk;
     let neighborsFirstDone = () => {};
     const neighborsFirst = wantNeighbors ? new Promise(resolve => { neighborsFirstDone = resolve; }) : null;
-    const dayP = dayOk ? pages(op, qsFor(q.date, q.date), page, pageCount(op.id, page > 1 ? MORE_PAGES : MAX_PAGES), ctl.signal, deadline, firstDone, undefined, neighborsFirst) : null;
-    if (!dayOk) firstDone();
+    // Tanlangan JO'NASH kuni d. SAMO filtri — kirish sanasi (CHECKIN). Kunduzgi reysda kirish = d (Turkiya, BAA; Kompas
+    // Malayziya 2026-12-10 jonli sinovida ham reys sanasi = kirish sanasi edi). Ayrim operator va reyslarda esa kirish = d+1
+    // (tunda uchib, ertasi kuni kiradi) — bunday paketlar "kirish = d" so'rovida umuman kelmaydi.
+    // Shuning uchun: A — kirish = d (avvalgidek); B — kirish = d+1, faqat d da jo'naydiganlari. B faqat A ning 1-sahifasida
+    // tungi reys belgisi (reys sanasi < kirish sanasi) bor yoki A bo'sh bo'lsa so'raladi — kunduzgi reysli yo'nalishda
+    // so'rovlar soni o'zgarmaydi. Sahifa "foydali" — unda d da jo'naydiganlar kamida 10% (aks holda keyingi sahifalar so'ralmaydi).
+    const d = q.date, d1 = shift(q.date, 1);
+    const departingD = (rows) => rows.filter(r => (r.depDate || r.checkIn) === d).length;
+    const useful = (rows) => departingD(rows) >= Math.max(1, Math.ceil(rows.length * 0.1));
+    const overnight = (rows) => rows.some(r => r.depDate && r.checkIn && r.depDate < r.checkIn);
+    const bActive = (b) => !!(b && b.more && !b.useless && departingD(b.rows) > 0);
+    const streamOf = (name, day, r) => ({ name, checkIn: day, pages: r.pages || 0, read: r.read || 0, more: !!r.more, useless: !!r.useless,
+      incomplete: !!r.incomplete, ...(r.error ? { error: r.error } : {}) });
+    const pk = planKey(op, q, st);
+    const plan = page > 1 ? plans.get(pk) : null;
+    const planOk = plan && Date.now() - plan.at < PLAN_TTL ? plan : null;
+    let firstRows = null;
+    const keepA = (rows) => { if (!firstRows) firstRows = rows; return useful(rows); };
+    const wantA = dayOk && (page === 1 || !planOk || planOk.a);
+    const dayP = wantA ? pages(op, qsFor(q.date, q.date), planOk ? planOk.aNext || page : page, pageCount(op.id, page > 1 ? MORE_PAGES : MAX_PAGES), ctl.signal, deadline, firstDone, undefined, neighborsFirst, { keep: keepA }) : null;
+    if (!wantA) firstDone();
+    // B: 1-qidiruvda — A ning 1-sahifasiga qarab; "Yana yuklash"da — reja bo'yicha (reja yo'q bo'lsa — ikkalasi)
+    const bP = !dayOk ? null : (page === 1
+      // A ning 1-sahifasi kelmadi (xato / "временно недоступен") — B ham so'ralmaydi; A bo'sh yoki tungi reys belgisi — so'raladi
+      ? firstPage.then(() => firstRows === null || (firstRows.length && !overnight(firstRows)) ? null
+        : pages(op, qsFor(d1, d1), 1, pageCount(op.id, MAX_PAGES), ctl.signal, deadline, null, undefined, null, { keep: useful }))
+      : (!planOk || planOk.b ? pages(op, qsFor(d1, d1), planOk ? planOk.bNext || page : page, pageCount(op.id, MORE_PAGES), ctl.signal, deadline, null, undefined, null, { keep: useful }) : Promise.resolve(null)))
+      .catch(error => ({ rows: [], more: false, next: 1, incomplete: true, pages: 0, read: 0, parsed: 0, error: error.code || error.name || 'error' })) ;
     // Qo'shni kunlar (sayt kunlar tasmasi): har kunning eng arzonlari.
     // Oldin ±window bitta so'rovda, faqat 1-sahifa olinardi. Operator qatorlarni sana bo'yicha tartiblasa, 1-sahifa oldingi
     // kunlar bilan to'lib, keyingi kunlar umuman kelmasdi (2026-12-05, Kompas, Maldiv 9–15 dek: 1-sahifa = 100 qator —
@@ -659,20 +740,35 @@ async function search(op, q) {
       }
     }
     const day = dayP ? await dayP : { rows: [], more: false, next: 1, pages: 0, read: 0, parsed: 0 };
+    const B = bP ? await bP : null;
+    if (B && B.error && !day.rows.length && !(windowP)) { throw Object.assign(new Error('supplier request failed'), { code: B.error }); }
     const around = windowP ? await windowP : { rows: [], pages: 0, read: 0, parsed: 0 };
-    const tally = { pages: (day.pages || 0) + (around.pages || 0), read: (day.read || 0) + (around.read || 0), parsed: (day.parsed || 0) + (around.parsed || 0) };
+    // B oqimidan faqat d da jo'naydiganlari (d+1 da jo'naydigan kunduzgi reyslar — o'sha kunning qidiruvi); qolganlari "date"
+    const bRows = B ? B.rows : [];
+    const tally = { pages: (day.pages || 0) + (around.pages || 0) + (B ? B.pages || 0 : 0), read: (day.read || 0) + (around.read || 0) + (B ? B.read || 0 : 0),
+      parsed: (day.parsed || 0) + (around.parsed || 0) + (B ? B.parsed || 0 : 0) };
     if (day.closed) return { offers: [], note: 'closed', stats: funnel(tally, [], []).stats };
     const seen = new Set(day.rows.map(rowKey));
+    const bNew = bRows.filter(r => !seen.has(rowKey(r)));
+    bNew.forEach(r => seen.add(rowKey(r)));
     const aroundNew = around.rows.filter(r => (!dayOk || r.checkIn !== q.date) && !seen.has(rowKey(r)));
-    const rows = day.rows.concat(aroundNew);
-    // Qo'shni kunlar so'rovida kelgan tanlangan kun qatorlari va takrorlar — funnel'da "dup" (parsed − rows)
-    const f = funnel(tally, rows, [['date', o => o.checkIn >= beg && o.checkIn <= end]].concat(commonChecks));
+    const rows = day.rows.concat(bNew, aroundNew);
+    // Qo'shni kunlar so'rovida kelgan tanlangan kun qatorlari va takrorlar — funnel'da "dup" (parsed − rows).
+    // Sana: kirish tanlangan oynada (bir kun oldin uchib shu kun kiradigan — saytda "Yaqin sanalar") yoki jo'nash shu oynada
+    const f = funnel(tally, rows, [['date', o => (o.checkIn >= beg && o.checkIn <= end) || ((o.depDate || o.checkIn) >= beg && (o.depDate || o.checkIn) <= end)]].concat(commonChecks));
     const offers = f.kept;
     // more/next: tanlangan kun bo'yicha operatorda yana paketlar bor (keyingi so'rov: page = next)
-    return { offers, note: offers.length ? '' : 'empty', more: !!(dayOk && day.more), next: day.next, cityApplied: !!towns, incomplete: !!day.incomplete, stats: f.stats };
-  } finally {
-    clearTimeout(timer);
-    ctl.abort();          // xato bilan chiqilganda ortda qolgan so'rovlar (qo'shni kunlar) ham to'xtaydi
+    const bOn = bActive(B);
+    const more = !!(dayOk && ((day.more && !day.useless) || bOn));
+    const next = Math.max(day.more && !day.useless ? day.next || 0 : 0, bOn ? B.next || 0 : 0);
+    if (dayOk) {
+      plans.set(pk, { at: Date.now(), a: !!(day.more && !day.useless), b: bOn, aNext: day.next || 0, bNext: B ? B.next || 0 : 0 });
+      if (plans.size > 2000) plans.delete(plans.keys().next().value);
+    }
+    // Tungi reys oqimi (B) ishlagan bo'lsa — hisobda ikkala oqim alohida (kirish = d va kirish = d+1)
+    const stats = B ? Object.assign(f.stats, { streams: [streamOf('checkIn=d', q.date, day), Object.assign(streamOf('checkIn=d+1', d1, B), { departingD: departingD(B.rows) })] }) : f.stats;
+    return { offers, note: offers.length ? '' : 'empty', more, next: more ? Math.max(2, next) : undefined, cityApplied: !!towns,
+      incomplete: !!(day.incomplete || (B && B.incomplete)), stats };
   }
 }
 
@@ -834,6 +930,6 @@ async function searchFlights(op, q) {
 }
 
 module.exports = {
-  search, searchHotels, searchFlights, parseRows, parseTowns, townKeys, mealCode, seatsCode, seatsOf, COUNTRY_RU, FROM_RU, GDS_RE,
+  search, searchHotels, statesFor, searchFlights, parseRows, parseTowns, townKeys, mealCode, seatsCode, seatsOf, COUNTRY_RU, FROM_RU, GDS_RE,
   logon, authCookie, authStatus, resetAuth, mergeCookies, isVerificationChallenge, setBudget, supplierRejection, splitRange
 };

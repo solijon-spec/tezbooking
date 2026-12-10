@@ -62,9 +62,16 @@ test('stop-sale and no-seat rows stay unsellable and never displace a sellable r
 
   assert.equal(shown([row]).avail, 'stop');
   assert.equal(shown([Object.assign({}, row, { avail: 'ok', seats: 'none' })]).seats, 'none');
+  // 2026-12-11: bitta javobda bir xil belgili, lekin boshqa narxli qatorlar — aynan bir taklif emas: ikkalasi ham qoladi
+  // (joyi yo'qi o'z narxi bilan "Joy qolmadi", sotiladigani o'z narxi bilan); bir-birining o'rnini egallamaydi
   const sellable = Object.assign({}, row, { avail: 'few', price: 2900 });
-  assert.equal(shown([row, sellable]).price, 2900);
-  assert.equal(shown([sellable, row]).price, 2900);
+  const both = (offers) => {
+    data.live.set('mv', query, date, { offers });
+    const entry = data.live.entry('mv', query, date);
+    return Array.from(entry.offers[entry.hotelIds[0]], o => [o.price, o.avail]).sort((a, b) => a[0] - b[0]);
+  };
+  assert.deepEqual(both([row, sellable]), [[2800, 'stop'], [2900, 'few']]);
+  assert.deepEqual(both([sellable, row]), [[2800, 'stop'], [2900, 'few']]);
 });
 
 test('rows that collapse into one package keep the cheapest price, also after loading more pages', () => {
@@ -82,7 +89,12 @@ test('rows that collapse into one package keep the cheapest price, also after lo
     return entry.offers[entry.hotelIds[0]][0].price;
   };
 
+  // 2026-12-11: operatorning ikki yozuvi boshqa narx bilan (2394 va 2418) — aynan takror emas, ikkalasi ko'rinadi
   data.live.set('mv', query, date, { offers: [row, Object.assign({}, row, { hotel: 'NEST By Hawks Hotels', price: 2418 })] });
+  const e2 = data.live.entry('mv', query, date);
+  assert.deepEqual(Array.from(e2.offers[e2.hotelIds[0]], o => o.price).sort(), [2394, 2418]);
+  // Aynan takror (narx ham bir xil) — bitta
+  data.live.set('mv', query, date, { offers: [row, Object.assign({}, row)] });
   assert.equal(price(), 2394);
 
   data.live.set('mv', query, date, { offers: [Object.assign({}, row, { price: 2700 })] }, 'more');

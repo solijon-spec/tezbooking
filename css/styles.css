@@ -897,3 +897,15 @@ html.wp-lock { overflow: hidden; }
 :root[data-theme="dark"] .hp-pop { box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5); }
 :root[data-theme="dark"] .hp-name mark { background: #5A3E12; }
 :root[data-theme="dark"] :is(.hp-opt.hp-all svg, .hp-opt.hp-all .hp-name) { color: var(--link); }
+
+/* "Qidiruv tafsiloti" (har operator: qaytardi -> o'qildi -> filtrdan o'tdi -> ekranda) */
+.live-note .live-trace { flex: 0 0 auto; white-space: nowrap; }
+.trace { margin: -4px 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface, #fff); }
+.trace-block + .trace-block { margin-top: 12px; }
+.trace-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.trace-table { width: 100%; min-width: 760px; border-collapse: collapse; font-size: 13px; }
+.trace-table td:last-child { min-width: 260px; }
+.trace-table th, .trace-table td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.trace-table thead th { font-weight: 600; white-space: nowrap; }
+.trace-table td:nth-child(n+3):nth-child(-n+7) { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.trace code { font-size: 12px; }

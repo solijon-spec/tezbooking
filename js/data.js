@@ -472,7 +472,10 @@
     const entry = old || { at: Date.now(), srvAt: data.at || Date.now(), country, hotelIds: [], offers: {}, ops: data.operators || [], partial: !!data.partial };
     // Qo'shilayotgan operator holati yangilanadi (yana yuklash: more/next; xato bergan operator qayta so'ralganda: status ham)
     if (old) (data.operators || []).forEach(x => { const i = old.ops.findIndex(o => o.id === x.id); if (i >= 0) old.ops[i] = Object.assign({}, old.ops[i], x, { more: x.more, next: x.next }); });
+    // Qidiruv ID'lari (server jurnali / "Qidiruv tafsiloti"): asosiy qidiruv va keyingi yuklashlar
+    if (data.searchId) entry.searchIds = (entry.searchIds || []).filter(x => x !== data.searchId).concat(String(data.searchId)).slice(-8);
     const seen = new Set();      // shu javobda yozilgan kalitlar
+    const seenPrice = new Map(); // shu javobda kalit -> narx (bir xil kalit, boshqa narx — alohida taklif)
     (data.offers || []).forEach(r => {
       if (!OP_BY_ID[r.opId] || !r.hotel) return;
       // Narxsiz qator (operator narx bermagan) tashlanmaydi: "Narx mavjud emas", bron qilib bo'lmaydi
@@ -488,7 +491,13 @@
       // yo'q edi: bir kunda ikki tarif yoki 6+1 va 7 kecha bitta kalitga tushib, ulardan eng arzoni boshqasining o'rnida ko'rinardi.
       const ident = window.TB_PRICE ? window.TB_PRICE.packageIdentity(Object.assign({}, r, { checkIn: r.checkIn || r.searchDate || dateIso }))
         : (r.tour || '') + '/' + (r.dep == null ? '' : r.dep);
-      const key = [hid, r.opId + '.' + (r.roomKey || hash36(r.room)) + '.' + (r.mealKey || r.meal) + '.' + hash36(ident), dateIso, q.nights, q.adults, (q.childAges || []).join('.'), 1, tailOf(q)].join('|');
+      let key = [hid, r.opId + '.' + (r.roomKey || hash36(r.room)) + '.' + (r.mealKey || r.meal) + '.' + hash36(ident), dateIso, q.nights, q.adults, (q.childAges || []).join('.'), 1, tailOf(q)].join('|');
+      // Operator bitta javobda bir xil paket belgilari bilan, lekin BOSHQA narx bilan ikki qator bergan (ikki mehmonxona yozuvi,
+      // boshqa reys): bu aynan bir taklif emas — ikkalasi ham ko'rinadi (2026-12-11 gacha arzoni qolib, qimmati yashirinardi).
+      // Narx ham bir xil bo'lsa — aynan takror, bittasi qoladi. Asosiy kalit o'zgarmaydi (bron belgilari saqlanadi).
+      const rp = typeof r.price === 'number' && isFinite(r.price) ? r.price : null;
+      if (seenPrice.has(key) && seenPrice.get(key) !== rp) key = key + '~' + hash36(String(rp) + '|' + (r.hotelKey || ''));
+      if (!seenPrice.has(key)) seenPrice.set(key, rp);
       liveKeys.add(key);
       const prev = list.find(o => o.key === key);
       // price: operator summasi aynan (USD yoki operatorning o'zi o'girgan USD). Narx yo'q — Infinity (saralashda oxirida), noPrice.

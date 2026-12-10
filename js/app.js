@@ -598,6 +598,8 @@
   let lastLiveRequestSig = '';
   let recheckBusy = false;         // "Javob bermaganlarni qayta tekshirish" ketmoqda
   const opLoading = {};            // taxta: operator id -> keyingi sahifalar yuklanmoqda
+  let traceOpen = false;           // "Qidiruv tafsiloti" ochiqmi
+  const pendingLoads = {};         // sig|operator -> sekin operator alohida yuklanmoqda (server "pending" degan)
   const opLoadFailed = {};         // operator id -> oxirgi xato vaqti
   const liveFailed = {};           // sig -> xato matni
   // Narxlar faqat tarifi faol firmaga (server ham tekshiradi: 401/402). Yopiq bo'lsa so'rov yuborilmaydi, kirish/to'lov oynasi chiqadi
@@ -653,6 +655,22 @@
       setTimeout(render, 61000);
     }).then(() => { sigs.forEach(s => { delete liveFPending[s]; }); render(); }));
   }
+  const LIVE_NOROUTE = { no_country: 1, no_departure: 1, no_city: 1, no_hotel: 1, no_page: 1 };
+  // Operator holati turi (sayt hisoboti va "Qidiruv tafsiloti")
+  function liveKindOf(o) {
+    if (o.status === 'pending') return 'pending';          // hali javob bermoqda (alohida yuklanmoqda)
+    if (o.status === 'ok') return o.stale ? 'stale' : o.count > 0 ? 'ok' : 'empty';
+    if (LIVE_NOROUTE[o.status]) return 'noroute';
+    if (o.status !== 'error' && o.status !== 'busy') return 'empty';
+    if (o.status === 'busy' || o.error === 'throttled' || o.error === 'busy') return 'busy';
+    if (o.error === 'queue_timeout') return 'queue';
+    if (o.error === 'timeout' || o.error === 'site_down') return 'timeout';
+    if (o.error === 'verification_required') return 'manual';
+    if (/^auth/.test(o.error || '')) return 'auth';
+    if (o.error === 'rejected') return 'rejected';
+    if (o.error === 'source_blocked') return 'blocked';
+    return 'error';
+  }
   function liveStatus(dests, q) {
     let loading = 0, done = 0, failed = 0, at = 0;
     const ops = {}, waiting = {};         // waiting — hali javob bermagan operatorlar (sayt ularni o'zi qayta so'raydi)
@@ -663,23 +681,11 @@
     // busy — TezBooking'ning o'z so'rov limiti (CAPTCHA'dan keyin operatorga so'rov kamaytirilgan) yoki navbat to'la:
     // operator "javob bermadi" emas, unga so'rov umuman yuborilmagan
     // queue — navbatda vaqt tugadi: operatorga so'rov hali yuborilmagan edi (boshqalar band), operator aybi emas
-    const rank = { ok: 9, stale: 8, empty: 7, noroute: 6, timeout: 1, queue: 1, auth: 1, manual: 1, rejected: 1, blocked: 1, busy: 1, error: 0 };
-    const NOROUTE = { no_country: 1, no_departure: 1, no_city: 1, no_hotel: 1, no_page: 1 };
-    const kindOf = (o) => {
-      if (o.status === 'ok') return o.stale ? 'stale' : o.count > 0 ? 'ok' : 'empty';
-      if (NOROUTE[o.status]) return 'noroute';
-      if (o.status !== 'error' && o.status !== 'busy') return 'empty';
-      if (o.status === 'busy' || o.error === 'throttled' || o.error === 'busy') return 'busy';
-      if (o.error === 'queue_timeout') return 'queue';
-      if (o.error === 'timeout' || o.error === 'site_down') return 'timeout';
-      if (o.error === 'verification_required') return 'manual';
-      if (/^auth/.test(o.error || '')) return 'auth';
-      if (o.error === 'rejected') return 'rejected';
-      if (o.error === 'source_blocked') return 'blocked';
-      return 'error';
-    };
+    const rank = { ok: 9, stale: 8, empty: 7, noroute: 6, pending: 5, timeout: 1, queue: 1, auth: 1, manual: 1, rejected: 1, blocked: 1, busy: 1, error: 0 };
+    const kindOf = liveKindOf;
     const per = {};
     const partialIds = {};
+    const moreIds = {};        // operatorda yana sahifalar bor ("Yana yuklash")
     dests.forEach(c => {
       const sig = D.live.sig(c, q, state.date);
       const e = D.live.entry(c, q, state.date);
@@ -689,6 +695,8 @@
           if ((o.error === 'timeout' || o.error === 'queue_timeout' || o.error === 'busy') && !o.stale && o.ms > 0) waiting[o.id] = true;
           if (o.status === 'ok') ops[o.id] = (ops[o.id] || 0) + o.count;
           if (o.incomplete && o.status !== 'error' && o.status !== 'busy') partialIds[o.id] = true;   // operator natijasi qisman
+          // Sahifalar chegarasiga yetildi, operatorda davomi bor — bu ham qisman natija ("hammasi" emas), "Yana yuklash" bilan davom
+          if (o.status === 'ok' && o.more && o.next > 1) { partialIds[o.id] = true; moreIds[o.id] = true; }
           const kind = kindOf(o);
           if (!(o.id in per) || rank[kind] > rank[per[o.id]]) per[o.id] = kind;
         });
@@ -713,11 +721,14 @@
       total: ids.length, ok: count('ok'), stale: count('stale'), empty: count('empty'), noroute: count('noroute'),
       err: count('error'), failedNames: namesOf('error'),
       byErr: ['timeout', 'queue', 'auth', 'manual', 'rejected', 'blocked', 'busy'].map(k => ({ k, names: namesOf(k) })).filter(x => x.names.length),
-      // Qisman natija (sahifalarning bir qismi kelmadi, oraliqning bir qismi so'raldi) — "hammasi" deb ko'rsatilmaydi
+      // Qisman natija (sahifalarning bir qismi kelmadi, oraliqning bir qismi so'raldi, operatorda yana sahifalar bor) —
+      // "hammasi" deb ko'rsatilmaydi
       partialNames: Object.keys(partialIds).filter(id => per[id] !== 'error').map(id => (D.OPS.find(o => o.id === id) || { name: id }).name),
+      pendingNames: namesOf('pending'),
       ageMin: at ? Math.max(0, Math.round((Date.now() - at) / 60000)) : null
     } : null;
-    return { loading, done, failed, ops: Object.keys(ops).length, waiting: Object.keys(waiting).length, time, report, failedIds };
+    return { loading, done, failed, ops: Object.keys(ops).length, waiting: Object.keys(waiting).length, time, report, failedIds,
+      moreIds: Object.keys(moreIds), kinds: per };
   }
   // Hisobot matni: "15 ta operator so'raldi: 6 tasi paket berdi · 4 tasida paket yo'q · 5 tasi javob bermadi (…). 16:27 da olindi (12 daqiqa oldin)."
   function liveReportText(live) {
@@ -725,6 +736,7 @@
     if (!r) return live.time ? t('live_note_t', { n: live.ops, time: live.time }) : t('live_note', { n: live.ops });
     const parts = [];
     if (r.ok) parts.push(t('rep_ok', { n: r.ok }));
+    if (r.pendingNames && r.pendingNames.length) parts.push(t('rep_pending', { n: r.pendingNames.length }) + ' (' + r.pendingNames.join(', ') + ')');
     if (r.stale) parts.push(t('rep_stale', { n: r.stale }));
     if (r.empty) parts.push(t('rep_empty', { n: r.empty }));
     if (r.noroute) parts.push(t('rep_noroute', { n: r.noroute }));
@@ -734,6 +746,57 @@
     const ago = r.ageMin == null ? '' : r.ageMin < 1 ? t('rep_now') : r.ageMin < 60 ? t('rep_min', { n: r.ageMin }) : t('rep_hour', { n: Math.floor(r.ageMin / 60) });
     return t('rep_head', { n: r.total }) + ' ' + parts.join(' · ') + '.' + (live.time ? ' ' + t('rep_time', { time: live.time, ago }) : '') + ' ' + t('rep_check');
   }
+  // "Qidiruv tafsiloti": har operator bo'yicha — operatorga yuborilgan so'rov -> qaytgan sahifalar va qatorlar -> o'qilgan ->
+  // filtrdan o'tgan (sana, tunlar, mehmonxona, shahar) -> ekranga chiqqan (sizning filtrlaringizdan keyin). Qidiruv ID'si
+  // server jurnalidagi (owner panel "Qidiruvlar jurnali") yozuv bilan bir xil. Maxfiy ma'lumot (login, cookie) yo'q.
+  function viewTrace(live) {
+    const q = query();
+    const opName = (id) => (D.OPS.find(o => o.id === id) || { name: id }).name;
+    const num = (v) => (v == null ? '—' : String(v));
+    const dropText = (st) => {
+      const d = (st && st.drop) || {};
+      const parts = Object.keys(d).filter(k => d[k] > 0).map(k => t('trace_drop_' + k) + ' ' + d[k]);
+      if (st && st.cut) parts.push(t('trace_drop_cut') + ' ' + st.cut);
+      return parts;
+    };
+    const blocks = (live.dests || []).map(c => {
+      const e = D.live.entry(c, q, state.date);
+      if (!e) return '';
+      const rows = e.ops.map(o => {
+        const st = o.stats || {};
+        const kind = liveKindOf(o);
+        const notes = dropText(st);
+        if (o.more && o.next > 1) notes.push(t('trace_more'));
+        else if (o.incomplete) notes.push(t('trace_partial'));
+        if (st.states && st.states.length > 1) notes.push(t('trace_states') + ': ' + st.states.join(', '));
+        if (st.statesSkipped && st.statesSkipped.length) notes.push(t('trace_skipped') + ': ' + st.statesSkipped.join(', '));
+        if (st.cities && st.cities.length) notes.push(t('trace_cities') + ': ' + st.cities.join(', '));
+        if (st.skippedCities && st.skippedCities.length) notes.push(t('trace_skipped') + ': ' + st.skippedCities.join(', '));
+        if (st.streams && st.streams.length > 1) notes.push(t('trace_night', { n: st.streams[1].departingD || 0 }));
+        if (o.dbAt && !o.stale) notes.push(t('trace_db', { time: new Date(o.dbAt).toLocaleTimeString(state.lang === 'en' ? 'en-GB' : 'ru-RU', { hour: '2-digit', minute: '2-digit' }) }));
+        if (o.stale && o.staleAt) notes.push(t('trace_stale', { time: new Date(o.staleAt).toLocaleTimeString(state.lang === 'en' ? 'en-GB' : 'ru-RU', { hour: '2-digit', minute: '2-digit' }) }));
+        const shown = live.shown ? live.shown[c + '|' + o.id] || 0 : null;
+        return `<tr><th scope="row">${esc(opName(o.id))}</th><td>${esc(t('trace_st_' + kind))}</td><td>${esc(num(st.pages))}</td><td>${esc(num(st.read))}</td>` +
+          `<td>${esc(num(st.parsed))}</td><td>${esc(num(o.status === 'ok' ? o.count : st.kept))}</td><td>${esc(num(shown))}</td><td class="small">${esc(notes.join(' · ') || '—')}</td></tr>`;
+      }).join('');
+      const sent = [countryName(c), isHotels() ? t('hotel_only') : fromForm(state.from), q.dateTo ? fmtDay(state.date) + '–' + fmtDay(q.dateTo) : fmtDay(state.date),
+        t('nights_n', { n: q.nights }), t('trace_pax', { a: q.adults, c: q.childAges.length })].concat(q.city ? [cityName(q.city)] : [], q.hotel ? [q.hotel] : []).join(' · ');
+      return `
+    <div class="trace-block">
+      <p class="small"><b>${esc(t('trace_sent'))}:</b> ${esc(sent)}${e.searchIds && e.searchIds.length ? ' · <b>' + esc(t('trace_id')) + ':</b> <code>' + e.searchIds.map(esc).join('</code>, <code>') + '</code>' : ''}</p>
+      <div class="trace-scroll"><table class="trace-table">
+        <thead><tr>${t('trace_cols').split('|').map(h => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+    </div>`;
+    }).join('');
+    return `
+  <div class="trace" id="qidiruv-tafsiloti" data-key="trace">
+    ${blocks}
+    <p class="small muted">${esc(t('trace_help'))}</p>
+  </div>`;
+  }
+
   function fetchLive(forceFresh) {
     if (refreshing && forceFresh !== true) return Promise.resolve();
     if (forceFresh && liveRequests.size) return Promise.all(Array.from(liveRequests)).then(() => fetchLive(true));
@@ -786,18 +849,39 @@
         days.forEach(d => {
           if (D.live.entry(c, q, d) && d !== base) return;
           // Qo'shni kunlar — faqat eng arzonlari (server tanlangan kunni to'liq, qolganlarini 1-sahifa bilan oladi)
-          D.live.set(c, q, d, { operators: d === base ? data.operators : (data.operators || []).map(x => Object.assign({}, x, { more: false })),
+          D.live.set(c, q, d, { searchId: d === base ? data.searchId : undefined, operators: d === base ? data.operators : (data.operators || []).map(x => Object.assign({}, x, { more: false })),
             // Paketlar sanasi bo'yicha kesilmaydi: tanlangan kun/oraliqqa tushmaganlari (masalan 17-dek kechqurun uchib,
             // 18-dek mehmonxonaga kiradigan) "Yaqin sanalar" bo'limida ko'rsatiladi (computeTours, P.inDepartureRange)
             offers: d === base ? (data.offers || []) : (data.offers || []).filter(o => P.dayOf(o) === d), partial: d !== base && !hotelsOnly,
             at: typeof data.age === 'number' ? Date.now() - data.age : data.at });
         });
+        // Server sekin operatorlarni kutmasdan tayyor natijani berdi ("pending") — ular alohida yuklanadi
+        const waitIds = (data.operators || []).filter(o => o.status === 'pending').map(o => o.id);
+        if (waitIds.length) loadPending(c, q, base, (hotelsOnly ? 'hotels' : 'tours'), params, waitIds);
       }).catch(err => {
         liveFailed[sig] = { at: Date.now(), error: err.message || 'error' };
         setTimeout(render, 61000);
       }).then(() => { sigs.forEach(s => { delete livePending[s]; }); render(); })));
     });
     return Promise.all(requests);
+  }
+
+  // Sekin operator (server "pending" — boshqalar tayyor bo'lib, u hali javob bermoqda): faqat shu operator alohida so'raladi.
+  // Server ketayotgan qidiruvga qo'shadi (operatorga ikkinchi so'rov ketmaydi) va tugashi bilan javob beradi.
+  function loadPending(c, q, day, route, params, ids) {
+    const sig = D.live.sig(c, q, day);
+    ids.forEach(id => {
+      const k = sig + '|' + id;
+      if (pendingLoads[k]) return;
+      pendingLoads[k] = true;
+      const p = new URLSearchParams(params);
+      p.delete('fresh'); p.set('op', id); p.set('page', '1');
+      const apply = (data) => { if (D.live.entry(c, q, day)) D.live.set(c, q, day, data, 'more'); };
+      sync.request('/api/live/' + route + '?' + p, {}, 90000)
+        .then(data => apply({ operators: data.operators, offers: data.offers || [], searchId: data.searchId }))
+        .catch(() => apply({ operators: [{ id, status: 'error', error: 'timeout', count: 0 }], offers: [] }))
+        .then(() => { delete pendingLoads[k]; render(); });
+    });
   }
 
   async function refreshSite() {
@@ -879,6 +963,9 @@
       const live = pass.filter(bookable);
       return { h: r.h, pass, live, best: live[0] || pass[0] };
     }).filter(r => r.pass.length > 0);
+    // "Qidiruv tafsiloti": ekranga chiqqan paketlar soni (davlat|operator) — sizning filtrlaringizdan keyin asosiy ro'yxatda
+    const shownByOp = {};
+    list.forEach(r => r.pass.forEach(o => { const k = r.h.country + '|' + o.op.id; shownByOp[k] = (shownByOp[k] || 0) + 1; }));
     const rank = (r) => (bookable(r.best) ? 0 : 1);   // sotuvi to'xtaganlar ro'yxat oxirida
     if (state.sort === 'rating') list.sort((a, b) => rank(a) - rank(b) || (b.h.rating - a.h.rating) || (a.best.price - b.best.price));
     else if (state.sort === 'stars') list.sort((a, b) => rank(a) - rank(b) || (b.h.stars - a.h.stars) || (a.best.price - b.best.price));
@@ -1216,7 +1303,7 @@
         ? t(isHotels() ? 'variants_n' : 'tours_n', { n: allTours.length }) + ' · ' + t('hotels_n', { n: hotels.length })
         : t('hotels_n', { n: hotels.length })),
       summary,
-      live: liveMode ? liveStatus(dests, q) : { loading: pending ? Math.max(1, dests.length) : 0, done: 0, failed: pending ? 0 : 1, ops: 0, time: '' }
+      live: liveMode ? Object.assign(liveStatus(dests, q), { shown: shownByOp, dests }) : { loading: pending ? Math.max(1, dests.length) : 0, done: 0, failed: pending ? 0 : 1, ops: 0, time: '' }
     };
   }
 
@@ -2035,7 +2122,11 @@
     <span class="live-dot" aria-hidden="true"></span>
     <span>${esc(vm.live.loading ? t('live_loading') : vm.live.failed && !vm.live.done ? liveFailedText() : liveReportText(vm.live))}</span>
     ${!vm.live.loading && vm.live.failedIds && vm.live.failedIds.length ? `<button type="button" class="btn btn-sm live-recheck" data-action="recheckFailed"${recheckBusy ? ' disabled aria-busy="true"' : ''}>${esc(t(recheckBusy ? 'live_rechecking' : 'live_recheck'))}</button>` : ''}
-  </p>` : `<p class="demo-note">${esc(t(isHotels() ? 'demo_note_h' : 'demo_note'))}</p>`}
+    ${!vm.live.loading && vm.live.moreIds && vm.live.moreIds.length ? (() => { const busy = vm.live.moreIds.some(id => opLoading[id]);
+      return `<button type="button" class="btn btn-sm live-recheck" data-action="loadMoreAll"${busy ? ' disabled aria-busy="true"' : ''}>${esc(t(busy ? 'live_more_busy' : 'live_more_all'))}</button>`; })() : ''}
+    ${vm.live.report ? `<button type="button" class="btn btn-sm live-recheck live-trace" data-action="traceToggle" aria-expanded="${traceOpen}" aria-controls="qidiruv-tafsiloti">${esc(t('trace_toggle'))}</button>` : ''}
+  </p>
+  ${traceOpen && vm.live.report ? viewTrace(vm.live) : ''}` : `<p class="demo-note">${esc(t(isHotels() ? 'demo_note_h' : 'demo_note'))}</p>`}
   ${state.hotelFocus && !isHotels() ? `
   <div class="focus-note" data-key="focus-note">
     <span>${esc(t('hotel_focus_note', { h: state.hotelFocus }))}</span>
@@ -2492,6 +2583,9 @@
       render();
       Promise.all(jobs).then(() => { recheckBusy = false; render(); });
     },
+    // Hisobotdagi "Yana yuklash": operatorda davomi bor hamma operatorlardan keyingi sahifalar (har biri o'z sahifa chegarasi bilan)
+    loadMoreAll: () => { liveStatus(destList(), query()).moreIds.forEach(id => actions.opLoad(id)); },
+    traceToggle: () => { traceOpen = !traceOpen; render(); },
     opLoad: (id) => {
       if (opLoading[id]) return;
       const q = query();

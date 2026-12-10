@@ -127,11 +127,15 @@ function parseHotels(op, j, q, cityName) {
   const flights = new Map(((j.flight && j.flight.offers) || []).map(f => [f.result_id, f]));
   const out = [];
   for (const h of j.hotels || []) {
-    const room = (h.rooms || [])[0];
-    const price = Number(room ? room.package_total || h.total : h.total);
+   // Mehmonxonaning HAMMA xonalari (xona turi / ovqat) — har biri alohida paket. 2026-12-11 gacha faqat birinchi (eng arzon)
+   // xona olinardi: qolgan xona va ovqat variantlari umuman ko'rinmasdi.
+   (h.rooms || []).forEach((room, ri) => {
+    // Narx: shu xonaning package_total; birinchi xonada yo'q bo'lsa — mehmonxona jami (h.total; operator uni eng arzon xona
+    // bo'yicha beradi). Boshqa xonaga mehmonxona narxi qo'yilmaydi — narxsiz ("Narx mavjud emas").
+    const price = Number(room.package_total || (ri === 0 ? h.total : 0));
     const priced = price > 0;
     // USD da so'raladi; boshqa valyutadagi narx olinmaydi. Narx yo'q bo'lsa — qator qoladi, price null ("Narx mavjud emas")
-    if (!room || !h.name || (priced && (h.currency || room.currency) !== 'USD')) continue;
+    if (!h.name || (priced && (room.currency || h.currency) !== 'USD')) return;
     const flight = h.flight && (flights.get(h.flight.result_id) || h.flight);
     const outbound = ((flight && flight.segments) || []).filter(s => !s.is_return);
     const first = outbound[0], last = outbound[outbound.length - 1];
@@ -154,6 +158,7 @@ function parseHotels(op, j, q, cityName) {
       // Joy: javobda mehmonxona/reys mavjudligi yo'q — "joy bor" deb o'ylab topilmaydi, "so'rov bo'yicha" (operatorda tasdiqlanadi)
       price: priced ? Math.round(price * 100) / 100 : null, avail: 'req', seats: 'ok'
     });
+   });
   }
   return out;
 }
