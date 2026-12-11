@@ -178,6 +178,17 @@ function parseItems(op, j) {
     const flights = item.FlightServices || [];
     const outbound = flights[0] && flights[0].Segments ? flights[0].Segments : [];
     const first = outbound[0], last = outbound[outbound.length - 1];
+    // Tungi reys: jo'nash d, mehmonxonaga kirish d+1. Pegas Duration = mehmonxona tunlari (6), tur esa jo'nashdan qaytish
+    // reysigacha 7 tun — "7 tun" so'rovida Pegas aynan shularni qaytaradi (2026-12-11, Maldiv 20-dek: 292 tadan 292 tasi
+    // Duration=6, kirish 21, qaytish 27 — hammasi "tunlar" filtridan tushib, "paket yo'q" chiqardi). Shunda tunlar = qaytish
+    // reysi sanasi − jo'nash sanasi (faqat aynan +1 bo'lsa), mehmonxona tunlari alohida ("6+1"). Kunduzgi reysda o'zgarmaydi.
+    const back = flights[1] && flights[1].Segments && flights[1].Segments[0];
+    const depDay = first ? String(first.DepartureDateTime).slice(0, 10) : '';
+    const inDay = String(hs.CheckInDate || '').slice(0, 10);
+    const backDay = back ? String(back.DepartureDateTime).slice(0, 10) : '';
+    const hn = Number(hs.DurationInNights) || Number(item.Duration) || 0;
+    const tripNights = depDay && backDay ? Math.round((Date.parse(backDay) - Date.parse(depDay)) / 86400000) : 0;
+    const overnight = depDay && inDay && inDay > depDay && hn > 0 && tripNights === hn + 1;
     out.push({
       opId: op.id, hotelKey: String(hs.HotelId), hotel: name, stars, city,
       tour: (packages[item.PackageId] || {}).na ? String(packages[item.PackageId].na).trim() : '',
@@ -187,7 +198,7 @@ function parseItems(op, j) {
       fromCode: first && airports[first.DepartureAirportId] ? airports[first.DepartureAirportId].Code : '',
       toCode: last && airports[last.ArrivalAirportId] ? airports[last.ArrivalAirportId].Code : '',
       // Paket tunlari (Duration) va mehmonxona tunlari (DurationInNights) alohida: "6+1" paket 7 kechalik bilan birlashmasin
-      checkIn: String(hs.CheckInDate || '').slice(0, 10), nights: item.Duration || hs.DurationInNights,
+      checkIn: inDay, nights: overnight ? tripNights : item.Duration || hs.DurationInNights,
       hotelNights: hs.DurationInNights || null, tourKey: item.PackageId != null ? String(item.PackageId) : '',
       meal: mealCode(meal.Code || names[hs.MealId] || ''), mealRaw: meal.Code || names[hs.MealId] || '',
       room: [names[hs.RoomCategoryId], hs.Accommodation].filter(Boolean).join(' / '),
