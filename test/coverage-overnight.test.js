@@ -4,6 +4,7 @@
 // sanasi edi (test/coverage-funnel.test.js), bunda tungi reys oqimi ishga tushmaydi. Sonlar o'ylab topilgan.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+process.env.LIVE_MAX_PAGES = '6';        // bu testlar sahifalash mexanikasini tekshiradi (sukut qiymat — 2)
 const P = require('../js/price.js');
 
 const iso = (n) => { const d = new Date(); d.setUTCHours(0, 0, 0, 0); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -130,6 +131,19 @@ test('paket faqat 2-sahifada: olinadi; 6 sahifadan keyingisi — "Yana yuklash" 
   const more = await samo.search({ id: 'vietratour', search: op.SEARCH }, q('vn', { op: 'vietratour', page: res.next }));
   assert.ok(more.offers.some(o => o.hotel === 'NT 650'), '7-sahifadagi paket yana yuklashda keladi');
   assert.ok(op.calls.slice(before).every(c => c.beg === D(1)), 'kirish = D(0) oqimi (foydasiz) qayta so\'ralmaydi');
+});
+
+test('sukut bo\'yicha operatordan faqat 2 sahifa olinadi, davomi "Yana yuklash" bilan', async () => {
+  const TR = { inc: '3', title: 'Турция', towns: [] };
+  const rows = fill(450, i => ({ state: '3', townKey: '31', town: 'Кемер', hotel: 'H ' + i, hotelKey: 5000 + i, dep: D(0), depTime: '07:30', checkIn: D(0), spo: 1, price: 500 + i }));
+  const op = fakeSamo({ states: [TR], rows });
+  delete process.env.LIVE_MAX_PAGES;
+  const samo = loadSamo(op.fetchImpl);
+  process.env.LIVE_MAX_PAGES = '6';
+  const res = await samo.search({ id: 'easybooking', search: op.SEARCH }, q('tr'));
+  assert.deepEqual(op.calls.map(c => c.p), [1, 2]);
+  assert.equal(res.offers.length, 200);
+  assert.equal(res.more, true);
 });
 
 test('bir davlatda ikki kurort va operator davlatni ikki yozuvga bo\'lgan: hammasi so\'raladi, faqat birinchisi emas', async () => {

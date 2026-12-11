@@ -385,7 +385,8 @@ function parseRows(op, js) {
 // Turkiyada bitta kunga 40+ sahifa (Easybooking 3200+ paket) — hammasini bitta qidiruvda olish 3–4 daqiqa. Shuning uchun:
 // birinchi qidiruvda tanlangan kunning eng arzon LIVE_MAX_PAGES sahifasi (parallel, PAGE_BATCH tadan), qolgani —
 // so'ralganda (q.page: shu sahifadan boshlab yana LIVE_MORE_PAGES sahifa; sayt: "Operatordan yana yuklash").
-const MAX_PAGES = Math.max(1, Math.min(20, Number(process.env.LIVE_MAX_PAGES) || 6));
+// Sukut 2: saytda ustunda 15 paket ko'rsatiladi, 6 sahifa esa soatlik so'rov limitini va CAPTCHA'ni tez yaqinlashtirardi.
+const MAX_PAGES = Math.max(1, Math.min(20, Number(process.env.LIVE_MAX_PAGES) || 2));
 const MORE_PAGES = Math.max(1, Math.min(20, Number(process.env.LIVE_MORE_PAGES) || 6));
 const PAGE_BATCH = 3;                 // bitta operatorga bir vaqtda ko'pi bilan shuncha sahifa so'rovi
 const BIG_PAGE = 500;                 // sahifasi shundan katta bo'lsa (FS Travel) — bir martada bitta sahifa

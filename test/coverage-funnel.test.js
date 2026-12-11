@@ -3,6 +3,7 @@
 // Bu testlar LOKAL namunalar bilan (soxta operator) — jonli operator kabineti bilan tasdiq emas.
 // Kompas Langkavi summalari (PROMO 1 335 / BLOCK 1 395 USD) — tarixiy namuna, faqat testda.
 const test = require('node:test');
+process.env.LIVE_MAX_PAGES = '6';        // bu testlar sahifalash mexanikasini tekshiradi (sukut qiymat — 2)
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
