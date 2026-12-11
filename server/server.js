@@ -343,6 +343,8 @@ const live = require('./live').createLive({ sendJson, clientIp, budget: liveBudg
   lastGoodFile: path.join(path.dirname(DB_FILE), 'live-last-good.db'),
   dbFreshMs: Math.max(0, Number(process.env.LIVE_DB_FRESH_MS) || 3600000),
   prefetch: prefetchOn ? (prefetchCountries.length ? { countries: prefetchCountries } : {}) : null,
+  // Operator × yo'nalish matritsasi (owner panel) — data/operator-coverage.json
+  coverage: require('./live/coverage').createCoverage({ file: path.join(path.dirname(DB_FILE), 'operator-coverage.json') }),
   extraOperators: () => (operatorLinks ? operatorLinks.extraOperators() : []) });
 // Tur firmalarning o'z operator kabinetlari (login + shifrlangan parol). Kalit: OPERATOR_SECRET_KEY yoki data/operator-secret.key
 try {

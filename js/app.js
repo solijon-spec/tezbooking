@@ -34,7 +34,7 @@
   const BOARD_PAGE = 50;                               // "Operatorlar bo'yicha": ustunda dastlab nechta paket
   const NEAR_LIMIT = 12;                               // "Yaqin sanalar" bo'limida nechta paket
   // Qidiruv yoki filtr o'zgarsa — turlar ro'yxati yana boshidan (birinchi sahifa) ko'rsatiladi
-  const LIST_KEYS = ['tab', 'dests', 'date', 'dateTo', 'nights', 'city', 'from', 'adults', 'childAges', 'rooms', 'ops', 'stars', 'meals', 'cities',
+  const LIST_KEYS = ['tab', 'dests', 'date', 'dateTo', 'flexDays', 'flexNights', 'nights', 'city', 'from', 'adults', 'childAges', 'rooms', 'ops', 'stars', 'meals', 'cities',
     'onlyAvail', 'showSold', 'instant', 'withTicket', 'gdsOnly', 'noGds', 'maxPrice', 'hotelQuery', 'sort', 'groupBy'];
   const ALL_IDS = D.COUNTRIES.map(c => c.id);
   const today = dt.localToday();
@@ -92,6 +92,9 @@
     // Jo'nash oralig'i oxiri ('' — faqat tanlangan kun). Masalan 18–25-dek: 19-dek jo'naydigan paket ham asosiy natijada.
     // Qaytish sanasi oraliq oxiri emas (u — jo'nash + tunlar).
     dateTo: '',
+    // Moslashuvchan qidiruv (ixtiyoriy, sukutda o'chiq): jo'nash ±flexDays kun, tunlar ±flexNights. Aniq qidiruv avval;
+    // muqobil sanalar/tunlar alohida bo'limda ("Muqobil sanalar va tunlar"), aniq natijaga aralashmaydi.
+    flexDays: 0, flexNights: 0,
     city: '',                    // qidiruvdagi shahar (js/cities.js id'si), '' — butun davlat
     adults: 2, childAges: [], rooms: 1,
     ops: {}, stars: {}, meals: {}, cities: {},   // filtrlar: false = o'chirilgan
@@ -430,6 +433,22 @@
   const keepTo = (iso) => (state.dateTo && state.dateTo > iso && state.dateTo <= dt.addDays(iso, RANGE_MAX_DAYS - 1) ? state.dateTo : '');
   const query = () => ({ from: state.from, nights: state.nights, adults: state.adults, childAges: state.childAges, rooms: state.rooms, noFlight: isHotels(),
     hotel: isHotels() ? '' : state.hotelFocus, city: activeCity() ? activeCity().id : '', dateTo: rangeTo() });
+  // Moslashuvchan qidiruv so'rovi: { q, date } yoki null (o'chiq, mehmonxona bo'limi yoki oraliq qidiruvi).
+  // Sana oynasi: date-k .. date+k (ertadan oldin emas, ko'pi bilan 14 kun — server chegarasi); tunlar: N-m .. N+m (ko'pi bilan 7 qiymat).
+  const FLEX_DAYS = [0, 1, 3, 7], FLEX_NIGHTS = [0, 1, 2, 3];
+  function flexQuery() {
+    const k = FLEX_DAYS.indexOf(+state.flexDays) > 0 ? +state.flexDays : 0;
+    const m = FLEX_NIGHTS.indexOf(+state.flexNights) > 0 ? +state.flexNights : 0;
+    if ((!k && !m) || isHotels() || rangeTo()) return null;
+    const q = query();
+    const tomorrow = dt.addDays(today, 1);
+    let from = dt.addDays(state.date, -k);
+    if (from < tomorrow) from = tomorrow;
+    let to = dt.addDays(state.date, k);
+    if (to > dt.addDays(from, RANGE_MAX_DAYS - 1)) to = dt.addDays(from, RANGE_MAX_DAYS - 1);
+    const nMin = Math.max(1, state.nights - m), nMax = Math.min(30, state.nights + m, nMin + 6);
+    return { date: from, q: Object.assign({}, q, { nights: nMin, nightsTo: nMax > nMin ? nMax : 0, dateTo: to > from ? to : '', flex: k + ':' + m }) };
+  }
   // Mehmonxona nomi mosligi (serverdagi hotel-match.js bilan bir xil qoida): muhim so'zlarning har biri nomda so'z boshi sifatida
   const HOTEL_GENERIC = ['hotel', 'hotels', 'otel', 'отель', 'resort', 'resorts', 'spa', 'the', 'and', 'by'];
   const hotelWords = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
@@ -592,6 +611,12 @@
   const livePending = {};          // sig -> true (so'rov ketgan)
   const LIVE_REFRESH_MS = 5 * 60000; // jonli natija shuncha vaqtdan keyin yangisi so'raladi (server ham shu davrda yangilaydi)
   const liveChecked = {};          // sig -> oxirgi yangilash tekshiruvi vaqti
+  // sig -> oxirgi yuborilgan so'rov raqami: eski so'rovning kech kelgan javobi yangisining ustiga yozilmaydi
+  const liveSeq = {};
+  // sig -> eskirgan (aged) natija necha marta qayta so'raldi. 2026-12-10: bazadagi 13:01 natijasi berilib, fondagi yangisi
+  // 5 daqiqa so'ralmasdi — sayt eski natijada qolardi. Endi ~65 s dan keyin qayta so'raladi (ko'pi bilan AGED_TRIES marta).
+  const liveAgedTries = {};
+  const AGED_RETRY_MS = 65000, AGED_TRIES = 3;
   const liveRequests = new Set();
   let refreshing = false;
   let initialLiveFetchDone = false;
@@ -655,7 +680,7 @@
       setTimeout(render, 61000);
     }).then(() => { sigs.forEach(s => { delete liveFPending[s]; }); render(); }));
   }
-  const LIVE_NOROUTE = { no_country: 1, no_departure: 1, no_city: 1, no_hotel: 1, no_page: 1 };
+  const LIVE_NOROUTE = { no_country: 1, no_departure: 1, no_city: 1, no_hotel: 1, no_page: 1, no_mapping: 1 };
   // Operator holati turi (sayt hisoboti va "Qidiruv tafsiloti")
   function liveKindOf(o) {
     if (o.status === 'pending') return 'pending';          // hali javob bermoqda (alohida yuklanmoqda)
@@ -829,12 +854,16 @@
       const failedIds = have ? have.ops.filter(o => o.status === 'error' || o.status === 'busy').map(o => o.id) : [];
       const ageStale = have && !have.partial && Date.now() - (have.srvAt || have.at) > LIVE_REFRESH_MS + 20000;
       const failedRetryDue = !ageStale && have && !have.partial && failedIds.length > 0 && Date.now() - have.at > 75000;
-      const stale = (ageStale || failedRetryDue) && !(Date.now() - (liveChecked[sig] || 0) < 60000);
+      const agedDue = have && !have.partial && have.aged && Date.now() - have.at > AGED_RETRY_MS && (liveAgedTries[sig] || 0) < AGED_TRIES;
+      const stale = (ageStale || failedRetryDue || agedDue) && !(Date.now() - (liveChecked[sig] || 0) < 60000);
       if ((have && !have.partial && !stale) || livePending[sig] || (!fresh && !stale && liveFailed[sig] && Date.now() - liveFailed[sig].at < 60000)) return;
       if (stale) {
         liveChecked[sig] = Date.now();
-        days.forEach(d => D.live.clear(c, q, d));
+        if (agedDue) liveAgedTries[sig] = (liveAgedTries[sig] || 0) + 1;
+        // Eski natija yangisi kelguncha ekranda qoladi (o'z vaqti "HH:MM da olindi" bilan) — bo'sh ekran ko'rsatilmaydi
+        if (!agedDue) days.forEach(d => D.live.clear(c, q, d));
       }
+      if (fresh) delete liveAgedTries[sig];
       if (fresh || stale) delete liveFailed[sig];
       const sigs = days.map(d => D.live.sig(c, q, d)).filter(s => !livePending[s]);
       sigs.forEach(s => { livePending[s] = true; delete liveFailed[s]; });
@@ -845,14 +874,17 @@
       if (q.dateTo) params.set('dateTo', q.dateTo);                 // jo'nash oralig'i (operatorlar o'zida shu oraliq bo'yicha)
       if (fresh || stale) params.set('fresh', '1');
       const base = state.date;
+      const seq = liveSeq[sig] = (liveSeq[sig] || 0) + 1;
       requests.push(trackLiveRequest(sync.request('/api/live/' + (hotelsOnly ? 'hotels' : 'tours') + '?' + params, {}, 60000).then(data => {
+        if (liveSeq[sig] !== seq) return;           // shu qidiruvga keyinroq yangi so'rov ketgan — eski javob yozilmaydi
+        if (data.aged) setTimeout(render, AGED_RETRY_MS + 1000);   // fondagi yangi natija uchun qayta so'rash (agedDue)
         days.forEach(d => {
           if (D.live.entry(c, q, d) && d !== base) return;
           // Qo'shni kunlar — faqat eng arzonlari (server tanlangan kunni to'liq, qolganlarini 1-sahifa bilan oladi)
           D.live.set(c, q, d, { searchId: d === base ? data.searchId : undefined, operators: d === base ? data.operators : (data.operators || []).map(x => Object.assign({}, x, { more: false })),
             // Paketlar sanasi bo'yicha kesilmaydi: tanlangan kun/oraliqqa tushmaganlari (masalan 17-dek kechqurun uchib,
             // 18-dek mehmonxonaga kiradigan) "Yaqin sanalar" bo'limida ko'rsatiladi (computeTours, P.inDepartureRange)
-            offers: d === base ? (data.offers || []) : (data.offers || []).filter(o => P.dayOf(o) === d), partial: d !== base && !hotelsOnly,
+            offers: d === base ? (data.offers || []) : (data.offers || []).filter(o => P.dayOf(o) === d), partial: d !== base && !hotelsOnly, aged: !!data.aged,
             at: typeof data.age === 'number' ? Date.now() - data.age : data.at });
         });
         // Server sekin operatorlarni kutmasdan tayyor natijani berdi ("pending") — ular alohida yuklanadi
@@ -863,7 +895,44 @@
         setTimeout(render, 61000);
       }).then(() => { sigs.forEach(s => { delete livePending[s]; }); render(); })));
     });
+    // Yangi qidiruv: moslashuvchan so'rov aniq natija kelgach (keyingi chizishda) ketadi — u ham yangi (fresh=1) bo'lsin
+    if (fresh) flexFreshRound = new Set();
+    fetchFlex(fresh, requests);
     return Promise.all(requests);
+  }
+  let flexFreshRound = null;   // yangi qidiruvdan keyin fresh=1 bilan so'ralgan moslashuvchan so'rovlar (sig)
+  // Moslashuvchan qidiruv: faqat yoqilgan bo'lsa va shu davlatning ANIQ natijasi kelgandan keyin (aniq qidiruv avval).
+  // Har davlatga bitta so'rov (sana oynasi + tunlar oralig'i); xato bo'lsa 1 daqiqa qayta so'ralmaydi.
+  function fetchFlex(fresh, requests) {
+    const f = flexQuery();
+    if (!f) return;
+    const q = query();
+    const dests = destList();
+    const ready = dests.filter(c => D.live.entry(c, q, state.date));
+    if (!ready.length) return;                                       // aniq natija hali yo'q
+    ready.forEach(c => {
+      const sig = D.live.sig(c, f.q, f.date);
+      // Yangi qidiruvdan keyingi birinchi moslashuvchan so'rov — har davlat uchun bir marta fresh=1
+      // (eski so'rov hali ketayotgan bo'lsa — u tugagach keyingi chizishda yangisi ketadi)
+      const forceThis = !livePending[sig] && (fresh || !!(flexFreshRound && !flexFreshRound.has(sig)));
+      if (forceThis && flexFreshRound) flexFreshRound.add(sig);
+      if (forceThis) { D.live.clear(c, f.q, f.date); delete liveFailed[sig]; }
+      if (D.live.entry(c, f.q, f.date) || livePending[sig] || (liveFailed[sig] && Date.now() - liveFailed[sig].at < 60000)) return;
+      livePending[sig] = true;
+      const params = new URLSearchParams({ country: c, date: f.date, window: 0, nights: f.q.nights, adults: f.q.adults, children: f.q.childAges.join(','), from: f.q.from });
+      if (f.q.dateTo) params.set('dateTo', f.q.dateTo);
+      if (f.q.nightsTo) params.set('nightsTo', f.q.nightsTo);
+      if (f.q.hotel) params.set('hotel', f.q.hotel);
+      if (f.q.city && (cityById(f.q.city) || {}).country === c) params.set('city', f.q.city);
+      if (forceThis) params.set('fresh', '1');
+      const seq = liveSeq[sig] = (liveSeq[sig] || 0) + 1;
+      requests.push(trackLiveRequest(sync.request('/api/live/tours?' + params, {}, 60000).then(data => {
+        if (liveSeq[sig] !== seq) return;
+        D.live.set(c, f.q, f.date, { operators: data.operators, offers: data.offers || [], partial: false, aged: !!data.aged,
+          at: typeof data.age === 'number' ? Date.now() - data.age : data.at });
+      }).catch(err => { liveFailed[sig] = { at: Date.now(), error: err.message || 'error' }; })
+        .then(() => { delete livePending[sig]; render(); })));
+    });
   }
 
   // Sekin operator (server "pending" — boshqalar tayyor bo'lib, u hali javob bermoqda): faqat shu operator alohida so'raladi.
@@ -915,6 +984,23 @@
     const rowsAll = hotelsAll.map(h => ({ h, offers: D.offersFor(h, q, state.date) }));
     const rows = rowsAll.map(r => ({ h: r.h, offers: r.offers.filter(inMain) }));
     const nearRows = rowsAll.map(r => ({ h: r.h, offers: r.offers.filter(o => !inMain(o)) })).filter(r => r.offers.length);
+    // Moslashuvchan qidiruv natijasi: aniq mos (tanlangan kun/oraliq VA tunlar) bo'lmaganlari — muqobil bo'limga, aniq natijaga emas.
+    // Aniq mos kelgan paket aniq qidiruvda ham bor — takrorlanmaydi.
+    const flex = liveMode ? flexQuery() : null;
+    let flexCount = 0;
+    if (flex) {
+      const exactKeys = new Set();
+      rowsAll.forEach(r => r.offers.forEach(o => exactKeys.add(o.key)));
+      const byHotel = new Map(nearRows.map(r => [r.h.id, r]));
+      D.live.hotels(dests, flex.q, flex.date).forEach(h => {
+        const alt = D.offersFor(h, flex.q, flex.date).filter(o => !exactKeys.has(o.key) && !(inMain(o) && Number(o.nights) === q.nights));
+        if (!alt.length) return;
+        flexCount += alt.length;
+        const row = byHotel.get(h.id);
+        if (row) row.offers = row.offers.concat(alt.filter(o => !row.offers.some(x => x.key === o.key)));
+        else { const r = { h, offers: alt }; nearRows.push(r); byHotel.set(h.id, r); }
+      });
+    }
     const selectedCity = activeCity();
     const cityMatcher = !liveMode && selectedCity && window.TB_CITIES
       ? window.TB_CITIES.cityMatcher(selectedCity.id, selectedCity.country) : null;
@@ -1051,7 +1137,9 @@
     const nearAll = [];
     nearRows.forEach(r => { if (hotelVisible(r.h)) r.offers.forEach(o => { if (passOffer(o, cap)) nearAll.push({ h: r.h, o }); }); });
     nearAll.sort((a, b) => String(P.dayOf(a.o)).localeCompare(String(P.dayOf(b.o))) || tRank(a) - tRank(b) || a.o.price - b.o.price);
-    const nearby = nearAll.slice(0, NEAR_LIMIT).map(x => Object.assign(tourCard(x), { day: wd(P.dayOf(x.o)) + ', ' + fmtDay(P.dayOf(x.o)) }));
+    // Tunlar soni so'ralgandan farq qilsa — sarlavhada ko'rsatiladi (muqobil tunlar)
+    const nearby = nearAll.slice(0, NEAR_LIMIT).map(x => Object.assign(tourCard(x), { day: wd(P.dayOf(x.o)) + ', ' + fmtDay(P.dayOf(x.o))
+      + (x.o.nights && Number(x.o.nights) !== state.nights ? ' · ' + t('nights_n', { n: x.o.nights }) : '') }));
 
     // "Operatorlar bo'yicha" (taxta): har operator — alohida ustun; ichida shu filtr bo'yicha uning barcha paketlari,
     // operator saytidagidek eng arzonidan qimmatiga. Ustunlar — sotiladigan eng arzon paketi bo'yicha.
@@ -1291,7 +1379,7 @@
     return {
       my, dests, multi, destChips, allDestsOn: dests.length === my.length,
       regions, hot, days, ops, cityChecks, hotelChoices, capMin, capMax, cap, active, hotels, tours, tourTotal: allTours.length, board, detail,
-      nearby, nearTotal: nearAll.length,
+      nearby, nearTotal: nearAll.length, flexOn: !!flex, flexCount,
       // "Chipta narxi ko'rsatilgan" filtri — faqat natijalarda chipta narxi bor takliflar bo'lsa (operatorlar odatda bermaydi)
       hasTickets: rows.some(r => r.offers.some(o => o.ticket && o.ticket.price > 0)),
       // Sukut bo'yicha GDS paketlar yashirin: natija bo'sh bo'lsa-yu GDS paketlar topilgan bo'lsa — buni ochiq aytamiz
@@ -1546,6 +1634,18 @@
           .map(n => `<option value="${n}"${n === state.nights ? ' selected' : ''}>${esc(t('nights_n', { n }))}</option>`).join('')}
       </select>
     </div>
+    ${hOnly ? '' : `
+    <div class="field f-flex" data-key="flex">
+      <label for="f-flex" class="label">${esc(t('f_flex'))}</label>
+      <div class="f-flex-pair">
+        <select id="f-flex" class="input" data-change="flexDays" aria-label="${esc(t('f_flex_days'))}"${rangeTo() ? ' disabled' : ''}>
+          ${FLEX_DAYS.map(k => `<option value="${k}"${k === +state.flexDays ? ' selected' : ''}>${esc(k ? t('flex_days_n', { n: k }) : t('flex_exact'))}</option>`).join('')}
+        </select>
+        <select class="input" data-change="flexNights" aria-label="${esc(t('f_flex_nights'))}"${rangeTo() ? ' disabled' : ''}>
+          ${FLEX_NIGHTS.map(m => `<option value="${m}"${m === +state.flexNights ? ' selected' : ''}>${esc(m ? t('flex_nights_n', { n: m }) : t('flex_nights_exact'))}</option>`).join('')}
+        </select>
+      </div>
+    </div>`}
     ${viewGuests()}
     <button type="button" class="btn btn-accent search-btn" data-action="searchNow">${I.search} ${esc(t(hOnly ? 'search_btn_h' : 'search_btn'))}</button>
   </div>
@@ -2162,8 +2262,8 @@
   </div>`}
   ${vm.nearby && vm.nearby.length ? `
   <div class="near-dates" data-key="near-dates">
-    <h3 class="near-title">${esc(t('near_title'))}</h3>
-    <p class="small muted">${esc(t(state.dateTo ? 'near_text_range' : 'near_text', { n: vm.nearTotal }))}</p>
+    <h3 class="near-title">${esc(t(vm.flexOn ? 'flex_title' : 'near_title'))}</h3>
+    <p class="small muted">${esc(vm.flexOn ? t('flex_text', { n: vm.nearTotal }) : t(state.dateTo ? 'near_text_range' : 'near_text', { n: vm.nearTotal }))}</p>
     ${vm.nearby.map(x => `<p class="near-day small bold">${esc(x.day)}</p>` + viewTour(x)).join('')}
   </div>` : ''}
 </section>`;
@@ -2728,6 +2828,8 @@
   const changes = {
     from: (el) => setState({ from: el.value, maxPrice: null, open: {} }),
     nights: (el) => setState({ nights: +el.value, maxPrice: null, open: {} }),
+    flexDays: (el) => setState({ flexDays: FLEX_DAYS.indexOf(+el.value) >= 0 ? +el.value : 0, open: {} }),
+    flexNights: (el) => setState({ flexNights: FLEX_NIGHTS.indexOf(+el.value) >= 0 ? +el.value : 0, open: {} }),
     // Qidiruvdagi shahar: tanlangan shahar davlati qidiruvda bo'lmasa — shu davlat tanlanadi
     searchCity: (el) => {
       const c = cityById(el.value);

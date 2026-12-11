@@ -118,6 +118,9 @@ legend { padding: 0; margin-bottom: 8px; font-weight: 700; font-size: 14px; }
 .field { display: flex; flex-direction: column; gap: 6px; flex: 1 1 150px; }
 .field.f-date { flex-basis: 170px; }
 .field.f-nights { flex-basis: 120px; }
+.field.f-flex { flex-basis: 230px; }
+.f-flex-pair { display: flex; gap: 6px; }
+.f-flex-pair select { flex: 1 1 0; min-width: 0; }
 .field.f-guests { flex: 3 1 540px; }
 .input { height: 48px; border: 1px solid var(--line-strong); border-radius: 10px; padding: 0 12px; font-size: 15px; background: #fff; color: var(--navy); width: 100%; }
 .input-sm { height: var(--tap); font-size: 14px; }

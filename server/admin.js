@@ -38,6 +38,7 @@
  *   POST /api/admin/agencies/operators/disconnect   { id, operatorId }
  *
  *   Operatorlarni sinash (server/live/tester.js):
+ *   GET  /api/admin/live-coverage                   operator × yo'nalish matritsasi (haqiqiy qidiruvlardan)
  *   GET  /api/admin/live-test                       joriy ish va oxirgi natijalar
  *   POST /api/admin/live-test                       { items: [{ op, country, date, nights, adults, ... }] }  1 ta — yakka, ko'p — navbat bilan
  *
@@ -243,6 +244,11 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
         const id = String(url.searchParams.get('id') || '').replace(/[^a-f0-9+]/g, '').slice(0, 40);
         const limit = Number(url.searchParams.get('limit')) || 50;
         return sendJson(res, 200, { searches: live && live.searchLog ? live.searchLog({ limit, id: id ? id.split('+')[0] : undefined }) : [] });
+      }
+      // Operator × yo'nalish matritsasi: har katakda oxirgi haqiqiy holat, muvaffaqiyat/xato, paketlar, vaqt (mediana, P95), ulush
+      if (route === '/live-coverage') {
+        const m = live && live.coverageMatrix ? live.coverageMatrix() : null;
+        return m ? sendJson(res, 200, m) : sendJson(res, 503, { error: 'coverage_disabled' });
       }
       // Operatorlarni sinash: joriy ish (yakka / navbat bilan) va oxirgi natijalar
       if (route === '/live-test') {

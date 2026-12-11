@@ -440,7 +440,7 @@ ${viewBot(s.bot)}
     if (state.opsError) return `<section class="card tbx-table-card"><p class="tbx-error">${esc(state.opsError)}</p></section>`;
     const list = state.ops;
     if (!list) return '<section class="card tbx-table-card"><p class="muted">Yuklanmoqda…</p></section>';
-    return viewTester(list) + viewSearchLog(list) + viewPrefetch(list) + viewBudget(list) + `
+    return viewCoverage() + viewTester(list) + viewSearchLog(list) + viewPrefetch(list) + viewBudget(list) + `
 <section class="card tbx-table-card" aria-labelledby="h-opnew">
   <h1 id="h-opnew" class="h2">Yangi operator qo'shish</h1>
   <p class="hint">Operatorning agentlik kabineti manzilini kiriting. <b>SAMO-Tour</b> saytlari (manzilida odatda <code>search_tour</code> yoki <code>cl_refer</code> bo'ladi)
@@ -487,7 +487,24 @@ ${viewBot(s.bot)}
     auth: ['off', 'Login kerak'], manual: ['off', 'Qo\'lda tekshirish kerak (CAPTCHA)'], rejected: ['off', 'Operator so\'rovni rad etdi'],
     busy: ['wait', 'Limit / band'], blocked: ['off', 'Manba bloklandi (operator manzili o\'zgargan)']
   };
+  // Standart holat kodlari (jurnal va hisobotlar uchun bir xil nom)
+  const CODE = { ok: 'SUCCESS', empty: 'NO_RESULTS', no_route: 'NO_ROUTE', stale: 'STALE', timeout: 'OPERATOR_TIMEOUT', no_answer: 'OPERATOR_ERROR',
+    queue_timeout: 'QUEUE_TIMEOUT', down: 'OPERATOR_TIMEOUT · PAUSED', auth: 'AUTH_REQUIRED', manual: 'CAPTCHA_REQUIRED', rejected: 'REJECTED',
+    busy: 'RATE_LIMITED', blocked: 'SOURCE_BLOCKED' };
+  const codeNote = (o) => CODE[o.outcome] ? `<span class="hint tbx-sub"><code>${CODE[o.outcome]}</code></span>` : '';
   const DROP = { unreadable: 'o\'qilmadi', dup: 'takror', date: 'sana', nights: 'tunlar', hotel: 'mehmonxona', city: 'kurort' };
+  // "Qisman natija" — keyingi sahifalar nega olinmadi (server: stoppedBy)
+  const STOP = { verification_required: 'keyingi sahifada CAPTCHA — qo\'lda tekshirish kerak', timeout: 'keyingi sahifa vaqtida kelmadi',
+    deadline: 'vaqt chegarasi tugadi', empty_page: 'operator bo\'sh sahifa qaytardi', throttled: 'so\'rov limiti tugadi', error: 'keyingi sahifada operator xatosi' };
+  // Xato tafsiloti: qaysi bosqichda (sahifa/ro'yxatlar yoki narx sahifalari), operator HTTP holati, tarmoq kodi
+  const PHASE = { meta: 'sahifa va ro\'yxatlarni ochishda', search: 'narx sahifalarida' };
+  const detailNote = (o) => {
+    const d = o.detail;
+    if (!d) return '';
+    const parts = [d.phase ? PHASE[d.phase] || d.phase : '', d.phaseMs != null ? sec1(d.phaseMs) + ' dan keyin' : '', d.http ? 'HTTP ' + d.http : '', d.code || ''].filter(Boolean);
+    return parts.length ? `<span class="hint tbx-sub">${esc(parts.join(' · '))}</span>` : '';
+  };
+  const partialNote = (o) => o.incomplete ? `<span class="hint tbx-sub">Qisman natija${o.stoppedBy ? ': ' + esc(STOP[o.stoppedBy] || o.stoppedBy) : ''}</span>` : '';
   const sec1 = (ms) => (ms == null ? '—' : (ms / 1000).toFixed(1) + ' s');
   // Navbatda kutgan va operatorni kutgan vaqt (bazadan berilganida yo'q)
   const waitSplit = (o) => (o.queueMs != null ? `<span class="hint tbx-sub">navbat ${sec1(o.queueMs)} · operator ${sec1(o.opMs)}${o.sent === false ? ' · so\'ralmadi' : ''}</span>` : '');
@@ -530,7 +547,7 @@ ${viewBot(s.bot)}
       <td data-th="Qidiruv"><code>${esc(r.searchId)}</code><span class="hint tbx-sub">${esc(stamp(r.at).slice(11))}</span></td>
       <td data-th="Operator"><b>${esc(name(x.op))}</b></td>
       <td data-th="Yuborildi">${esc(sent)}</td>
-      <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span>${r.incomplete ? '<span class="hint tbx-sub">Qisman natija</span>' : ''}${r.error && ['timeout', 'manual', 'queue_timeout', 'down'].indexOf(r.outcome) < 0 ? `<span class="hint tbx-sub">${esc(r.error)}</span>` : ''}<span class="hint tbx-sub">${esc(src)}</span></td>
+      <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span>${codeNote(r)}${partialNote(r)}${detailNote(r)}${r.error && ['timeout', 'manual', 'queue_timeout', 'down'].indexOf(r.outcome) < 0 ? `<span class="hint tbx-sub">${esc(r.error)}</span>` : ''}<span class="hint tbx-sub">${esc(src)}</span></td>
       <td data-th="Kutish" class="num">navbat ${sec1(r.queueMs)}<span class="hint tbx-sub">operator ${sec1(r.opMs)}</span>${r.overSiteWait ? `<span class="hint tbx-sub">umumiy qidiruv chegarasidan (${sec1(r.siteWaitMs)}) uzun</span>` : ''}</td>
       <td data-th="Hisob" class="num">${esc(funnel)}${drop ? `<span class="hint tbx-sub">tushdi: ${esc(drop)}</span>` : ''}</td>
       <td data-th="Taqqoslash"><span class="hint">${esc(saved)}</span><span class="hint tbx-sub">${gen}</span></td>
@@ -581,6 +598,44 @@ ${viewBot(s.bot)}
   ${rows ? `<div class="tbx-scroll"><table class="tbx-table"><thead><tr><th>Qidiruv ID</th><th>Operator</th><th>Yuborildi</th><th>Holat</th><th class="num">Kutish</th><th class="num">Hisob</th><th>Taqqoslash</th><th>Namuna (operator summasi)</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
 </section>`;
   }
+  // ---------- Operator × yo'nalish matritsasi: faqat haqiqiy qidiruvlardan (sayt, bot, fon, rejali yig'ish, sinov) ----------
+  const COV = {
+    SUCCESS: ['ok', 'Paket bor'], NO_RESULTS: ['wait', 'Paket yo\'q'], UNSUPPORTED: ['past', 'Yo\'nalish yo\'q'], DEPARTURE_UNSUPPORTED: ['past', 'Jo\'nash shahri yo\'q'],
+    MAPPING_MISSING: ['wait', 'Moslama yo\'q'], QUEUE_TIMEOUT: ['wait', 'Navbatda qoldi'], OPERATOR_TIMEOUT: ['off', 'Javob bermadi'],
+    AUTH_REQUIRED: ['off', 'Ruxsat/login kerak'], CAPTCHA_REQUIRED: ['off', 'CAPTCHA'], SOURCE_BLOCKED: ['off', 'Manba bloklangan'],
+    RATE_LIMITED: ['wait', 'Limit'], REJECTED: ['off', 'Rad etdi'], OPERATOR_ERROR: ['off', 'Operator xatosi'], NOT_TESTED: ['past', 'Sinalmagan']
+  };
+  function covCell(opId, cc, c) {
+    const st = COV[c.code] || ['past', c.code];
+    const l = c.last || {};
+    const tip = [c.code, l.at ? 'oxirgi: ' + stamp(l.at) + (l.sent === false ? ' (so\'ralmadi)' : '') : '', l.reason ? 'sabab: ' + l.reason : '',
+      c.lastOk ? 'oxirgi muvaffaqiyat: ' + stamp(c.lastOk.at) + ', ' + c.lastOk.count + ' ta' + (c.lastOk.partial ? ' (qisman)' : '') : '',
+      c.lastFail ? 'oxirgi xato: ' + stamp(c.lastFail.at) + ' ' + c.lastFail.code + (c.lastFail.reason ? ' (' + c.lastFail.reason + ')' : '') : '',
+      c.runs ? `muvaffaqiyat: ${c.successRate}% (${c.runs} ta so'rov)` : '', c.medianMs != null ? 'vaqt: mediana ' + sec1(c.medianMs) + ', P95 ' + sec1(c.p95Ms) : '',
+      c.queueTimeouts ? 'navbatda qolgan: ' + c.queueTimeouts + ' marta' : ''].filter(Boolean).join('\n');
+    const sub = c.code === 'NOT_TESTED' ? '' : [l.count ? l.count + ' ta' : '', c.medianMs != null ? sec1(c.medianMs) : '', c.runs ? c.successRate + '%' : ''].filter(Boolean).join(' · ');
+    return `<td data-th="${esc(cc.toUpperCase())}" title="${esc(tip)}"><button type="button" class="btn btn-sm tbx-cov" data-do="covTest" data-id="${esc(opId)}" data-cc="${esc(cc)}" ${ltRunning() ? 'disabled' : ''}
+      aria-label="${esc(opId + ' ' + cc.toUpperCase() + ': ' + st[1] + '. Yakka test')}"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span></button>${sub ? `<span class="hint tbx-sub">${esc(sub)}</span>` : ''}</td>`;
+  }
+  function viewCoverage() {
+    const m = state.coverage;
+    if (!m || !m.rows || !m.rows.length) return '';
+    const label = (cc) => (COUNTRY_OPTS.find(([v]) => v === cc) || [cc, cc.toUpperCase()])[1];
+    return `
+<section class="card tbx-table-card" aria-labelledby="h-cov">
+  <h1 id="h-cov" class="h2">Operator × yo'nalish</h1>
+  <p class="hint">Har katakda — shu operator va davlat bo'yicha oxirgi <b>haqiqiy</b> qidiruv natijasi (sayt, bot, fon yangilash, rejali yig'ish, sinov).
+    Bazadan berilgan javoblar hisoblanmaydi, soxta ma'lumot yo'q. «Sinalmagan» — hali so'ralmagan. Foiz — operator javob bergan so'rovlar ulushi
+    («yo'nalish yo'q» xato emas; xato «paket yo'q» deb sanalmaydi). Tafsilot — katak ustida turing. Katakni bosish — shu yo'nalishda yakka test
+    (sana, tunlar va mehmonlar «Operatorlarni sinash» formasidan).</p>
+  <div class="tbx-scroll"><table class="tbx-table tbx-cov-table">
+    <thead><tr><th>Operator</th>${m.countries.map(cc => `<th>${esc(label(cc))}</th>`).join('')}</tr></thead>
+    <tbody>${m.rows.map(r => `<tr><td data-th="Operator"><b>${esc(r.name)}</b></td>${m.countries.map(cc => covCell(r.id, cc, r.cells[cc] || { code: 'NOT_TESTED' })).join('')}</tr>`).join('')}</tbody>
+  </table></div>
+  <p class="hint">Yangilangan: ${esc(stamp(m.at))}</p>
+</section>`;
+  }
+
   // Sinov elementi: umumiy mezonlar + shu operatorning yo'nalishi
   function ltItem(id) {
     const f = ltForm();
@@ -619,7 +674,7 @@ ${viewBot(s.bot)}
       return `<tr>
         ${i === 0 ? `<td data-th="Qidiruv" rowspan="${e.operators.length}"><code>${esc(e.id)}</code><span class="hint tbx-sub">${esc(stamp(e.at).slice(11))} · ${esc(e.scope)}</span><span class="hint tbx-sub">${esc(sentTxt(e.sent))}</span></td>` : ''}
         <td data-th="Operator"><b>${esc(name(o.id))}</b></td>
-        <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span>${o.incomplete ? '<span class="hint tbx-sub">Qisman natija</span>' : ''}${o.error && o.outcome !== 'timeout' ? `<span class="hint tbx-sub">${esc(o.error)}</span>` : ''}</td>
+        <td data-th="Holat"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span>${codeNote(o)}${partialNote(o)}${detailNote(o)}${o.error && o.outcome !== 'timeout' ? `<span class="hint tbx-sub">${esc(o.error)}</span>` : ''}</td>
         <td data-th="Vaqt" class="num">${(o.ms / 1000).toFixed(1)} s${waitSplit(o)}</td>
         <td data-th="Hisob" class="num">${esc(funnel)}${drop ? `<span class="hint tbx-sub">tushdi: ${esc(drop)}</span>` : ''}${k && k.cut ? `<span class="hint tbx-sub">chegara: ${k.cut} kesildi</span>` : ''}</td>
       </tr>`;
@@ -1328,8 +1383,16 @@ ${(s.watch || []).length ? `
     }
     // Yakka test: serverda faqat shu operator (tugma darhol o'chadi — ikki marta bosish ikkinchi so'rov yubormaydi)
     if (what === 'ltOne') {
-      document.querySelectorAll('[data-do="ltOne"]').forEach(b => { b.disabled = true; });
+      document.querySelectorAll('[data-do="ltOne"], [data-do="covTest"]').forEach(b => { b.disabled = true; });
       if (!await ltStart([ltItem(id)])) draw();
+      return;
+    }
+    // Matritsa katagi: shu operator, shu davlat — yakka test (bir vaqtda bitta sinov)
+    if (what === 'covTest') {
+      const cc = String(btn.dataset.cc || '');
+      if (!/^[a-z]{2}$/.test(cc)) return;
+      document.querySelectorAll('[data-do="ltOne"], [data-do="covTest"]').forEach(b => { b.disabled = true; });
+      if (!await ltStart([Object.assign(ltItem(id), { country: cc })])) draw();
       return;
     }
     const op = state.ops && state.ops.find(o => o.id === id);
@@ -1681,9 +1744,9 @@ ${(s.watch || []).length ? `
   // Operatorlar katalogi (Operatorlar bo'limi va firma oynasidagi ro'yxat uchun)
   async function loadOps() {
     try {
-      const [r, bud, log, lt] = await Promise.all([api('/operators'), api('/live-budget').catch(() => null), api('/live-searches').catch(() => null),
-        api('/live-test').catch(() => null)]);
-      state.ops = r.operators; state.opsError = ''; state.budget = bud; state.searches = log && log.searches;
+      const [r, bud, log, lt, cov] = await Promise.all([api('/operators'), api('/live-budget').catch(() => null), api('/live-searches').catch(() => null),
+        api('/live-test').catch(() => null), api('/live-coverage').catch(() => null)]);
+      state.ops = r.operators; state.opsError = ''; state.budget = bud; state.searches = log && log.searches; state.coverage = cov;
       if (lt) { state.lt.data = lt; if (ltRunning() && !state.lt.timer) ltPoll(); }
     } catch (err) {
       if (err.status === 401) { showLogin('Sessiya tugadi, qayta kiring.'); return; }

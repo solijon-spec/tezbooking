@@ -4,6 +4,20 @@ const dns = require('node:dns').promises;
 const http = require('node:http');
 const https = require('node:https');
 const net = require('node:net');
+const zlib = require('node:zlib');
+
+// Siqilgan javob (gzip/deflate/br) — brauzerdagidek. Operator javoblari 5–10 barobar kichrayadi.
+// 2026-12-10: Prestige/Selfie/Centrum (93.184.16x) va Malva serverdan (Contabo DE) birinchi ~16–27 KB dan keyin umuman paket
+// yubormaydi (tcpdump: qayta yuborish ham yo'q) — siqilgan javob shu chegaraga sig'ishi mumkin. Bu himoyani chetlab o'tish
+// emas: oddiy brauzer ham shu sarlavhani yuboradi.
+const ACCEPT_ENCODING = 'gzip, deflate, br';
+function decoderFor(encoding) {
+  const e = String(encoding || '').trim().toLowerCase();
+  if (e === 'gzip' || e === 'x-gzip') return zlib.createGunzip();
+  if (e === 'deflate') return zlib.createInflate();
+  if (e === 'br') return zlib.createBrotliDecompress();
+  return null;
+}
 
 const blocked4 = new net.BlockList();
 [
@@ -61,7 +75,9 @@ function requestOnce(url, { method = 'GET', body, headers, signal, addresses, ti
     // agent: false — Node'ning umumiy keep-alive agenti ulanishga 5 soniyalik "timeout" qo'yadi va u req.setTimeout'dan
     // oldin ishga tushib, sekin javob beradigan operatorlarni 25 soniya o'rniga 5 soniyada uzib qo'yardi.
     const payload = body == null ? null : Buffer.from(String(body), 'utf8');
-    const allHeaders = payload ? Object.assign({}, headers, { 'Content-Length': String(payload.length) }) : headers;
+    const hasAE = Object.keys(headers || {}).some(name => name.toLowerCase() === 'accept-encoding');
+    const allHeaders = Object.assign({}, headers, hasAE ? {} : { 'Accept-Encoding': ACCEPT_ENCODING },
+      payload ? { 'Content-Length': String(payload.length) } : {});
     const req = transport.request(url, { method, headers: allHeaders, signal, lookup, agent: false, timeout: timeoutMs }, (res) => {
       const status = res.statusCode || 502;
       const responseHeaders = Object.assign({}, res.headers, {
@@ -75,18 +91,23 @@ function requestOnce(url, { method = 'GET', body, headers, signal, addresses, ti
         return;
       }
 
+      // Siqilgan bo'lsa — ochiladi; hajm chegarasi ochilgan matnga qo'llanadi (siqilgan "bomba" xotirani to'ldirmasin)
+      const decoder = decoderFor(res.headers['content-encoding']);
+      const stream = decoder ? res.pipe(decoder) : res;
       let size = 0;
       const chunks = [];
-      res.on('data', chunk => {
+      stream.on('data', chunk => {
         size += chunk.length;
         if (size > maxResponseBytes) {
           const error = Object.assign(new Error('supplier response too large'), { code: 'LIVE_RESPONSE_TOO_LARGE' });
           res.destroy(error);
+          if (decoder) decoder.destroy(error);
+          finish(reject, error);
           return;
         }
         chunks.push(chunk);
       });
-      res.on('end', () => {
+      stream.on('end', () => {
         const body = Buffer.concat(chunks).toString('utf8');
         finish(resolve, {
           status, ok: status >= 200 && status < 300, headers: responseHeaders, url: url.href,
@@ -94,6 +115,7 @@ function requestOnce(url, { method = 'GET', body, headers, signal, addresses, ti
         });
       });
       res.on('error', error => finish(reject, error));
+      if (decoder) decoder.on('error', error => finish(reject, Object.assign(error, { code: error.code || 'LIVE_BAD_ENCODING' })));
     });
 
     req.setTimeout(timeoutMs, () => req.destroy(Object.assign(new Error('supplier request timed out'), { code: 'ETIMEDOUT' })));

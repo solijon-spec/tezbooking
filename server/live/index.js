@@ -68,6 +68,7 @@ const OPERATORS = [
   // Aqua: 2026-12 da SAMO kabineti (online.aquatravelplus.com) yangi B2B portalga ko'chdi — agency.aqua-travelgroup.com
   // (OnlineMes, ochiq qidiruvi yo'q, faqat hamkor logini). SAMO orqali qidirib bo'lmaydi: off — qidiruvga yuborilmaydi
   // (har qidiruvda "manba bloklandi" bo'lib, vaqt olardi). .env dagi LIVE_ENABLED_OPERATORS da "aqua" qolsa ham server ishlaydi.
+  // (backend v2api.aqua-travelgroup.com — hujjati ochiq emas; operatordan API yoki agentlik ruxsati kerak, endpoint taxmin qilinmaydi)
   { id: 'aqua', name: 'Aqua Travel Group', search: 'https://online.aquatravelplus.com/search_tour', off: 'moved:https://agency.aqua-travelgroup.com/' },
   // loginOnly: ochiq qidiruvi yo'q, faqat agentlik logini bilan (.env: OPERATOR_PEGAS_*, OPERATOR_ASIALUXE_*,
   // yoki tur firmaning o'z logini — admin panel → Tur firmalar → Operatorlar).
@@ -127,6 +128,18 @@ function filterEnabledOperators(operators, env) {
   return operators.filter(operator => requested.has(operator.id) && !operator.off);
 }
 
+// Jurnal uchun xato tafsiloti: faqat kod/holat/bosqich (xabar matni, URL, cookie yozilmaydi)
+function failureDetail(error) {
+  if (!error || typeof error !== 'object') return null;
+  const d = {};
+  if (error.phase === 'meta' || error.phase === 'search') d.phase = error.phase;
+  if (Number.isFinite(error.phaseMs)) d.phaseMs = error.phaseMs;
+  if (Number.isInteger(error.status) && error.status >= 100 && error.status < 600) d.http = error.status;
+  const code = error.code || (error.cause && error.cause.code) || (error.name === 'AbortError' ? 'ABORT' : '');
+  if (code && /^[A-Z0-9_]{2,40}$/.test(String(code))) d.code = String(code);
+  return Object.keys(d).length ? d : null;
+}
+
 function safeFailure(error) {
   if (error && (error.code === 'LIVE_QUEUE_FULL')) return { status: 'busy', error: 'busy' };
   // Operatorning soatlik so'rov limiti tugadi (server/live/budget.js) — operator so'ralmadi, eski natija saqlanadi
@@ -164,6 +177,8 @@ function createLive({
   dbFreshMs = 0,
   // Rejali yig'ish (bazani to'ldirish): { countries, nights, adults, centers, ... } yoki null (o'chiq)
   prefetch = null,
+  // Operator × yo'nalish matritsasi (server/live/coverage.js); null — yuritilmaydi
+  coverage = null,
   // Admin paneldan qo'shilgan operatorlar: () => [{ id, name, search, adapter, loginOnly, site }] (har chaqiruvda joriy ro'yxat)
   extraOperators = () => []
 }) {
@@ -245,7 +260,7 @@ function createLive({
         limiter.run(operator.id, () => searches.tours(operator, query), st),
         ticketsFor(operator, query, undefined, timing)
       ]);
-      return { offers: withTickets(tours.offers, tickets, query.nights), note: tours.note, more: tours.more, next: tours.next, cityApplied: tours.cityApplied, incomplete: tours.incomplete, stats: tours.stats };
+      return { offers: withTickets(tours.offers, tickets, query.nights), note: tours.note, more: tours.more, next: tours.next, cityApplied: tours.cityApplied, incomplete: tours.incomplete, stoppedBy: tours.stoppedBy, stats: tours.stats };
     }
     if (kind === 'hotels') {
       const hotels = await limiter.run(operator.id, () => searches.hotels(operator, query), st);
@@ -295,9 +310,12 @@ function createLive({
   const STALE_ON = new Set(['verification_required', 'timeout', 'queue_timeout', 'site_down', 'throttled', 'busy', 'upstream_unavailable', 'source_blocked']);
 
   // fresh: true — bazaga qaramay operatorning o'zidan (rejali yig'ish)
-  async function runOperator(kind, operator, query, { fresh = false, timing } = {}) {
+  // explicit: foydalanuvchi "Qidirish"ni bosgan (fresh=1) — bazadagi natija faqat EXPLICIT_DB_MS dan yangi bo'lsa "yangi" deb beriladi;
+  // undan eskisi "aged" (eski deb belgilanadi, yangisi fonda olinadi, sayt ~65 s da qayta so'raydi).
+  // 2026-12-10: "45 daqiqa oldin olingan" natija yangi qidiruvda yangi deb chiqardi (dbFreshMs = 1 soat).
+  async function runOperator(kind, operator, query, { fresh = false, timing, explicit = false } = {}) {
     if (!fresh) {
-      const hit = fromDb(kind, operator, query);
+      const hit = fromDb(kind, operator, query, explicit ? Math.min(dbFreshMs, EXPLICIT_DB_MS) : dbFreshMs);
       if (hit) return hit;
       // Bazada bor, lekin eskirgan (1–6 soat): darhol beriladi, yangisi fonda olinadi (keyingi so'rovda yangi natija).
       // Foydalanuvchi 10–40 soniya kutmaydi; operatorga so'rov soni o'zgarmaydi (baribir so'ralardi). Saytda "olindi HH:MM" — eski vaqt.
@@ -322,6 +340,7 @@ function createLive({
   }
   const inflight = new Map();
   const SWR_MAX_MS = Math.max(dbFreshMs, Number(env.LIVE_SWR_MAX_MS) || 6 * 3600000);
+  const EXPLICIT_DB_MS = Math.max(0, Number(env.LIVE_EXPLICIT_DB_MS) || 10 * 60000);
   const bgRefresh = new Set();        // fonda yangilanayotgan qidiruvlar (bir xil so'rov ikki marta ketmasin)
   function refreshInBackground(kind, operator, query) {
     const k = goodKey(kind, operator, query);
@@ -419,13 +438,21 @@ function createLive({
     // queueMs — navbatda kutgan; opMs — operatorning o'zini kutgan; sent — operatorga so'rov umuman yuborildimi
     const timed = (r) => {
       const end = now();
-      return Object.assign(r, {
+      Object.assign(r, {
         queueMs: (timing.startedAt || end) - timing.queuedAt,
         opMs: timing.startedAt ? end - timing.startedAt : 0,
         sent: !!timing.startedAt
       });
+      // Operator × yo'nalish matritsasi: faqat turlar, faqat 1-sahifa qidiruvi ("yana yuklash" emas)
+      if (coverage && kind === 'tours' && !(Number(query.page) > 1)) coverage.record(query.country, r);
+      return r;
     };
     let result;
+    // Operator ruxsati kerak (masalan Aqua yangi platformaga ko'chgan, ochiq qidiruv yo'q): so'rov yuborilmaydi, sababi aniq
+    if (operator.needsAuthorization) {
+      return timed({ id: operator.id, status: 'error', error: 'authorization_required', paused: 'authorization', count: 0, ms: 0, offers: [],
+        detail: { code: String(operator.needsAuthorization) } });
+    }
     // Operator "robot emasman" (CAPTCHA) so'ragan: SAMO buni bitta IP'dan so'rov ko'payganda yoqadi. Har qidiruvda yana so'rash
     // IP'ni "robot" holatida ushlab turadi — shuning uchun CAPTCHA_COOLDOWN_MS davomida bu operatorga so'rov yuborilmaydi
     // (CAPTCHA chetlab o'tilmaydi; muddat tugagach oddiy qidiruv qayta sinaladi).
@@ -463,6 +490,10 @@ function createLive({
       // Operator shaharni o'zi filtrladi (SAMO TOWNS, Pegas hudud, Asialuxe shahar) — agent nom bo'yicha qayta saralamaydi
       if (response.cityApplied) result.cityApplied = true;
       if (response.incomplete) result.incomplete = true;
+      // Keyingi sahifalar nega olinmadi (verification_required, timeout, ...). Keyingi sahifada CAPTCHA — 1-sahifadagidek
+      // pauza: operatorga yana so'rov yuborilmaydi (bor paketlar beriladi, xodim operator saytida qo'lda tekshiradi)
+      if (response.incomplete && response.stoppedBy) result.stoppedBy = response.stoppedBy;
+      if (response.stoppedBy === 'verification_required') captchaUntil.set(operator.id, now() + pauseFor(operator.id));
       // Hisob (funnel): sahifalar, operator qaytargan, o'qilgan, filtrdan o'tgan; PER_OP chegarasi bilan kesilgani — alohida
       if (response.stats) {
         result.stats = Object.assign({}, response.stats, { returned: offers.length });
@@ -478,6 +509,10 @@ function createLive({
       // Faqat operatorning o'zi javob bermasa hisoblanadi (har ulagichning o'z vaqt chegarasi bor); navbatda kutish hisoblanmaydi
       if (failure.error === 'timeout' || failure.error === 'upstream_unavailable') noAnswer(dk);
       result = { id: operator.id, ...failure, count: 0, ms: now() - started, offers: [] };
+      // Aniq sabab (faqat kodlar, xabar matni/URL yo'q): qaysi bosqichda (meta — sahifa/ro'yxatlar, search — narx sahifalari),
+      // operator HTTP holati va xato kodi (ECONNRESET, UND_ERR_SOCKET ...)
+      const detail = failureDetail(error);
+      if (detail) result.detail = detail;
     }
     if (!operator.authKey) health[result.id] = { status: result.status, count: result.count, at: now() };
     return timed(result);
@@ -490,7 +525,9 @@ function createLive({
   // Sekin operator (Asialuxe, Pegas — 1–3 daqiqa) boshqalarning tayyor natijasini ushlab turmaydi. Bot va agentlar to'liq
   // natijani kutadi (data.settled).
   const FIRST_WAIT_MS = Math.max(3000, Number(env.LIVE_FIRST_WAIT_MS) || 20000);
+  // opts.explicit — foydalanuvchi "Qidirish"ni bosgan (fresh=1): bazadagi natija qisqa muddat yangi hisoblanadi (runOperator)
   async function searchAll(kind, query, ops, scope, opts = {}) {
+    const explicit = !!opts.explicit;
     // Sekin operator butun javobni ushlab turmasin: siteWaitMs dan keyin u "timeout" deb belgilanadi
     const capped = (operator) => {
       let timer;
@@ -501,10 +538,14 @@ function createLive({
         // Navbatdan chiqmagan bo'lsa — "navbatda vaqt tugadi" (operator so'ralmagan); chiqqan bo'lsa — operator javobini kutib bo'lmadi
         const t = now();
         const queued = !timing.startedAt;
+        // Navbatda qolgan (operator so'ralmagan) — matritsada navbat muammosi sifatida (operator javobi keyin o'zi yoziladi)
+        if (queued && coverage && kind === 'tours' && !(Number(query.page) > 1)) {
+          coverage.record(query.country, { id: operator.id, status: 'error', error: 'queue_timeout', count: 0, sent: false });
+        }
         resolve(withStale(kind, operator, query, { id: operator.id, status: 'error', error: queued ? 'queue_timeout' : 'timeout', count: 0, ms: siteWaitMs, offers: [],
           queueMs: (timing.startedAt || t) - timing.queuedAt, opMs: queued ? 0 : t - timing.startedAt, sent: !queued }));
       }, siteWaitMs); });
-      return Promise.race([runOperator(kind, operator, query, { timing }), late]).finally(() => clearTimeout(timer));
+      return Promise.race([runOperator(kind, operator, query, { timing, explicit }), late]).finally(() => clearTimeout(timer));
     };
     // query.op — faqat shu operator (sayt: "Operatordan yana yuklash", query.page dan boshlab)
     const list = query.op ? ops.filter(op => op.id === query.op) : ops;
@@ -523,7 +564,10 @@ function createLive({
     } else await all;
     const pendingOf = (op) => ({ id: op.id, status: 'pending', count: 0, ms: now() - started, offers: [] });
     const scopeKey = !scope || scope.key === 'pub' ? 'pub' : 'agency';
-    const operators = results.map((r, i) => opView(r || pendingOf(list[i])));
+    const logged = results.map((r, i) => opView(r || pendingOf(list[i])));
+    // Sayt javobida xato tafsiloti (bosqich, HTTP holati, kod) yo'q — faqat jurnal va owner panelda
+    const publicView = ({ detail, ...rest }) => rest;
+    const operators = logged.map(publicView);
     const data = {
       searchId,
       // aged — biror operator natijasi eskirgan bazadan (yangisi fonda olinmoqda): kesh tezroq (1 daqiqada) yangilanadi
@@ -533,7 +577,7 @@ function createLive({
       operators,
       at: now()
     };
-    const entry = { id: searchId, at: started, ms: now() - started, kind, scope: scopeKey, sent: sentOf(kind, query), operators };
+    const entry = { id: searchId, at: started, ms: now() - started, kind, scope: scopeKey, sent: sentOf(kind, query), operators: logged };
     logSearch(entry);
     if (results.some(r => !r)) {
       // Kutilayotganlar tugagach: shu natija (kesh yozuvi ham) va jurnal yozuvi to'ldiriladi
@@ -541,7 +585,7 @@ function createLive({
         results.forEach(r => {
           const at = data.operators.findIndex(o => o.id === r.id);
           if (at < 0 || data.operators[at].status !== 'pending') return;
-          data.operators[at] = opView(r);
+          data.operators[at] = publicView(opView(r));
           data.offers = data.offers.concat(r.offers);
           const li = entry.operators.findIndex(o => o.id === r.id);
           if (li >= 0) entry.operators[li] = Object.assign({ outcome: outcomeOf(r), source: r.stale ? 'stale' : r.dbAt ? 'db' : 'operator' }, opView(r));
@@ -572,10 +616,10 @@ function createLive({
   // Holat — aniq nom: ok | stale (eski natija) | empty (operator muvaffaqiyatli javob berdi, paket yo'q) | no_route (yo'nalish
   // moslanmagan: no_country/no_departure/no_city/no_hotel) | timeout | no_answer | auth (login kerak / rad etildi) |
   // manual (CAPTCHA — qo'lda tekshirish) | rejected | busy. partial — alohida belgi.
-  const NO_ROUTE = new Set(['no_country', 'no_departure', 'no_city', 'no_hotel', 'no_page']);
+  const NO_ROUTE = new Set(['no_country', 'no_departure', 'no_city', 'no_hotel', 'no_page', 'no_mapping']);
   // Jurnal/sayt/test uchun operator holati (offers'siz): vaqtlar — navbatda (queueMs) va operatorni (opMs) kutish alohida
-  const opView = ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt, incomplete, stats, queueMs, opMs, sent, paused }) =>
-    ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt, incomplete: !!incomplete, stats, queueMs, opMs, sent, paused });
+  const opView = ({ id, status, count, ms, error, detail, more, next, cityApplied, stale, staleAt, dbAt, incomplete, stoppedBy, stats, queueMs, opMs, sent, paused }) =>
+    ({ id, status, count, ms, error, detail, more, next, cityApplied, stale, staleAt, dbAt, incomplete: !!incomplete, stoppedBy, stats, queueMs, opMs, sent, paused });
   function outcomeOf(s) {
     if (s.status === 'pending') return 'pending';          // sayt tayyor natijalarni oldin oldi, bu operator javobi kutilmoqda
     if (s.status === 'ok') return s.stale ? 'stale' : s.count > 0 ? 'ok' : 'empty';
@@ -587,7 +631,7 @@ function createLive({
     if (s.error === 'site_down') return 'down';
     if (s.error === 'timeout') return 'timeout';
     if (s.error === 'verification_required') return 'manual';
-    if (s.error === 'auth_failed' || s.error === 'auth_required') return 'auth';
+    if (s.error === 'auth_failed' || s.error === 'auth_required' || s.error === 'authorization_required') return 'auth';
     if (s.error === 'rejected') return 'rejected';
     // Manba bloklandi: operator sayti boshqa manzilga/tizimga yo'naltiradi (2026-12-10: Aqua SAMO'dan ko'chdi) — "javob bermadi" emas
     if (s.error === 'source_blocked') return 'blocked';
@@ -664,7 +708,8 @@ function createLive({
         searchId: [pub.data.searchId, mine.data.searchId].filter(Boolean).join('+'),
         offers: pub.data.offers.filter(o => !ownIds.has(o.opId)).concat(mine.data.offers),
         operators: pub.data.operators.filter(s => !ownIds.has(s.id)).concat(mine.data.operators.map(s => Object.assign({}, s, { own: true }))),
-        at: Math.min(pub.data.at, mine.data.at)
+        at: Math.min(pub.data.at, mine.data.at),
+        aged: pub.data.aged || mine.data.aged || undefined     // sayt ~1 daqiqada qayta so'raydi (fondagi yangi natija)
       };
       entry = { fromCache: pub.entry.fromCache && mine.entry.fromCache };
     }
@@ -681,7 +726,7 @@ function createLive({
     const key = cacheKey(scope, kind, query);
     const startSearch = () => {
       const ops = scope.ops();
-      const promise = searchAll(kind, query, ops, scope, { progressive: !!opts.progressive });
+      const promise = searchAll(kind, query, ops, scope, { progressive: !!opts.progressive, explicit: forceFresh });
       return { ops, promise };
     };
     let entry = cache.get(key);
@@ -772,7 +817,7 @@ function createLive({
         const ops = (entry.scope || PUBLIC).ops().filter(op => only.includes(op.id));
         const results = await Promise.all(ops.map(op => runOperator(entry.kind, op, entry.query)));
         const byId = new Map(results.map(r => [r.id, r]));
-        const pick = ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt, incomplete, stats }) => ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt, incomplete: !!incomplete, stats });
+        const pick = ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt, incomplete, stoppedBy, stats }) => ({ id, status, count, ms, error, more, next, cityApplied, stale, staleAt, dbAt, incomplete: !!incomplete, stoppedBy, stats });
         entry.data = Object.assign({}, entry.data, {
           offers: entry.data.offers.filter(o => !byId.has(o.opId)).concat(...results.map(r => r.offers)),
           operators: entry.data.operators.map(s => (byId.has(s.id) ? pick(byId.get(s.id)) : s))
@@ -860,7 +905,7 @@ function createLive({
     try {
       const r = await runBackground(() => runOperator('tours', op, job.query, { fresh: true }));
       s.last = { at: now(), country: job.item.country, date: job.query.date, status: r.status, error: r.error || null, count: r.stale ? 0 : r.count };
-      if (r.status === 'no_country' || r.status === 'no_departure') s.skip.set(job.item.country, now() + 24 * 3600000);
+      if (r.status === 'no_country' || r.status === 'no_departure' || r.status === 'no_mapping') s.skip.set(job.item.country, now() + 24 * 3600000);
     } catch (e) { s.last = { at: now(), country: job.item.country, date: job.query.date, status: 'error', error: 'failed', count: 0 }; }
     finally { s.busy = false; }
   }
@@ -919,8 +964,9 @@ function createLive({
   }
 
   // Server ichidan (Telegram bot): so'rov tekshiriladi xuddi saytdagidek, natija keshdan
-  async function search(kind, params) {
-    return (await cachedSearch(kind, queryOf(kind, params))).data;
+  // opts.fresh — saytdagi "Qidirish" (fresh=1) bilan bir xil yo'l
+  async function search(kind, params, opts = {}) {
+    return (await cachedSearch(kind, queryOf(kind, params), !!opts.fresh)).data;
   }
 
   // Agent topshirig'i har safar operatorning joriy narxini so'raydi; faqat bir vaqtdagi bir xil so'rovlar birlashtiriladi.
@@ -1049,6 +1095,8 @@ function createLive({
   return {
     handle, search, searchOne, testOne, checkQuery, authStatus, OPERATORS: enabledOperators, allOperators, stats: () => limiter.stats(), verifyOffer,
     refreshTick, refreshMs, forgetAgency, searchLog,
+    // Owner panel → Operatorlar: operator × yo'nalish matritsasi (faqat haqiqiy qidiruvlardan)
+    coverageMatrix: () => (coverage ? coverage.matrix(allOperators().map(op => ({ id: op.id, name: op.name }))) : null),
     // Owner panel → Operatorlar: so'rovlar soni (1 soat / 24 soat), limit, CAPTCHA'lar, pauza
     budgetStats: () => ({
       settings: budget ? budget.settings : null,
@@ -1062,6 +1110,7 @@ function createLive({
     prefetchTick, prefetchStats,
     stop: () => {
       if (refreshTimer) clearInterval(refreshTimer); refreshTimer = null;
+      if (coverage) coverage.stop();
       if (pfStart) clearTimeout(pfStart); if (pfTimer) clearInterval(pfTimer); pfStart = pfTimer = null;
       lastGood.close();
     }

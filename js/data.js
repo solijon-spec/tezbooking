@@ -450,7 +450,9 @@
   const liveSig = (country, q, dateIso) => [country, dateIso, q.nights, q.adults, (q.childAges || []).join('.'), tailOf(q)].join('|')
     + (q.dateTo && q.dateTo > dateIso ? '|to:' + q.dateTo : '')
     + (q.hotel ? '|h:' + String(q.hotel).toLowerCase().replace(/\s+/g, ' ').trim() : '')
-    + (q.city && cityCountry(q.city) === country ? '|c:' + q.city : '');
+    + (q.city && cityCountry(q.city) === country ? '|c:' + q.city : '')
+    // Moslashuvchan qidiruv natijasi — alohida (aniq qidiruv natijasiga aralashmaydi)
+    + (q.flex ? '|flex:' + q.flex + (q.nightsTo ? '-' + q.nightsTo : '') : '');
   const slug = (s) => String(s).toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, '');
   // Diqqat: nomi hash() emas — aks holda yuqoridagi hash() ni almashtirib, rnd() doim 0 qaytaradi (barcha demo takliflar yashirinadi)
   const hash36 = (s) => hash(String(s)).toString(36);
@@ -469,7 +471,8 @@
     const sig = liveSig(country, q, dateIso);
     const old = merge && live[sig];
     // srvAt — operatorlardan olingan vaqt (server javobidagi at): "HH:MM da yangilandi" va 5 daqiqalik yangilash shundan hisoblanadi
-    const entry = old || { at: Date.now(), srvAt: data.at || Date.now(), country, hotelIds: [], offers: {}, ops: data.operators || [], partial: !!data.partial };
+    // aged — server bazadagi eskirgan natijani berdi, yangisi fonda olinmoqda: sayt uni ~1 daqiqada qayta so'raydi
+    const entry = old || { at: Date.now(), srvAt: data.at || Date.now(), country, hotelIds: [], offers: {}, ops: data.operators || [], partial: !!data.partial, aged: !!data.aged };
     // Qo'shilayotgan operator holati yangilanadi (yana yuklash: more/next; xato bergan operator qayta so'ralganda: status ham)
     if (old) (data.operators || []).forEach(x => { const i = old.ops.findIndex(o => o.id === x.id); if (i >= 0) old.ops[i] = Object.assign({}, old.ops[i], x, { more: x.more, next: x.next }); });
     // Qidiruv ID'lari (server jurnali / "Qidiruv tafsiloti"): asosiy qidiruv va keyingi yuklashlar
