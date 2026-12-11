@@ -230,7 +230,21 @@ const MIGRATIONS = [
      disabled    INTEGER NOT NULL DEFAULT 0,
      created_at  INTEGER NOT NULL,
      last_login  INTEGER
-   );`
+   );`,
+  // 11: bot — kunlik post sozlamasi (JSON: {country, nights, last}) va narxi kuzatiladigan turlar (2026-12-11)
+  `CREATE TABLE IF NOT EXISTS tg_daily (
+     chat_id     TEXT PRIMARY KEY,
+     setting     TEXT NOT NULL
+   );
+   CREATE TABLE IF NOT EXISTS tg_watches (
+     id          INTEGER PRIMARY KEY AUTOINCREMENT,
+     chat_id     TEXT NOT NULL,
+     offer       TEXT NOT NULL,                      -- tur (JSON, server/telegram/bot.js compact)
+     price       REAL NOT NULL,                      -- oxirgi ma'lum netto narx (USD)
+     checked_at  INTEGER NOT NULL,
+     created_at  INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS tg_watches_chat ON tg_watches(chat_id);`
 ];
 
 const PRODUCTS = ['tour', 'hotel', 'flight'];

@@ -21,6 +21,7 @@ const samo = require('./samo');
 const { hasCredentials } = require('./credentials');
 const pegas = require('./pegas');
 const asialuxe = require('./asialuxe');
+const anex = require('./anex');
 const { createConcurrencyLimiter, createRateLimiter } = require('./limits');
 const { parseLiveQuery } = require('./validation');
 const { createLastGood } = require('./last-good');
@@ -37,8 +38,8 @@ const DATA_V = 3;
 const INCOMPLETE_FRESH_MS = 10 * 60000;
 const currentGen = (g) => !!g && g.v === DATA_V;
 
-// Ulagichlar: SAMO (sukut), Pegas va Asialuxe (faqat agentlik logini bilan)
-const ADAPTERS = { samo, pegas, asialuxe };
+// Ulagichlar: SAMO (sukut), Pegas va Asialuxe (faqat agentlik logini bilan), ANEX (ochiq qidiruv, sukut bo'yicha o'chiq)
+const ADAPTERS = { samo, pegas, asialuxe, anex };
 const adapterOf = (op) => ADAPTERS[op && op.adapter] || samo;
 const unsupported = async () => ({ offers: [], note: 'no_page' });
 const DEFAULT_SEARCHES = {
@@ -64,7 +65,8 @@ const OPERATORS = [
   { id: 'easybooking', name: 'Easybooking', search: 'https://tours.easybooking.uz/search_tour' },
   { id: 'kompas', name: 'Kompas Tour', search: 'https://online.uz.kompastour.com/search_tour' },
   { id: 'centrum', name: 'Centrum Holidays', search: 'https://online.centrum-holidays.com/search_tour' },
-  // anex: 2026-11 dan SAMO emas (yangi Next.js sayt, search_tour 404) — API kaliti bilan ulanadi
+  // anex: SAMO emas — anextour.ru ochiq qidiruvi (server/live/anex.js). optIn: faqat .env da LIVE_ANEX=1 bo'lsa
+  { id: 'anex', name: 'ANEX Tour', search: 'https://api.anextour.ru/search', site: 'https://anextour.ru/', adapter: 'anex', optIn: 'LIVE_ANEX' },
   // Aqua: 2026-12 da SAMO kabineti (online.aquatravelplus.com) yangi B2B portalga ko'chdi — agency.aqua-travelgroup.com
   // (OnlineMes, ochiq qidiruvi yo'q, faqat hamkor logini). SAMO orqali qidirib bo'lmaydi: off — qidiruvga yuborilmaydi
   // (har qidiruvda "manba bloklandi" bo'lib, vaqt olardi). .env dagi LIVE_ENABLED_OPERATORS da "aqua" qolsa ham server ishlaydi.
@@ -120,7 +122,8 @@ function configFromEnv(env = process.env) {
 function filterEnabledOperators(operators, env) {
   const raw = String(env.LIVE_ENABLED_OPERATORS || '').trim();
   // off — operator qidiruvga yaroqsiz (masalan boshqa tizimga ko'chgan): ro'yxatda nomi ma'lum, lekin so'ralmaydi
-  if (!raw) return operators.filter(operator => !operator.off);
+  // optIn — faqat .env da yoqilganda (yoki LIVE_ENABLED_OPERATORS da nomi yozilganda)
+  if (!raw) return operators.filter(operator => !operator.off && (!operator.optIn || String(env[operator.optIn] || '').trim() === '1'));
   const requested = new Set(raw.split(',').map(id => id.trim().toLowerCase()).filter(Boolean));
   const known = new Set(operators.map(operator => operator.id));
   const unknown = [...requested].filter(id => !known.has(id));
