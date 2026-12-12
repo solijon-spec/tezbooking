@@ -13,6 +13,7 @@ function setup() {
   const calls = [];
   const live = createLive({
     sendJson: () => {},
+    env: { LIVE_STALE_FALLBACK: '1' },   // bu testlar aynan eski-natija (stale) mexanikasini tekshiradi
     operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }, { id: 'centrum', search: 'https://b.example/search_tour' }],
     searches: {
       tours: async (op) => {
@@ -77,6 +78,7 @@ test('fresh page search bypasses cached packages and does not restore old offers
   let response;
   const live = createLive({
     sendJson: (_res, status, body) => { response = { status, body }; },
+    env: { LIVE_STALE_FALLBACK: '1' },   // bu test aynan eski-natija (stale) belgilanishini tekshiradi
     operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }],
     searches: {
       tours: async () => {

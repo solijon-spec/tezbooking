@@ -135,7 +135,7 @@ test('live: an operator skipped because of its limit keeps its previous packages
   let t = Date.parse('2026-12-02T10:00:00Z');
   let throttled = false;
   const live = createLive({
-    sendJson: () => {}, now: () => t, env: {},
+    sendJson: () => {}, now: () => t, env: { LIVE_STALE_FALLBACK: '1' },
     operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }, { id: 'prestige', search: 'https://b.example/search_tour' }],
     searches: {
       tours: async (op) => {
@@ -180,7 +180,7 @@ test('live: when an operator later blocks (CAPTCHA / limit / timeout), the last 
   let t = Date.parse('2026-12-02T10:00:00Z');
   let mode = 'ok';
   const live = createLive({
-    sendJson: () => {}, now: () => t, env: {}, refreshMs: 0, captchaCooldownMs: 20 * 60000,
+    sendJson: () => {}, now: () => t, env: { LIVE_STALE_FALLBACK: '1' }, refreshMs: 0, captchaCooldownMs: 20 * 60000,
     operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }, { id: 'prestige', search: 'https://b.example/search_tour' }],
     searches: {
       tours: async (op) => {
@@ -225,7 +225,7 @@ test('live: last good packages survive a restart (file), so a blocked operator s
   let clock = Date.parse('2026-12-02T10:00:00Z');
   let blocked = false;
   const make = () => createLive({
-    sendJson: () => {}, now: () => clock, env: {}, refreshMs: 0, lastGoodFile: file,
+    sendJson: () => {}, now: () => clock, env: { LIVE_STALE_FALLBACK: '1' }, refreshMs: 0, lastGoodFile: file,
     operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }],
     searches: {
       tours: async () => {
@@ -272,7 +272,7 @@ test('live: the next try after a CAPTCHA waits longer each time (no retry every 
   let calls = 0;
   const budget = createBudget({ env: { LIVE_OP_MIN_GAP_MS: '0' }, now: () => t });
   const live = createLive({
-    sendJson: () => {}, now: () => t, env: {}, budget, captchaCooldownMs: 20 * 60000, refreshMs: 0,
+    sendJson: () => {}, now: () => t, env: { LIVE_STALE_FALLBACK: '1' }, budget, captchaCooldownMs: 20 * 60000, refreshMs: 0,
     operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }],
     searches: { tours: async (op) => { calls++; budget.onCaptcha(op.id); throw Object.assign(new Error('c'), { code: 'LIVE_VERIFICATION_REQUIRED' }); },
       hotels: async () => ({ offers: [] }), flights: async () => ({ offers: [] }) },
@@ -293,7 +293,7 @@ test('live: a blocked operator shows saved packages from nearby searches whose d
   let t = Date.parse('2026-12-02T10:00:00Z');
   let blocked = false;
   const live = createLive({
-    sendJson: () => {}, now: () => t, env: {}, refreshMs: 0,
+    sendJson: () => {}, now: () => t, env: { LIVE_STALE_FALLBACK: '1' }, refreshMs: 0,
     operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }],
     searches: {
       tours: async (op, q) => {
@@ -322,7 +322,7 @@ test('live: after a restart, an operator that hit CAPTCHA recently (budget file)
   budget.onCaptcha('kompas');                      // oldingi jarayonda CAPTCHA bo'lgan (fayldan tiklangan holat)
   t += 5 * 60000;
   const live = createLive({
-    sendJson: () => {}, now: () => t, env: {}, budget, captchaCooldownMs: 20 * 60000, refreshMs: 0,
+    sendJson: () => {}, now: () => t, env: { LIVE_STALE_FALLBACK: '1' }, budget, captchaCooldownMs: 20 * 60000, refreshMs: 0,
     operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }],
     searches: { tours: async () => { calls++; return { offers: [] }; }, hotels: async () => ({ offers: [] }), flights: async () => ({ offers: [] }) },
     config: { globalConcurrency: 4, operatorConcurrency: 2, maxQueue: 10, perClientRate: 100, globalRate: 100, tourTickets: false }

@@ -230,7 +230,7 @@ test('after a deploy that changes the search logic, results saved by the older l
   let mode = 'old';
   const calls = [];
   const make = () => createLive({
-    sendJson: () => {}, env: {}, refreshMs: 0, dbFreshMs: 60 * MIN, lastGoodFile: file,
+    sendJson: () => {}, env: { LIVE_STALE_FALLBACK: '1' }, refreshMs: 0, dbFreshMs: 60 * MIN, lastGoodFile: file,
     operators: [{ id: 'kompas', search: 'https://a.example/search_tour' }],
     searches: {
       tours: async (op, q) => {

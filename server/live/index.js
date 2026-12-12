@@ -311,6 +311,11 @@ function createLive({
   };
   const goodKey = (kind, operator, query) => kind + '|' + (operator.authKey || operator.id) + '|' + JSON.stringify(baseQuery(query));
   const STALE_ON = new Set(['verification_required', 'timeout', 'queue_timeout', 'site_down', 'throttled', 'busy', 'upstream_unavailable', 'source_blocked']);
+  // 2026-12-12: operator hozir javob bermasa (xato, CAPTCHA, vaqt tugadi) — eski saqlangan paketlarni ko'rsatish SUKUT BO'YICHA
+  // O'CHIQ. Oldin eski narx "hozirgi" kabi chiqib, bron paytida chalkashlik berardi. Endi operatorning haqiqiy holati
+  // ("javob bermadi") ko'rsatiladi. Kerak bo'lsa: LIVE_STALE_FALLBACK=1. (Natija baribir bazaga saqlanadi — bron oldidan
+  // jonli tekshiruv va "aged" kesh uchun.)
+  const STALE_FALLBACK = env.LIVE_STALE_FALLBACK === '1';
 
   // fresh: true — bazaga qaramay operatorning o'zidan (rejali yig'ish)
   // explicit: foydalanuvchi "Qidirish"ni bosgan (fresh=1) — bazadagi natija faqat EXPLICIT_DB_MS dan yangi bo'lsa "yangi" deb beriladi;
@@ -412,6 +417,8 @@ function createLive({
         incomplete: !!result.incomplete }, nk);
       return result;
     }
+    // Eski-natija ko'rsatish o'chiq (sukut): operator javob bermasa — xato holati qaytadi, eski paket qo'yilmaydi
+    if (!STALE_FALLBACK) return result;
     if (!STALE_ON.has(result.error)) return result;
     let g = lastGood.get(k);
     if (!g || !(g.offers || []).length) g = nk ? nearbyGood(nk, query) : null;
