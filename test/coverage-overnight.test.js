@@ -1,4 +1,6 @@
 'use strict';
+// Tungi reys oqimini yoqamiz (sukut: o'chiq — bitta so'rov); sahifa soni sukut (1) qoladi
+process.env.LIVE_NIGHT_STREAM = '1';
 // Qamrov (2026-12-11): tungi reys (reys sanasi < kirish sanasi) va operator davlatni bir nechta yozuvga bo'lgan holatlar.
 // LOKAL namunalar (soxta SAMO operator) — jonli tasdiq emas: Kompas Malayziya 2026-12-10 jonli sinovida reys sanasi = kirish
 // sanasi edi (test/coverage-funnel.test.js), bunda tungi reys oqimi ishga tushmaydi. Sonlar o'ylab topilgan.
@@ -108,27 +110,28 @@ test('kunduzgi reys (Turkiya/BAA nazorati): so\'rovlar avvalgidek faqat kirish =
   const samo = loadSamo(op.fetchImpl);
   const res = await samo.search({ id: 'easybooking', search: op.SEARCH }, q('tr'));
   assert.ok(op.calls.every(c => c.beg === D(0) && c.end === D(0)), 'faqat kirish = D(0) — tungi reys oqimi so\'ralmaydi');
-  // Avvalgi kod bilan bir xil: 1-sahifa yolg'iz, keyin 3 talik to'plam (2, 3, 4; 4-sahifa bo'sh — sahifalagich 3 da tugagan)
-  assert.deepEqual(op.calls.map(c => c.p), [1, 2, 3, 4]);
-  assert.equal(res.offers.length, 250, 'shu kunning hamma 250 paketi (3 sahifa)');
-  assert.equal(res.more, false);
+  // 2026-12-12: kunduzgi yo'nalishda ham birinchi qidiruvda faqat ochilgan sahifa — bitta so'rov
+  assert.deepEqual(op.calls.map(c => c.p), [1], 'faqat 1-sahifa');
+  assert.equal(res.offers.length, 100, 'ochilgan sahifa (eng arzon 100)');
+  assert.equal(res.more, true, 'operatorda yana paket bor — "Yana yuklash"');
   assert.equal(res.stats.streams, undefined, 'tungi reys oqimi ishlamadi');
 });
 
-test('paket faqat 2-sahifada: olinadi; 6 sahifadan keyingisi — "Yana yuklash" bilan (more), hammasi deb ko\'rsatilmaydi', async () => {
+test('birinchi qidiruvda faqat ochilgan sahifa (eng arzon ~100); qolgani "Yana yuklash" bilan, hammasi deb ko\'rsatilmaydi', async () => {
   const VN = { inc: '9', title: 'Вьетнам', towns: [] };
   const rows = fill(750, i => ({ state: '9', townKey: '91', town: 'Нячанг', hotel: 'NT ' + i, hotelKey: 2000 + i, dep: D(0), depTime: '23:55', checkIn: D(1), spo: 1, price: 600 + i }));
   const op = fakeSamo({ states: [VN], rows });
   const samo = loadSamo(op.fetchImpl);
   const res = await samo.search({ id: 'vietratour', search: op.SEARCH }, q('vn'));
-  assert.ok(res.offers.some(o => o.hotel === 'NT 150'), '2-sahifadagi paket (151-o\'rin) bor');
-  assert.equal(res.offers.length, 600, '6 sahifa × 100');
-  assert.ok(!res.offers.some(o => o.hotel === 'NT 650'), '7-sahifa birinchi qidiruvda olinmaydi');
+  // 2026-12-12: birinchi qidiruv faqat 1-sahifa (eng arzon 100) — operatorga kam so'rov, CAPTCHA kamroq
+  assert.equal(res.offers.length, 100, 'faqat ochilgan sahifa (narx bo\'yicha eng arzon 100)');
+  assert.ok(res.offers.some(o => o.hotel === 'NT 0') && res.offers.some(o => o.hotel === 'NT 99'), 'eng arzonlari');
+  assert.ok(!res.offers.some(o => o.hotel === 'NT 150'), '2-sahifa birinchi qidiruvda olinmaydi');
   assert.equal(res.more, true, 'operatorda davomi bor — "Qisman natija" / "Yana yuklash"');
-  // "Yana yuklash": reja bo'yicha faqat tungi reys oqimi davom etadi
+  // "Yana yuklash": reja bo'yicha faqat tungi reys oqimi davom etadi (keyingi sahifalar)
   const before = op.calls.length;
   const more = await samo.search({ id: 'vietratour', search: op.SEARCH }, q('vn', { op: 'vietratour', page: res.next }));
-  assert.ok(more.offers.some(o => o.hotel === 'NT 650'), '7-sahifadagi paket yana yuklashda keladi');
+  assert.ok(more.offers.some(o => o.hotel === 'NT 150'), '2-sahifadagi paket yana yuklashda keladi');
   assert.ok(op.calls.slice(before).every(c => c.beg === D(1)), 'kirish = D(0) oqimi (foydasiz) qayta so\'ralmaydi');
 });
 

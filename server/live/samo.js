@@ -382,11 +382,16 @@ function parseRows(op, js) {
 
 // ---------- Qidiruv ----------
 // Operator natijasi sahifalab keladi (80–100 qator, FS Travel 1000), narx bo'yicha arzonidan qimmatiga (2026-11-27 da tekshirilgan).
-// Turkiyada bitta kunga 40+ sahifa (Easybooking 3200+ paket) — hammasini bitta qidiruvda olish 3–4 daqiqa. Shuning uchun:
-// birinchi qidiruvda tanlangan kunning eng arzon LIVE_MAX_PAGES sahifasi (parallel, PAGE_BATCH tadan), qolgani —
-// so'ralganda (q.page: shu sahifadan boshlab yana LIVE_MORE_PAGES sahifa; sayt: "Operatordan yana yuklash").
-const MAX_PAGES = Math.max(1, Math.min(20, Number(process.env.LIVE_MAX_PAGES) || 6));
+// Har qo'shimcha sahifa — operatorga yana bitta so'rov, demak CAPTCHA xavfi ortadi (2026-12-12). Shuning uchun birinchi
+// qidiruvda faqat ochilgan sahifa (eng arzon ~100 paket, narx bo'yicha saralangan) olinadi: LIVE_MAX_PAGES=1. Qolgan
+// sahifalar — faqat agent "Operatordan yana yuklash" bosganda (q.page: shu sahifadan boshlab LIVE_MORE_PAGES sahifa).
+// Ko'proq kerak bo'lsa .env da LIVE_MAX_PAGES oshiriladi.
+const MAX_PAGES = Math.max(1, Math.min(20, Number(process.env.LIVE_MAX_PAGES) || 1));
 const MORE_PAGES = Math.max(1, Math.min(20, Number(process.env.LIVE_MORE_PAGES) || 6));
+// Tungi reys oqimi (kirish = tanlangan kun + 1): bu operatorga IKKINCHI so'rov. 2026-12-12: sukut bo'yicha o'chiq — har
+// operatorga faqat BITTA so'rov (ochilgan sahifa), CAPTCHA kamroq. Jonli sinovda Kompas/FUN&SUN reys sanasi = kirish sanasi
+// (kunduzgi), shuning uchun bu oqim deyarli kerak bo'lmagan. Tungi reysli yo'nalish uchun kerak bo'lsa: LIVE_NIGHT_STREAM=1.
+const NIGHT_STREAM = process.env.LIVE_NIGHT_STREAM === '1';
 const PAGE_BATCH = 3;                 // bitta operatorga bir vaqtda ko'pi bilan shuncha sahifa so'rovi
 const BIG_PAGE = 500;                 // sahifasi shundan katta bo'lsa (FS Travel) — bir martada bitta sahifa
 const cents = (n) => Math.round(n * 100) / 100;
@@ -749,7 +754,8 @@ async function searchState(op, q, town, st, ctl, started, metaMs = 0) {
     const dayP = wantA ? pages(op, qsFor(q.date, q.date), planOk ? planOk.aNext || page : page, pageCount(op.id, page > 1 ? MORE_PAGES : MAX_PAGES), ctl.signal, deadline, firstDone, undefined, neighborsFirst, { keep: keepA }) : null;
     if (!wantA) firstDone();
     // B: 1-qidiruvda — A ning 1-sahifasiga qarab; "Yana yuklash"da — reja bo'yicha (reja yo'q bo'lsa — ikkalasi)
-    const bP = !dayOk ? null : (page === 1
+    // NIGHT_STREAM o'chiq bo'lsa (sukut) — B umuman so'ralmaydi: operatorga faqat bitta so'rov
+    const bP = !NIGHT_STREAM ? null : !dayOk ? null : (page === 1
       // A ning 1-sahifasi kelmadi (xato / "временно недоступен") — B ham so'ralmaydi; A bo'sh yoki tungi reys belgisi — so'raladi
       ? firstPage.then(() => firstRows === null || (firstRows.length && !overnight(firstRows)) ? null
         : pages(op, qsFor(d1, d1), 1, pageCount(op.id, MAX_PAGES), ctl.signal, deadline, null, undefined, null, { keep: useful }))

@@ -1,4 +1,8 @@
 'use strict';
+// Bu testlar ko'p sahifali / tungi reys mexanikasini tekshiradi (sukut: 1 sahifa, 1 so'rov). Shuning uchun shu yo'lni
+// yoqamiz: LIVE_MAX_PAGES=6 (ko'p sahifa), LIVE_NIGHT_STREAM=1 (tungi reys oqimi).
+process.env.LIVE_MAX_PAGES = '6';
+process.env.LIVE_NIGHT_STREAM = '1';
 // Paketlar to'liqligi, holatlar va hisob (funnel) — 2026-12-10.
 // Bu testlar LOKAL namunalar bilan (soxta operator) — jonli operator kabineti bilan tasdiq emas.
 // Kompas Langkavi summalari (PROMO 1 335 / BLOCK 1 395 USD) — tarixiy namuna, faqat testda.

@@ -1,4 +1,6 @@
 'use strict';
+// Ko'p sahifali qo'shni kunlar mexanikasi (sukut: 1 sahifa) — shu yo'lni yoqamiz
+process.env.LIVE_MAX_PAGES = '6';
 // Qo'shni kunlar (sayt "Sana bo'yicha eng arzon narx" tasmasi): operator qatorlarni sana bo'yicha tartiblab, 1-sahifani oldingi
 // kunlar bilan to'ldirsa ham, keyingi kunlarning eng arzon paketlari olinishi kerak.
 // 2026-12-05, Kompas, Maldiv 9–15 dek: 1-sahifa (100 qator) = 9-dek 46 + 10-dek 36 + 11-dek 18; 14-dekdagi $2316 tasmada "—" edi.
