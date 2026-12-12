@@ -95,6 +95,25 @@ test('Pegas: DurationsInNights — tunlar ro\'yxati; oraliqdan tashqari paket ol
   assert.deepEqual(e.offers.map(o => o.nights), [7]);
 });
 
+test('Pegas tungi reys (Maldiv 2026-12-11): jo\'nash 20, kirish 21, mehmonxona 6 tun, qaytish 27 — 7 tunlik paket ("6+1"), tashlanmaydi', () => {
+  const pegas = require('../server/live/pegas');
+  const item = (dep, inDay, hn, backDep) => ({ PackageId: 1, Duration: hn, Price: 2500, CurrencyId: 37,
+    HotelServices: [{ HotelId: 5, CheckInDate: inDay + 'T00:00:00', DurationInNights: hn, RoomCategoryId: 6, MealId: 3, Availability: 0 }],
+    FlightServices: [{ Availability: 0, Segments: [{ DepartureAirportId: 1, ArrivalAirportId: 2, DepartureDateTime: dep }] },
+      { Availability: 0, Segments: [{ DepartureAirportId: 2, ArrivalAirportId: 1, DepartureDateTime: backDep }] }] });
+  const ref = { soitni: { 5: 'Sun Island' }, IdToCurrencyIndex: { 37: { co: 'USD' } } };
+  const P = require('../js/price.js');
+  const [night] = pegas.parseItems({ id: 'pegas' }, { Items: [item('2026-12-20T16:35:00', '2026-12-21', 6, '2026-12-27T23:30:00')], Reference: ref });
+  assert.deepEqual([night.depDate, night.checkIn, night.nights, night.hotelNights], ['2026-12-20', '2026-12-21', 7, 6]);
+  assert.deepEqual(P.nightsSplit(night, 7), { hotel: 6, extra: 1, total: 7 });
+  // Kunduzgi reys (Turkiya/BAA): kirish = jo'nash kuni — o'zgarmaydi
+  const [day] = pegas.parseItems({ id: 'pegas' }, { Items: [item('2026-12-20T08:00:00', '2026-12-20', 7, '2026-12-27T10:00:00')], Reference: ref });
+  assert.deepEqual([day.nights, day.hotelNights], [7, 7]);
+  // Kech qaytish (kirish = jo'nash kuni, qaytish 28-tun): tunlar Pegas Duration bo'yicha qoladi
+  const [late] = pegas.parseItems({ id: 'pegas' }, { Items: [item('2026-12-20T08:00:00', '2026-12-20', 7, '2026-12-28T01:00:00')], Reference: ref });
+  assert.equal(late.nights, 7);
+});
+
 test('"Qidirish" (fresh=1): bazadagi natija faqat 10 daqiqadan yangi bo\'lsa yangi deb beriladi; 45 daqiqalik — "aged", operator fonda qayta so\'raladi', async () => {
   let clock = Date.parse('2026-12-02T07:00:00Z');
   let calls = 0;

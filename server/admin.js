@@ -114,7 +114,31 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
     return s;
   }
   const authed = (req) => !!sessionOf(req);
-  const dropSessions = (userId) => sessions.forEach((s, tok) => { if (s.userId === userId) sessions.delete(tok); });
+  const dropSessions = (userId, keep) => sessions.forEach((s, tok) => { if (s.userId === userId && tok !== keep) sessions.delete(tok); });
+
+  // Admin akkauntiga tegadigan amallar (yaratish, parol, o'chirish, 2FA): ochiq qolgan yoki o'g'irlangan sessiyaning
+  // o'zi yetmaydi — amalni bajarayotgan admin O'Z parolini (2FA yoqilgan bo'lsa kodini ham) qayta kiritadi.
+  // Umumiy parol bilan kirgan sessiya — ADMIN_PASSWORD ni. Javob: null (tasdiqlandi) yoki xato kodi.
+  function confirmSelf(req, body) {
+    const me = sessionOf(req);
+    const pw = typeof body.confirmPassword === 'string' && body.confirmPassword.length <= 256 ? body.confirmPassword : '';
+    if (!me || !pw) return 'confirm_required';
+    let error = null;
+    if (me.userId) {
+      const u = users.byId(me.userId);
+      if (!authUsers.verifyPassword(pw, u.pass_hash)) error = 'bad_confirm';
+      else if (u.totp_on) {
+        if (!body.confirmCode) return 'confirm_required';
+        const k = authUsers.verifyCode(u.totp_secret, body.confirmCode, { lastCounter: u.totp_last });
+        if (k == null || !users.useCounter(u.id, k)) error = 'bad_confirm_code';
+      }
+    } else if (!passHash || !crypto.timingSafeEqual(hash(pw), passHash)) error = 'bad_confirm';
+    if (!error) { me.badConfirm = 0; return null; }
+    if (shield) shield.report(clientIp(req), 'auth_fail', 'admin_confirm');
+    me.badConfirm = (me.badConfirm || 0) + 1;
+    if (me.badConfirm >= LOGIN_TRIES_PER_MIN) sessions.delete(tokenOf(req));        // parol topishga urinish — sessiya yopiladi
+    return error;
+  }
   function tooMany(ip) {
     const now = Date.now();
     const list = (tries.get(ip) || []).filter(ts => now - ts < 60000);
@@ -297,10 +321,13 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
       const body = await jsonBody(req);
       if (!body) return sendJson(res, 400, { error: 'bad_request' });
       const me = sessionOf(req);
+      // Tekshiruv xatosi 403 (401 emas): panel sessiyani tugagan deb o'ylamasin
+      const denied = () => { const error = confirmSelf(req, body); if (error) sendJson(res, 403, { error }); return !!error; };
       if (route === '/admins/create') {
         if (!authUsers.validLogin(body.login)) return sendJson(res, 400, { error: 'bad_login' });
         if (!authUsers.validPassword(body.password)) return sendJson(res, 400, { error: 'weak_admin_password' });
         if (users.byLogin(body.login)) return sendJson(res, 409, { error: 'login_taken' });
+        if (denied()) return;
         const id = users.create(body.login, authUsers.hashPassword(body.password));
         // Umumiy parol bilan kirgan sessiya birinchi akkaunt yaratilgach ham shu safar ishlab turadi (o'zini bloklamasin)
         return sendJson(res, 200, { admins: users.list(), created: id });
@@ -310,8 +337,9 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
       if (route === '/admins/password') {
         if (!u) return sendJson(res, 404, { error: 'not_found' });
         if (!authUsers.validPassword(body.password)) return sendJson(res, 400, { error: 'weak_admin_password' });
+        if (denied()) return;
         users.setPassword(u.id, authUsers.hashPassword(body.password));
-        if (!me || me.userId !== u.id) dropSessions(u.id);                   // boshqaning paroli almashdi — uning sessiyalari tugaydi
+        dropSessions(u.id, tokenOf(req));                   // parol almashdi — shu akkauntning boshqa sessiyalari tugaydi
         return sendJson(res, 200, { admins: users.list() });
       }
       if (route === '/admins/disable') {
@@ -319,18 +347,21 @@ function createAdminApi({ db, sendJson, readBody, notify, password, accounts, sh
         const off = body.disabled !== false;
         if (off && users.count() <= 1 && !u.disabled) return sendJson(res, 409, { error: 'last_admin' });
         if (off && me && me.userId === u.id) return sendJson(res, 409, { error: 'self' });
+        if (denied()) return;
         users.setDisabled(u.id, off);
         if (off) dropSessions(u.id);
         return sendJson(res, 200, { admins: users.list() });
       }
       if (route === '/admins/totp/reset') {
         if (!u) return sendJson(res, 404, { error: 'not_found' });
+        if (denied()) return;
         users.setTotp(u.id, '', false);
         return sendJson(res, 200, { admins: users.list() });
       }
       // 2FA ni yoqish — faqat o'zi uchun: avval sir (ilovaga kiritiladi), keyin ilova bergan kod bilan tasdiq
       if (route === '/admins/totp/start') {
         if (!me || !me.userId) return sendJson(res, 409, { error: 'personal_only' });
+        if (denied()) return;
         const secret = authUsers.newSecret();
         pendingTotp.set(me.userId, { secret, exp: Date.now() + 10 * 60000 });
         return sendJson(res, 200, { secret, uri: authUsers.otpauthUri(me.login, secret) });

@@ -9,6 +9,12 @@
  *   📤 Kanalga joylash — bot kanalingizda admin bo'lsa, postni bir tugma bilan joylaydi.
  *   🖼 O'z rasmingizni yuborsangiz — post shu rasm bilan chiqadi (sukut bo'yicha — yo'nalish rasmi).
  *   ⚙️ Sozlamalar — bot tili, post tili (UZ / RU / ikkalasi), uchish shahri, kanal, telefon, ustama foizi.
+ *   💬 Erkin so'rov — "Antalya 20-dekabr 7 kecha 2 kishi 5* AI $1500 gacha" deb yozilsa, shu mezonlar bilan qidiradi
+ *      (qoidaviy tahlilchi js/agent-parser.js, tashqi xizmatsiz).
+ *   🗓 Kunlik post — har kuni belgilangan soatda tanlangan yo'nalishning Top-5 posti tayyorlanib, suhbatga yuboriladi
+ *      (kanalga o'zi chiqmaydi — "Kanalga joylash" tugmasi bilan).
+ *   🔔 Narx kuzatuvi — tanlangan turning narxi o'zgarsa xabar beradi.
+ *   Nazoratchi — operatorlardagi muammoni owner'ga yuboradi (server/telegram/watchdog.js).
  *
  * Kirish: firma saytda (Kirish → tariflar oynasi → "Botni ulash kodi") kod oladi va botga /link KOD yuboradi.
  * TELEGRAM_OPEN=1 bo'lsa — ulanmagan foydalanuvchilar ham ishlata oladi (sinov uchun).
@@ -25,6 +31,9 @@ const fs = require('fs');
 const { createTelegramApi } = require('./api');
 const P = require('./post');
 const { createPaymentDesk } = require('./payments');
+const { createWatchdog } = require('./watchdog');
+const agentParser = require('../../js/agent-parser');
+const { runBackground } = require('../live/bg');
 
 const COUNTRIES = ['tr', 'ae', 'eg', 'ge', 'az', 'th', 'vn', 'my', 'lk', 'mv', 'id'];
 const FROM_IDS = ['tas', 'skd', 'bhk', 'ugc', 'nma', 'feg', 'azn', 'tmj', 'nvi', 'ksq', 'ncu', 'dyu'];
@@ -33,6 +42,9 @@ const MAX_RESULTS = 8;
 const ACTIONS_PER_MIN = 25;
 const SEARCHES_PER_10MIN = 8;
 const POSTS_PER_DAY = 40;
+const MAX_WATCHES = 5;
+const WATCH_EVERY_MS = 3 * 3600000;       // bitta kuzatuv shundan tez-tez tekshirilmaydi (operatorlarga so'rov ko'paymasin)
+const TICK_MS = 10 * 60000;
 
 const TXT = {
   uz: {
@@ -50,7 +62,11 @@ const TXT = {
     when_soon: 'Yaqin 2 hafta', when_month: 'Keyingi oy', when_date: '📆 Sanani yozaman',
     ask_date: 'Uchish sanasini yozing, masalan: <code>15.12</code> yoki <code>2026-12-15</code>', bad_date: 'Sana tushunilmadi yoki o\'tib ketgan. Masalan: <code>15.12</code>',
     searching: '🔎 Operatorlardan narxlar so\'ralmoqda… (10–40 soniya)',
-    found: '<b>{c}</b> · {from} · {n} kecha · 2 kishi\nTopildi: {k} ta tur. Eng arzonlari (narx — ustamangiz {m}% bilan):\nPost uchun turni tanlang 👇',
+    found: '<b>{c}</b> · {from} · {n} kecha · {p} kishi\nTopildi: {k} ta tur. Eng arzonlari (narx — ustamangiz {m}% bilan):\nPost uchun turni tanlang 👇',
+    understood: '🔎 Tushundim: <b>{x}</b>', free_hint: 'So\'rovni oddiy matn bilan ham yozishingiz mumkin, masalan:\n<code>Antalya 20-dekabr 7 kecha 2 kishi 5* AI $1500 gacha</code>',
+    watch: '🔔 Narxni kuzatish', watch_on: '🔔 Kuzatuvga qo\'shildi: <b>{h}</b>, {d}. Narx o\'zgarsa xabar beraman.', watch_max: 'Kuzatuvda {n} ta tur bor — avval birini to\'xtating.', watch_off: 'Kuzatuv to\'xtatildi.', watch_stop: '✖️ Kuzatuvni to\'xtatish',
+    price_down: '📉 <b>Narx tushdi</b>\n{h}, {d}\n{a} → <b>{b}</b> (mijoz narxi)', price_up: '📈 <b>Narx ko\'tarildi</b>\n{h}, {d}\n{a} → <b>{b}</b> (mijoz narxi)', price_gone: '❔ <b>Tur operator ro\'yxatida ko\'rinmayapti</b>\n{h}, {d}\nSotib bo\'lingan bo\'lishi mumkin — kuzatuv to\'xtatildi.',
+    s_daily: '🗓 Kunlik post: {x}', daily_choose: '🗓 Har kuni soat {h}:00 da qaysi yo\'nalish bo\'yicha Top-5 post tayyorlab beray?', daily_off: 'O\'chirish', daily_set: '✅ Kunlik post yoqildi: <b>{c}</b>, 7 kecha, har kuni {h}:00. Post shu yerga keladi, kanalga bir tugma bilan joylaysiz.', daily_stopped: 'Kunlik post o\'chirildi.', daily_ready: '🗓 Bugungi post tayyor 👆',
     none: '😕 Bu sanalarga {c} bo\'yicha haqiqiy narx topilmadi. Boshqa sana, tunlar soni yoki uchish shahrini tanlab ko\'ring.',
     live_off: 'Hozir operatorlardan narx olib bo\'lmadi. Birozdan keyin urinib ko\'ring.',
     top5: '📰 Top-5 — bitta postda', again: '🔄 Boshqa sana', req_note: '⏳ — mehmonxonada joy so\'rov bo\'yicha (operator tasdiqlaydi).',
@@ -90,7 +106,11 @@ const TXT = {
     when_soon: 'Ближайшие 2 недели', when_month: 'Следующий месяц', when_date: '📆 Ввести дату',
     ask_date: 'Напишите дату вылета, например: <code>15.12</code> или <code>2026-12-15</code>', bad_date: 'Не удалось понять дату или она прошла. Например: <code>15.12</code>',
     searching: '🔎 Запрашиваю цены у операторов… (10–40 секунд)',
-    found: '<b>{c}</b> · {from} · {n} ноч. · 2 чел.\nНайдено туров: {k}. Самые выгодные (цена — с вашей наценкой {m}%):\nВыберите тур для поста 👇',
+    found: '<b>{c}</b> · {from} · {n} ноч. · {p} чел.\nНайдено туров: {k}. Самые выгодные (цена — с вашей наценкой {m}%):\nВыберите тур для поста 👇',
+    understood: '🔎 Понял: <b>{x}</b>', free_hint: 'Запрос можно написать обычным текстом, например:\n<code>Анталья 20 декабря 7 ночей 2 взрослых 5* AI бюджет $1500</code>',
+    watch: '🔔 Следить за ценой', watch_on: '🔔 Добавил в отслеживание: <b>{h}</b>, {d}. Сообщу, если цена изменится.', watch_max: 'Отслеживается уже {n} туров — сначала остановите один.', watch_off: 'Отслеживание остановлено.', watch_stop: '✖️ Не следить',
+    price_down: '📉 <b>Цена снизилась</b>\n{h}, {d}\n{a} → <b>{b}</b> (цена клиента)', price_up: '📈 <b>Цена выросла</b>\n{h}, {d}\n{a} → <b>{b}</b> (цена клиента)', price_gone: '❔ <b>Тура нет в списке оператора</b>\n{h}, {d}\nВозможно, распродан — отслеживание остановлено.',
+    s_daily: '🗓 Пост дня: {x}', daily_choose: '🗓 По какому направлению готовить пост Топ-5 каждый день в {h}:00?', daily_off: 'Выключить', daily_set: '✅ Пост дня включён: <b>{c}</b>, 7 ночей, каждый день в {h}:00. Пост придёт сюда, в канал — одной кнопкой.', daily_stopped: 'Пост дня выключен.', daily_ready: '🗓 Пост на сегодня готов 👆',
     none: '😕 На эти даты по направлению {c} реальных цен не найдено. Попробуйте другую дату, количество ночей или город вылета.',
     live_off: 'Сейчас не удалось получить цены операторов. Попробуйте чуть позже.',
     top5: '📰 Топ-5 — одним постом', again: '🔄 Другая дата', req_note: '⏳ — места в отеле под запрос (подтверждает оператор).',
@@ -119,7 +139,8 @@ const TXT = {
 };
 const PLANG = { uz: 'UZ', ru: 'RU', both: 'UZ + RU' };
 
-function createTelegramBot({ token, db, accounts, live, root, demo = false, open = false, log = console, apiImpl, now = Date.now, rejectedRetryMs = 5 * 60000, requirePaid = false }) {
+function createTelegramBot({ token, db, accounts, live, root, demo = false, open = false, log = console, apiImpl, now = Date.now, rejectedRetryMs = 5 * 60000, requirePaid = false,
+  dailyHour = Number(process.env.TELEGRAM_DAILY_HOUR) || 10, watchdog = (process.env.WATCHDOG || '1').trim() !== '0' }) {
   const api = apiImpl || createTelegramApi(token);
   const raw = db.raw;
   const site = P.loadSite(root);
@@ -144,7 +165,16 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
     save: raw.prepare(`UPDATE tg_chats SET agency_id = ?, lang = ?, post_lang = ?, from_city = ?, channel = ?, channel_title = ?, phone = ?, state = ?, updated_at = ?
                        WHERE chat_id = ?`),
     post: raw.prepare('INSERT INTO tg_posts (chat_id, target, summary, at) VALUES (?, ?, ?, ?)'),
-    postsToday: raw.prepare('SELECT COUNT(*) AS n FROM tg_posts WHERE chat_id = ? AND target = ? AND at >= ?')
+    postsToday: raw.prepare('SELECT COUNT(*) AS n FROM tg_posts WHERE chat_id = ? AND target = ? AND at >= ?'),
+    dailyGet: raw.prepare('SELECT setting FROM tg_daily WHERE chat_id = ?'),
+    dailySet: raw.prepare('INSERT INTO tg_daily (chat_id, setting) VALUES (?, ?) ON CONFLICT(chat_id) DO UPDATE SET setting = excluded.setting'),
+    dailyDel: raw.prepare('DELETE FROM tg_daily WHERE chat_id = ?'),
+    dailyChats: raw.prepare('SELECT chat_id FROM tg_daily'),
+    watchAdd: raw.prepare('INSERT INTO tg_watches (chat_id, offer, price, checked_at, created_at) VALUES (?, ?, ?, ?, ?)'),
+    watchesOf: raw.prepare('SELECT * FROM tg_watches WHERE chat_id = ?'),
+    watchDue: raw.prepare('SELECT * FROM tg_watches WHERE checked_at <= ? ORDER BY checked_at LIMIT 20'),
+    watchSet: raw.prepare('UPDATE tg_watches SET price = ?, checked_at = ? WHERE id = ?'),
+    watchDel: raw.prepare('DELETE FROM tg_watches WHERE id = ? AND chat_id = ?')
   };
 
   // ---------- Suhbat yozuvi ----------
@@ -235,15 +265,29 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
   const compact = (x) => ({
     co: x.co, cid: x.cid || null, c: x.c || '', h: String(x.h).slice(0, 120), s: x.s || 0, d: x.d,
     dd: /^\d{4}-\d{2}-\d{2}$/.test(x.dd || '') ? x.dd : null, n: x.n, m: x.m || null, mr: x.mr || '',
-    rc: x.rc || null, r: x.r ? String(x.r).slice(0, 80) : '', p: x.p, adults: 2, fr: x.fr, dep: x.dep == null ? null : x.dep,
-    fn: x.fn || '', al: x.al || '', g: !!x.g, op: x.op || '', ok: x.ok !== false
+    rc: x.rc || null, r: x.r ? String(x.r).slice(0, 80) : '', p: x.p, adults: x.adults || 2, fr: x.fr, dep: x.dep == null ? null : x.dep,
+    fn: x.fn || '', al: x.al || '', g: !!x.g, op: x.op || '', ok: x.ok !== false, oid: x.oid || null, kids: x.kids || ''
   });
+
+  const slug = (v) => String(v || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, '');
+  // Erkin so'rovdagi qo'shimcha shartlar: yulduz, ovqat, kurort, mehmonxona, byudjet (mijoz narxi, USD)
+  function matches(o, f, markup) {
+    if (!f) return true;
+    if (f.stars && !(o.s >= f.stars)) return false;
+    if (f.meal && !(o.m === f.meal || (f.meal === 'AI' && o.m === 'UAI') || (f.meal === 'RO' && !o.m))) return false;
+    if (f.city && o.cid !== f.city && cityIdOf(o.c) !== f.city) return false;
+    if (f.hotel && !slug(o.h).includes(slug(f.hotel))) return false;
+    if (f.budget && P.clientPrice(o.p, markup) > f.budget) return false;
+    return true;
+  }
+  const paxOf = (st) => (st.adults || 2) + (st.kids ? String(st.kids).split(',').length : 0);
 
   async function findTours(c) {
     const st = c.st;
     const out = [];
+    const adults = st.adults || 2;
     if (demo) {
-      const qd = { from: c.from_city, nights: st.nights, adults: 2, childAges: [], rooms: 1 };
+      const qd = { from: st.from || c.from_city, nights: st.nights, adults, childAges: st.kids ? String(st.kids).split(',').map(Number) : [], rooms: 1 };
       const hotels = TB.HOTELS.filter(h => h.country === st.country);
       centers(st).forEach(center => {
         for (let k = -3; k <= 3; k++) {
@@ -251,8 +295,8 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
           if (d <= today()) continue;
           hotels.forEach(h => TB.offersFor(h, qd, d).forEach(o => {
             if (o.avail === 'stop') return;
-            out.push(compact({ co: h.country, cid: h.city, h: h.name, s: h.stars, d, n: st.nights, m: o.meal, rc: o.room, p: o.price,
-              fr: c.from_city, dep: o.ticket ? o.ticket.dep : null, fn: o.ticket ? o.ticket.no : '', al: o.ticket ? o.ticket.airline : '', g: o.gds, op: o.op.name,
+            out.push(compact({ adults: paxOf(st), kids: st.kids, oid: o.op.id, co: h.country, cid: h.city, h: h.name, s: h.stars, d, n: st.nights, m: o.meal, rc: o.room, p: o.price,
+              fr: st.from || c.from_city, dep: o.ticket ? o.ticket.dep : null, fn: o.ticket ? o.ticket.no : '', al: o.ticket ? o.ticket.airline : '', g: o.gds, op: o.op.name,
               ok: o.avail === 'ok' || o.avail === 'few' }));
           }));
         }
@@ -262,15 +306,17 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
       let anyOk = false;
       for (const center of centers(st)) {
         const date = center <= today() ? P.addDays(today(), 4) : center;
-        const data = await live.search('tours', { country: st.country, date, nights: String(st.nights), adults: '2', from: c.from_city, window: '0' });
+        const params = { country: st.country, date, nights: String(st.nights), adults: String(adults), from: st.from || c.from_city, window: '0' };
+        if (st.kids) params.children = String(st.kids);
+        const data = await live.search('tours', params);
         if ((data.operators || []).some(o => o.status === 'ok' || o.status === 'empty')) anyOk = true;
         (data.offers || []).forEach(o => {
           // Sotuvi to'xtagan va reysda joy qolmaganlar chiqmaydi; "so'rov bo'yicha" (req) — sotiladi (operatorlarda ko'pi shunday)
           if (o.avail === 'stop' || o.seats === 'none' || !(o.price > 0) || o.nights !== st.nights) return;
           // Uchish vaqti: operator chiptasi bo'lsa — undan, aks holda tur qatorining o'zidan (06.12.2026 10:25)
           const dep = o.ticket && o.ticket.dep != null ? o.ticket.dep : (typeof o.dep === 'number' ? o.dep : null);
-          out.push(compact({ co: st.country, cid: cityIdOf(o.city), c: o.city, h: o.hotel, s: o.stars, d: o.checkIn, dd: o.depDate, n: o.nights, m: o.meal !== 'RO' ? o.meal : null, mr: o.mealRaw,
-            r: o.room, p: o.price, fr: c.from_city, dep, fn: o.ticket ? o.ticket.no : '', al: o.ticket ? o.ticket.airline : '',
+          out.push(compact({ adults: paxOf(st), kids: st.kids, oid: o.opId, co: st.country, cid: cityIdOf(o.city), c: o.city, h: o.hotel, s: o.stars, d: o.checkIn, dd: o.depDate, n: o.nights, m: o.meal !== 'RO' ? o.meal : null, mr: o.mealRaw,
+            r: o.room, p: o.price, fr: st.from || c.from_city, dep, fn: o.ticket ? o.ticket.no : '', al: o.ticket ? o.ticket.airline : '',
             g: o.gds, op: OP_NAME[o.opId] || o.opId, ok: o.avail === 'ok' || o.avail === 'few' }));
         });
       }
@@ -280,14 +326,16 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
     // Ro'yxat: avval joyi borlar narx bo'yicha, so'ng "so'rov bo'yicha"lar — agar joyi borlar yetmasa
     const better = (a, b) => (a.ok !== b.ok ? a.ok : a.p !== b.p ? a.p < b.p : a.dep != null && b.dep == null);
     const best = {};
-    out.forEach(o => {
+    const markup = markupOf(c);
+    const found = out.filter(o => matches(o, st.filters, markup));
+    found.forEach(o => {
       const k = (o.h + '|' + (o.cid || o.c)).toLowerCase();
       if (!best[k] || better(o, best[k])) best[k] = o;
     });
     const all = Object.values(best);
     const sure = all.filter(o => o.ok).sort((a, b) => a.p - b.p);
     const req = all.filter(o => !o.ok).sort((a, b) => a.p - b.p);
-    return { total: out.length, list: sure.concat(req).slice(0, MAX_RESULTS) };
+    return { total: found.length, list: sure.concat(req).slice(0, MAX_RESULTS) };
   }
 
   // ---------- Ekranlar ----------
@@ -330,7 +378,7 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
       (i + 1) + '. ' + o.h.slice(0, 26) + (o.s ? ' ' + o.s + '★' : '') + ' · ' + o.d.slice(8, 10) + '.' + o.d.slice(5, 7) + ' · $' + P.clientPrice(o.p, m) + (o.ok ? '' : ' ⏳'),
       'o:' + v + ':' + i)]);
     buttons.push([btn(tx(c, 'top5'), 'top:' + v)], [btn(tx(c, 'again'), 'again')]);
-    const text = tx(c, 'found', { c: n.country(c.st.country), from: n.fromForm(c.from_city), n: c.st.nights, k: total, m })
+    const text = tx(c, 'found', { c: n.country(c.st.country), from: n.fromForm(c.st.from || c.from_city), n: c.st.nights, k: total, m, p: paxOf(c.st) })
       + (c.st.results.some(o => !o.ok) ? '\n' + tx(c, 'req_note') : '');
     await send(c, text, { inline_keyboard: buttons });
   }
@@ -348,6 +396,7 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
   const previewKb = (c) => ({
     inline_keyboard: [
       [btn(tx(c, 'publish'), 'pub')],
+      ...(c.st.sel === 'top' ? [] : [[btn(tx(c, 'watch'), 'watch')]]),
       [btn(tx(c, 'photo'), 'photo'), btn(tx(c, 'plang', { x: PLANG[c.post_lang] || 'UZ' }), 'pl')],
       [btn(tx(c, 'back'), 'list')]
     ]
@@ -416,11 +465,124 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
         [btn(tx(c, 's_lang'), 'set:lang'), btn(tx(c, 's_plang', { x: PLANG[c.post_lang] || 'UZ' }), 'set:pl')],
         [btn(tx(c, 's_from', { x: n.fromName(c.from_city) }), 'set:from')],
         [btn(tx(c, 's_ch'), 'set:ch'), btn(tx(c, 's_ph'), 'set:ph')],
-        [btn(tx(c, 's_mk', { m }), 'set:mk')]
+        [btn(tx(c, 's_mk', { m }), 'set:mk')],
+        [btn(tx(c, 's_daily', { x: dailyOf(c) ? n.country(dailyOf(c).country) : tx(c, 'none_v') }), 'set:daily')]
       ]
     });
   }
   const escH = (s) => String(s == null ? '' : s).replace(/[&<>]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]));
+
+  // ---------- Erkin so'rov ----------
+  // Matnda davlat yoki kurort bo'lsa — shu mezonlar bilan qidiruv; aks holda false (menyu ko'rsatiladi)
+  async function freeSearch(c, text) {
+    const x = agentParser.parseNaturalLanguage(text).parameters;
+    if (!x.country || !COUNTRIES.includes(x.country)) return false;
+    let date = null;
+    if (x.date) {
+      date = parseDate(x.date);
+      if (!date) { await send(c, tx(c, 'bad_date')); return true; }
+    }
+    const nights = x.nights >= 1 && x.nights <= 30 ? x.nights : 7;
+    const adults = x.adults >= 1 && x.adults <= 8 ? x.adults : 2;
+    const kids = (x.childrenAges || []).filter(a => a >= 0 && a <= 17).slice(0, 4).join(',');
+    const from = FROM_IDS.includes(x.departureAirport) ? x.departureAirport : c.from_city;
+    const city = x.destination ? cityIdOf(x.destination) : null;
+    const budget = !x.budget ? null : x.currency === 'USD' ? x.budget : x.currency === 'UZS' && TB.UZS_RATE ? Math.round(x.budget / TB.UZS_RATE) : null;
+    const filters = { stars: x.hotelStars || null, meal: x.mealPlan || null, city, hotel: x.hotelName || null, budget };
+    c.st = { step: 'searching', from, country: x.country, nights, adults, kids, filters, when: date ? 'date' : 'soon', date };
+    save(c);
+    const n = nm(c);
+    const what = [n.country(x.country), city ? n.city(city) : null, n.fromForm(from), date ? date.slice(8, 10) + '.' + date.slice(5, 7) : tx(c, 'when_soon'),
+      nights + (c.lang === 'ru' ? ' ноч.' : ' kecha'), paxOf(c.st) + (c.lang === 'ru' ? ' чел.' : ' kishi'),
+      filters.stars ? filters.stars + '★+' : null, filters.meal, filters.hotel, filters.budget ? '≤ $' + filters.budget : null].filter(Boolean).join(' · ');
+    await send(c, tx(c, 'understood', { x: escH(what) }));
+    await runSearch(c);
+    return true;
+  }
+
+  // ---------- Kunlik post ----------
+  const localNow = () => new Date(now() + 5 * 3600000);                  // Toshkent vaqti
+  const dailyOf = (c) => {
+    try { const d = JSON.parse((q.dailyGet.get(c.chat_id) || {}).setting || 'null'); return d && COUNTRIES.includes(d.country) ? d : null; }
+    catch (e) { return null; }
+  };
+  const setDaily = (c, value) => { if (value) q.dailySet.run(c.chat_id, JSON.stringify(value)); else q.dailyDel.run(c.chat_id); };
+  async function sendDaily(chatId) {
+    const row = q.get.get(chatId);
+    if (!row) return false;
+    const c = chatOf({ id: chatId }, null);
+    const daily = dailyOf(c);
+    const day = localNow().toISOString().slice(0, 10), hour = localNow().getUTCHours();
+    // Faqat belgilangan soatdan keyingi 8 soat ichida (tunda qayta ishga tushsa yarim kechasi xabar ketmaydi)
+    if (!daily || daily.last === day || hour < dailyHour || hour >= dailyHour + 8) return false;
+    if (!allowed(c) || !planOk(c) || String(c.st.step || '').startsWith('await_')) return false;
+    setDaily(c, Object.assign({}, daily, { last: day }));
+    const st = { step: 'preview', country: daily.country, nights: daily.nights || 7, when: 'soon', ver: (c.st.ver || 0) + 1 };
+    const r = await findTours(Object.assign({}, c, { st }));
+    if (!r.list.length) return false;
+    c.st = Object.assign(st, { results: r.list, sel: 'top', photo: null });
+    save(c);
+    await showPreview(c);
+    await send(c, tx(c, 'daily_ready'));
+    return true;
+  }
+  async function dailyTick() {
+    let sent = 0;
+    for (const row of q.dailyChats.all()) {
+      await enqueue(row.chat_id, async () => { if (await sendDaily(row.chat_id)) sent++; }, true);
+    }
+    return sent;
+  }
+
+  // ---------- Narx kuzatuvi ----------
+  const dm = (iso) => iso.slice(8, 10) + '.' + iso.slice(5, 7);
+  const sameTour = (a, o) => (o.opId === a.oid && o.checkIn === a.d && o.nights === a.n && slug(o.hotel) === slug(a.h)
+    && slug(o.room) === slug(a.r) && slug(o.mealRaw) === slug(a.mr));
+  function addWatch(c) {
+    const o = c.st.results && c.st.results[c.st.sel];
+    if (!o) return send(c, tx(c, 'expired'));
+    const list = q.watchesOf.all(c.chat_id);
+    const already = list.some(w => { const x = JSON.parse(w.offer); return x.h === o.h && x.d === o.d && x.r === o.r && x.mr === o.mr && x.oid === o.oid; });
+    if (!already && list.length >= MAX_WATCHES) return send(c, tx(c, 'watch_max', { n: MAX_WATCHES }));
+    if (!already) q.watchAdd.run(c.chat_id, JSON.stringify(o), o.p, now(), now());
+    return send(c, tx(c, 'watch_on', { h: escH(o.h), d: dm(o.d) }));
+  }
+  // Bitta kuzatuv: operatordan yangi javob kelmasa (xato, eski natija) — hech narsa o'zgartirilmaydi va xabar yuborilmaydi
+  async function checkWatch(w) {
+    const o = JSON.parse(w.offer);
+    const drop = () => q.watchDel.run(w.id, w.chat_id);
+    if (o.d <= today()) return drop();
+    const row = q.get.get(w.chat_id);
+    if (!row) return drop();
+    const c = chatOf({ id: w.chat_id }, null);
+    q.watchSet.run(w.price, now(), w.id);
+    if (!allowed(c) || !planOk(c)) return null;
+    const params = { country: o.co, date: o.d, nights: String(o.n), adults: String(o.kids ? o.adults - o.kids.split(',').length : o.adults), from: o.fr, window: '0' };
+    if (o.kids) params.children = o.kids;
+    const data = await runBackground(() => live.search('tours', params));   // fon ishi: operator limitining faqat bir qismi
+    const op = (data.operators || []).find(x => x.id === o.oid);
+    if (!op || op.stale || (op.status !== 'ok' && op.status !== 'empty')) return null;
+    const prices = (data.offers || []).filter(x => sameTour(o, x) && !x.stale && x.price > 0 && x.avail !== 'stop' && x.seats !== 'none').map(x => x.price);
+    const stop = { inline_keyboard: [[btn(tx(c, 'watch_stop'), 'unwatch:' + w.id)]] };
+    if (!prices.length) {
+      // Operatorda yana sahifalar bo'lsa yoki natija chala bo'lsa — "yo'q" deb aytilmaydi
+      if (op.more || op.incomplete) return null;
+      drop();
+      return send(c, tx(c, 'price_gone', { h: escH(o.h), d: dm(o.d) }));
+    }
+    const price = Math.min(...prices);
+    if (Math.abs(price - w.price) < Math.max(10, w.price * 0.01)) return null;
+    q.watchSet.run(price, now(), w.id);
+    const m = markupOf(c);
+    return send(c, tx(c, price < w.price ? 'price_down' : 'price_up', { h: escH(o.h), d: dm(o.d), a: '$' + P.clientPrice(w.price, m), b: '$' + P.clientPrice(price, m) }), stop);
+  }
+  async function watchTick() {
+    const hour = localNow().getUTCHours();
+    if (demo || !live || typeof live.search !== 'function' || hour < 8 || hour >= 22) return 0;
+    const due = q.watchDue.all(now() - WATCH_EVERY_MS);
+    for (const w of due) await enqueue(w.chat_id, () => checkWatch(w), true);
+    return due.length;
+  }
 
   // ---------- Kiruvchi xabarlar ----------
   function parseDate(s) {
@@ -465,6 +627,7 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
     if (!allowed(c)) return send(c, tx(c, 'need_link'));
 
     const wantsPost = cmd === '/post' || text === TXT.uz.menu_post || text === TXT.ru.menu_post;
+    const wantsSettings = cmd === '/settings' || text === TXT.uz.menu_settings || text === TXT.ru.menu_settings;
     if (!planOk(c) && (wantsPost || c.st.step === 'await_date')) { c.st = {}; save(c); return send(c, tx(c, 'need_plan'), menu(c)); }
 
     // Kutilayotgan javoblar
@@ -511,8 +674,12 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
     }
 
     if (wantsPost) return askCountry(c);
-    if (cmd === '/settings' || text === TXT.uz.menu_settings || text === TXT.ru.menu_settings) return showSettings(c);
-    return send(c, tx(c, 'unknown'), menu(c));
+    if (wantsSettings) return showSettings(c);
+    if (text && !text.startsWith('/')) {
+      if (agentParser.parseNaturalLanguage(text).parameters.country && !planOk(c)) return send(c, tx(c, 'need_plan'), menu(c));
+      if (await freeSearch(c, text)) return null;
+    }
+    return send(c, tx(c, 'unknown') + '\n\n' + tx(c, 'free_hint'), menu(c));
   }
 
   async function onCallback(cb) {
@@ -532,7 +699,7 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
       return allowed(c) ? null : send(c, tx(c, 'need_link'));
     }
     if (!allowed(c)) return send(c, tx(c, 'need_link'));
-    if (!planOk(c) && ['c', 'n', 'w', 'again', 'o', 'top', 'list', 'photo', 'pub'].includes(k)) return send(c, tx(c, 'need_plan'), menu(c));
+    if (!planOk(c) && ['c', 'n', 'w', 'again', 'o', 'top', 'list', 'photo', 'pub', 'watch', 'daily'].includes(k)) return send(c, tx(c, 'need_plan'), menu(c));
 
     if (k === 'c' && COUNTRIES.includes(v)) { c.st = { step: 'nights', country: v }; save(c); return askNights(c); }
     if (k === 'n' && NIGHTS.includes(+v) && c.st.country) { c.st.nights = +v; c.st.step = 'when'; save(c); return askWhen(c); }
@@ -556,6 +723,14 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
     }
     if (k === 'photo') { c.st.step = 'await_photo'; save(c); return send(c, tx(c, 'send_photo')); }
     if (k === 'pub') return publish(c);
+    if (k === 'watch' && c.st.results && c.st.sel !== 'top') return addWatch(c);
+    if (k === 'unwatch') { q.watchDel.run(+v, c.chat_id); return send(c, tx(c, 'watch_off')); }
+    if (k === 'daily') {
+      if (v === 'off') { setDaily(c, null); return send(c, tx(c, 'daily_stopped')); }
+      if (!COUNTRIES.includes(v)) return null;
+      setDaily(c, { country: v, nights: 7 });
+      return send(c, tx(c, 'daily_set', { c: nm(c).country(v), h: dailyHour }));
+    }
 
     if (k === 'set') {
       if (v === 'lang') { c.lang = c.lang === 'uz' ? 'ru' : 'uz'; save(c); await send(c, '✅', menu(c)); return showSettings(c); }
@@ -563,6 +738,10 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
       if (v === 'from') { const n = nm(c); return send(c, tx(c, 'choose_from'), { inline_keyboard: rows(FROM_IDS.map(id => btn(n.fromName(id), 'from:' + id)), 3) }); }
       if (v === 'ch') { c.st.step = 'await_channel'; save(c); return send(c, tx(c, 'ask_channel')); }
       if (v === 'ph') { c.st.step = 'await_phone'; save(c); return send(c, tx(c, 'ask_phone')); }
+      if (v === 'daily') {
+        const n = nm(c);
+        return send(c, tx(c, 'daily_choose', { h: dailyHour }), { inline_keyboard: rows(COUNTRIES.map(id => btn(n.country(id), 'daily:' + id)), 3).concat([[btn(tx(c, 'daily_off'), 'daily:off')]]) });
+      }
       if (v === 'mk') { if (!agencyOf(c)) return send(c, tx(c, 'markup_link')); c.st.step = 'await_markup'; save(c); return send(c, tx(c, 'ask_markup')); }
     }
     if (k === 'from' && FROM_IDS.includes(v)) { c.from_city = v; save(c); return send(c, tx(c, 'from_ok', { x: nm(c).fromName(v) })); }
@@ -572,10 +751,11 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
   const resend = (c) => sendList(c, c.st.results.length);
 
   // ---------- Yangilanishlar ----------
-  function enqueue(chatId, fn) {
+  function enqueue(chatId, fn, background = false) {
     const prev = chains.get(chatId) || Promise.resolve();
     const next = prev.then(fn).catch(async e => {
       log.error('[telegram] xato:', e.description || e.message);
+      if (background) return;
       try { await api.call('sendMessage', { chat_id: chatId, text: (TXT[(q.get.get(String(chatId)) || {}).lang] || TXT.uz).error }); } catch (x) { /* */ }
     }).finally(() => { if (chains.get(chatId) === next) chains.delete(chatId); });
     chains.set(chatId, next);
@@ -611,9 +791,23 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
     }
   }
 
+  const guard = createWatchdog({ live: live || {}, accounts, log,
+    send: (chatId, text) => api.call('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML' }) });
+  let ticker = null, ticking = false;
+  async function tick() {
+    if (ticking) return;
+    ticking = true;
+    try { await dailyTick(); await watchTick(); }
+    catch (e) { log.warn('[telegram] rejali ish:', e.message); }
+    finally { ticking = false; }
+  }
+
   async function start() {
     if (running) return;
     running = true;
+    ticker = setInterval(tick, TICK_MS);
+    if (ticker.unref) ticker.unref();
+    if (watchdog && live) guard.start();
     try {
       me = await api.call('getMe', {});
       lastOk = now();
@@ -653,10 +847,10 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
     }
     loop();
   }
-  function stop() { running = false; api.abortPoll && api.abortPoll(); }
+  function stop() { running = false; if (ticker) clearInterval(ticker); ticker = null; guard.stop(); api.abortPoll && api.abortPoll(); }
 
   // username — firma panelida "@bot ga /link KOD yuboring" deb ko'rsatish uchun (bot ishga tushgach ma'lum bo'ladi)
-  return { start, stop, handle, findTours, parseDate, username: () => (me && me.username) || '',
+  return { start, stop, handle, findTours, parseDate, dailyTick, watchTick, watchdog: guard, username: () => (me && me.username) || '',
     // ok — oxirgi 3 daqiqada Telegram bilan aloqa bo'lgan (so'rov 25 soniyada bir yangilanadi)
     status: () => ({ ok: running && !lastError && now() - lastOk < 3 * 60000, error: lastError, username: (me && me.username) || '' }),
     onPayment: desk.onPayment, _verifyChannel: verifyChannel };

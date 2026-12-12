@@ -39,7 +39,7 @@ test('admin akkauntlari: umumiy parol akkaunt yaratilgach yopiladi; shaxsiy logi
   assert.equal(legacy.statusCode, 200);
   const c0 = h.cookieOf(legacy);
   assert.equal((await h.call('POST', '/admins/create', { body: { login: 'ali', password: 'short' }, cookie: c0 })).body.error, 'weak_admin_password');
-  const made = await h.call('POST', '/admins/create', { body: { login: 'ali', password: 'Ali-uzun-parol-77' }, cookie: c0 });
+  const made = await h.call('POST', '/admins/create', { body: { login: 'ali', password: 'Ali-uzun-parol-77', confirmPassword: 'Shared-Owner-Pass-1' }, cookie: c0 });
   assert.equal(made.statusCode, 200);
   assert.deepEqual(made.body.admins.map(u => [u.login, u.totp, u.disabled]), [['ali', false, false]]);
   assert.ok(!JSON.stringify(made.body).includes('pass_hash') && !JSON.stringify(made.body).includes('scrypt'), 'xesh panelga qaytmaydi');
@@ -51,7 +51,7 @@ test('admin akkauntlari: umumiy parol akkaunt yaratilgach yopiladi; shaxsiy logi
   assert.equal(me1.statusCode, 200, 'login katta-kichik harfga qaramaydi');
   const c1 = h.cookieOf(me1);
   // 3) 2FA ni yoqish: sir -> ilova kodi bilan tasdiq
-  const st = await h.call('POST', '/admins/totp/start', { body: {}, cookie: c1 });
+  const st = await h.call('POST', '/admins/totp/start', { body: { confirmPassword: 'Ali-uzun-parol-77' }, cookie: c1 });
   assert.match(st.body.secret, /^[A-Z2-7]{32}$/);
   assert.match(st.body.uri, /^otpauth:\/\/totp\/TezBooking%3Aali\?secret=/);
   assert.equal((await h.call('POST', '/admins/totp/confirm', { body: { code: '000000' }, cookie: c1 })).body.error, 'bad_code');
@@ -83,14 +83,55 @@ test('admin akkauntlari: umumiy parol akkaunt yaratilgach yopiladi; shaxsiy logi
 test('admin akkauntlari: o\'chirilgan admin sessiyasi tugaydi; ADMIN_LEGACY_LOGIN=1 umumiy parolni vaqtincha qaytaradi', async (t) => {
   const h = harness(t);
   const c0 = h.cookieOf(await h.call('POST', '/login', { body: { password: 'Shared-Owner-Pass-1' } }));
-  await h.call('POST', '/admins/create', { body: { login: 'ali', password: 'Ali-uzun-parol-77' }, cookie: c0 });
-  await h.call('POST', '/admins/create', { body: { login: 'vali', password: 'Vali-uzun-parol-88' }, cookie: c0 });
+  await h.call('POST', '/admins/create', { body: { login: 'ali', password: 'Ali-uzun-parol-77', confirmPassword: 'Shared-Owner-Pass-1' }, cookie: c0 });
+  await h.call('POST', '/admins/create', { body: { login: 'vali', password: 'Vali-uzun-parol-88', confirmPassword: 'Shared-Owner-Pass-1' }, cookie: c0 });
   const cv = h.cookieOf(await h.call('POST', '/login', { body: { login: 'vali', password: 'Vali-uzun-parol-88' } }));
   const ca = h.cookieOf(await h.call('POST', '/login', { body: { login: 'ali', password: 'Ali-uzun-parol-77' } }));
   assert.equal((await h.call('GET', '/stats', { cookie: cv })).statusCode !== 401, true);
-  assert.equal((await h.call('POST', '/admins/disable', { body: { id: 2, disabled: true }, cookie: ca })).statusCode, 200);
+  assert.equal((await h.call('POST', '/admins/disable', { body: { id: 2, disabled: true, confirmPassword: 'Ali-uzun-parol-77' }, cookie: ca })).statusCode, 200);
   assert.equal((await h.call('GET', '/admins', { cookie: cv })).statusCode, 401, 'o\'chirilgan admin darhol chiqariladi');
   assert.equal((await h.call('POST', '/login', { body: { login: 'vali', password: 'Vali-uzun-parol-88' } })).statusCode, 401);
   h.reopen({ ADMIN_LEGACY_LOGIN: '1' });
   assert.equal((await h.call('POST', '/login', { body: { password: 'Shared-Owner-Pass-1' } })).statusCode, 200);
+});
+
+test('admin akkauntlari: ochiq sessiyaning o\'zi yetmaydi — parol (va 2FA kodi) qayta so\'raladi; 5 xatodan keyin sessiya yopiladi', async (t) => {
+  const h = harness(t);
+  const c0 = h.cookieOf(await h.call('POST', '/login', { body: { password: 'Shared-Owner-Pass-1' } }));
+  const mk = (login, password, extra) => h.call('POST', '/admins/create', { body: Object.assign({ login, password }, extra), cookie: c0 });
+  assert.equal((await mk('ali', 'Ali-uzun-parol-77')).body.error, 'confirm_required');
+  assert.equal((await mk('ali', 'Ali-uzun-parol-77', { confirmPassword: 'boshqa-parol-000' })).body.error, 'bad_confirm');
+  assert.equal((await mk('ali', 'Ali-uzun-parol-77', { confirmPassword: 'Shared-Owner-Pass-1' })).statusCode, 200);
+  assert.equal((await mk('vali', 'Vali-uzun-parol-88', { confirmPassword: 'Shared-Owner-Pass-1' })).statusCode, 200);
+
+  const login = async (extra) => h.cookieOf(await h.call('POST', '/login', { body: Object.assign({ login: 'ali', password: 'Ali-uzun-parol-77' }, extra) }));
+  const other = await login();
+  const mine = await login();
+  const post = (route, body, cookie = mine) => h.call('POST', route, { body, cookie });
+  const NEW = 'Ali-yangi-parol-99';
+  // Eski parolsiz yoki noto'g'ri parol bilan almashtirilmaydi
+  const no = await post('/admins/password', { id: 1, password: NEW });
+  assert.deepEqual([no.statusCode, no.body.error], [403, 'confirm_required']);
+  assert.equal((await post('/admins/password', { id: 1, password: NEW, confirmPassword: 'xato-parol-0000' })).body.error, 'bad_confirm');
+  assert.equal((await post('/admins/password', { id: 1, password: NEW, confirmPassword: 'Ali-uzun-parol-77' })).statusCode, 200);
+  assert.equal((await h.call('GET', '/admins', { cookie: mine })).statusCode, 200, 'o\'z sessiyasi qoladi');
+  assert.equal((await h.call('GET', '/admins', { cookie: other })).statusCode, 401, 'boshqa sessiyalar tugaydi');
+
+  // 2FA yoqilgach: parolning o'zi yetmaydi, kod ham kerak; kod bir marta ishlaydi
+  const st = await post('/admins/totp/start', { confirmPassword: NEW });
+  const step = A.counterOf(Date.now());
+  assert.equal((await post('/admins/totp/confirm', { code: A.codeAt(st.body.secret, step - 1) })).statusCode, 200);
+  const pw = { confirmPassword: NEW };
+  assert.equal((await post('/admins/totp/start', pw)).body.error, 'confirm_required', '2FA ni kodsiz qayta sozlab bo\'lmaydi');
+  assert.equal((await post('/admins/totp/reset', Object.assign({ id: 1 }, pw))).body.error, 'confirm_required');
+  assert.equal((await post('/admins/totp/reset', Object.assign({ id: 1, confirmCode: '000000' }, pw))).body.error, 'bad_confirm_code');
+  const code = A.codeAt(st.body.secret, step);
+  assert.equal((await post('/admins/totp/reset', Object.assign({ id: 2, confirmCode: code }, pw))).statusCode, 200);
+  assert.equal((await post('/admins/disable', Object.assign({ id: 2, disabled: true, confirmCode: code }, pw))).body.error, 'bad_confirm_code');
+
+  // Parol topishga urinish: ketma-ket 5 xato — sessiya yopiladi
+  for (let i = 0; i < 5; i++) await post('/admins/password', { id: 1, password: NEW, confirmPassword: 'xato-parol-0000' });
+  assert.equal((await h.call('GET', '/admins', { cookie: mine })).statusCode, 401);
+  const rawLog = JSON.stringify(h.db.raw.prepare('SELECT * FROM admin_log').all());
+  assert.ok(!rawLog.includes(NEW) && !rawLog.includes('xato-parol-0000') && !rawLog.includes(code));
 });

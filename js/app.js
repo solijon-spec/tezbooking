@@ -31,7 +31,7 @@
   const MAX_ADULTS = 8, MAX_CHILDREN = 4, MAX_ROOMS = 4, ADULTS_PER_ROOM = 4;
   const DEFAULT_CHILD_AGE = 7;
   const TOUR_PAGE = 30;                                // "Turlar bo'yicha": bir sahifada nechta tur
-  const BOARD_PAGE = 50;                               // "Operatorlar bo'yicha": ustunda dastlab nechta paket
+  const BOARD_PAGE = 15;                               // "Operatorlar bo'yicha": ustunda dastlab nechta paket
   const NEAR_LIMIT = 12;                               // "Yaqin sanalar" bo'limida nechta paket
   // Qidiruv yoki filtr o'zgarsa — turlar ro'yxati yana boshidan (birinchi sahifa) ko'rsatiladi
   const LIST_KEYS = ['tab', 'dests', 'date', 'dateTo', 'flexDays', 'flexNights', 'nights', 'city', 'from', 'adults', 'childAges', 'rooms', 'ops', 'stars', 'meals', 'cities',
