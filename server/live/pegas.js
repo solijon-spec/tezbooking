@@ -306,6 +306,9 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
       if (!nightsList.includes(o.nights)) { drop.nights++; return false; }
       if (matchHotel && !matchHotel(o.hotel)) { drop.hotel++; return false; }
       return true; });
+    // Tarkib: Pegas narxni so'ralgan tarkib (Adults + ChildAges) uchun beradi — qatorga shu yoziladi ("2+1"),
+    // agent va sayt tarkib tekshiruvi bo'sh qiymatni "noma'lum" deb ko'rmasin
+    result.forEach(o => { if (!o.pax) o.pax = q.adults + '+' + ages.length; });
     Object.keys(drop).forEach(k => { if (!drop[k]) delete drop[k]; });
     const stats = { pages: requests, read: offers.length, parsed: offers.length, kept: result.length, drop };
     return { offers: result, note: result.length ? '' : 'empty', cityApplied: !!place, incomplete: !!skipped || failed.length > 0 || moreOnOperator, stats };   // xato bergan kunlar faqat charter bilan — qisman

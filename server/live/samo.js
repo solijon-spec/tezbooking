@@ -27,15 +27,25 @@ const TIMEOUT = Number(process.env.LIVE_TIMEOUT_MS) || 40000;
 const safeFetch = createSafeFetch({ timeoutMs: TIMEOUT });
 
 // TezBooking davlat kodlari -> SAMO'dagi ruscha nomlar
+// Inglizcha nomlar — zaxira: sahifa inglizcha ochilsa (FlyKhiva sahifasi LANG berilmasa "Tashkent", "TURKEY" deb chiqadi,
+// 2026-12-13 sinovi) ruscha nom topilmay operator "jo'nash shahri yo'q" deb bo'sh qaytardi. Sessiya LANG=rus bilan ochiladi,
+// bu ro'yxat — sayt tilni baribir o'zgartirmasa.
 const COUNTRY_RU = {
-  tr: ['Турция'], ge: ['Грузия'], az: ['Азербайджан'], ae: ['ОАЭ', 'Объединенные Арабские Эмираты', 'Объединённые Арабские Эмираты'],
-  eg: ['Египет'], my: ['Малайзия'], th: ['Таиланд', 'Тайланд'], vn: ['Вьетнам'], id: ['Индонезия', 'Бали'], lk: ['Шри-Ланка', 'Шри Ланка'], mv: ['Мальдивы']
+  tr: ['Турция', 'Turkey', 'Turkiye', 'Türkiye'], ge: ['Грузия', 'Georgia'], az: ['Азербайджан', 'Azerbaijan'],
+  ae: ['ОАЭ', 'Объединенные Арабские Эмираты', 'Объединённые Арабские Эмираты', 'UAE', 'United Arab Emirates'],
+  eg: ['Египет', 'Egypt'], my: ['Малайзия', 'Malaysia'], th: ['Таиланд', 'Тайланд', 'Thailand'], vn: ['Вьетнам', 'Vietnam', 'Viet Nam'],
+  id: ['Индонезия', 'Бали', 'Indonesia', 'Bali'], lk: ['Шри-Ланка', 'Шри Ланка', 'Sri Lanka'], mv: ['Мальдивы', 'Maldives']
 };
 // Jo'nash shaharlari (TezBooking kodi -> SAMO'dagi ruscha nomi). Ro'yxat js/data.js dagi FROM bilan bir xil.
 const FROM_RU = {
-  tas: ['Ташкент'], skd: ['Самарканд'], bhk: ['Бухара'], ugc: ['Ургенч'], nma: ['Наманган'], feg: ['Фергана'],
-  azn: ['Андижан'], tmj: ['Термез'], nvi: ['Навои'], ksq: ['Карши'], ncu: ['Нукус'], dyu: ['Душанбе']
+  tas: ['Ташкент', 'Tashkent'], skd: ['Самарканд', 'Samarkand', 'Samarqand'], bhk: ['Бухара', 'Bukhara', 'Buxoro'],
+  ugc: ['Ургенч', 'Urgench', 'Urganch'], nma: ['Наманган', 'Namangan'], feg: ['Фергана', 'Fergana', 'Fargona', 'Ferghana'],
+  azn: ['Андижан', 'Andijan', 'Andijon'], tmj: ['Термез', 'Termez', 'Termiz'], nvi: ['Навои', 'Navoi', 'Navoiy'],
+  ksq: ['Карши', 'Karshi', 'Qarshi'], ncu: ['Нукус', 'Nukus'], dyu: ['Душанбе', 'Dushanbe']
 };
+// Sahifa va so'rovlar ruscha (SAMO: LANG=rus). Nomlar (shahar, davlat, ovqat, "Нет данных") ruscha bo'yicha o'qiladi.
+const LANG_HEADERS = { 'Accept-Language': 'ru-RU,ru;q=0.9' };
+const withLang = (url) => (/[?&]LANG=/.test(url) ? url : url + (url.includes('?') ? '&' : '?') + 'LANG=rus');
 // GDS (muntazam reys, chipta GDS orqali) paketlar. 2026-11-24 da haqiqiy javoblarda tekshirilgan belgilar:
 //   qator klassi "freight-external" (Easybooking), tur nomi "...(GDS)", ma'lumot ustuni "UZ-7255-IST+ GDS/...",
 //   Prestige'da "Отели ОАЭ- dynamic (а/к ...)" — dinamik paket ham shu turdagi.
@@ -205,9 +215,9 @@ async function session(op, signal, page) {
   const s = sessions.get(sk);
   if (s && Date.now() - s.at < 20 * 60000) return s;
   const loggedIn = await authCookie(op, signal);       // '' — loginsiz (ochiq sahifa)
-  const headers = { 'User-Agent': UA, Accept: 'text/html' };
+  const headers = Object.assign({ 'User-Agent': UA, Accept: 'text/html' }, LANG_HEADERS);
   if (loggedIn) headers.Cookie = loggedIn;
-  const r = await http(op, pageUrl(op, page), { headers }, signal);
+  const r = await http(op, withLang(pageUrl(op, page)), { headers }, signal);
   const cookie = mergeCookies(loggedIn, setCookiesOf(r));
   const html = await r.text();
   if (isVerificationChallenge(html)) {
@@ -223,7 +233,7 @@ async function session(op, signal, page) {
 }
 async function samo(op, qs, signal, page) {
   const s = await session(op, signal, page);
-  const r = await http(op, s.base + '?' + qs, { headers: { 'User-Agent': UA, 'X-Requested-With': 'XMLHttpRequest', Referer: s.base, Cookie: s.cookie } }, signal);
+  const r = await http(op, s.base + '?' + qs, { headers: Object.assign({ 'User-Agent': UA, 'X-Requested-With': 'XMLHttpRequest', Referer: s.base, Cookie: s.cookie }, LANG_HEADERS) }, signal);
   const body = await r.text();
   if (isVerificationChallenge(body)) {
     if (budget) budget.onCaptcha(op.id);
@@ -992,7 +1002,7 @@ async function searchFlights(op, q) {
 }
 
 module.exports = { paxMatches,
-  search, searchHotels, statesFor, searchFlights, parseRows, parseTowns, townKeys, mealCode, seatsCode, seatsOf, COUNTRY_RU, FROM_RU, GDS_RE,
+  search, searchHotels, statesFor, withLang, searchFlights, parseRows, parseTowns, townKeys, mealCode, seatsCode, seatsOf, COUNTRY_RU, FROM_RU, GDS_RE,
   logon, authCookie, authStatus, resetAuth, mergeCookies, isVerificationChallenge, setBudget, supplierRejection, splitRange,
   // Diagnostika (operatorning o'z ro'yxatlari: jo'nash shaharlari, davlatlar)
   departure, states
