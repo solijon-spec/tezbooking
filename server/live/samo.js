@@ -601,12 +601,21 @@ function funnel(st, rows, checks) {
   const pagesN = st.pages || 0, read = st.read || 0, parsed = st.parsed || 0;
   // unreadable — operator qatori bor, lekin o'qib bo'lmadi (mehmonxona ustuni yo'q); dup — aynan bir xil taklif takrori
   const drop = { unreadable: Math.max(0, read - parsed), dup: Math.max(0, parsed - rows.length), date: 0, nights: 0, pax: 0, hotel: 0, city: 0 };
+  // paxDropped — tarkib tekshiruvida tushgan qatorlarning operator yozgan tarkibi ("2+0": 7): bolali so'rovga operator
+  // kattalar narxini qaytardimi yoki boshqa joylashuvnimi — tekshirish skriptida ko'rinadi
+  const paxDropped = {};
   const kept = rows.filter(o => {
-    for (const [k, ok] of checks) if (!ok(o)) { drop[k]++; return false; }
+    for (const [k, ok] of checks) if (!ok(o)) {
+      drop[k]++;
+      if (k === 'pax') { const v = o.pax || '?'; paxDropped[v] = (paxDropped[v] || 0) + 1; }
+      return false;
+    }
     return true;
   });
   Object.keys(drop).forEach(k => { if (!drop[k]) delete drop[k]; });
-  return { kept, stats: { pages: pagesN, read, parsed, kept: kept.length, drop } };
+  const stats = { pages: pagesN, read, parsed, kept: kept.length, drop };
+  if (Object.keys(paxDropped).length) stats.paxDropped = paxDropped;
+  return { kept, stats };
 }
 
 // Davlat: operator ro'yxatidagi mos yozuvlar — aniq nom ("Малайзия") va uning bo'laklari ("Малайзия (Лангкави)",
@@ -627,10 +636,41 @@ const sumStats = (list) => {
     if (!st) return;
     ['pages', 'read', 'parsed', 'kept'].forEach(k => { out[k] += st[k] || 0; });
     Object.entries(st.drop || {}).forEach(([k, v]) => { out.drop[k] = (out.drop[k] || 0) + v; });
+    Object.entries(st.paxDropped || {}).forEach(([k, v]) => { out.paxDropped = out.paxDropped || {}; out.paxDropped[k] = (out.paxDropped[k] || 0) + v; });
     if (st.streams) out.streams = (out.streams || []).concat(st.streams);
   });
   return out;
 };
+
+// Tekshirish skripti uchun (scripts/agent-check.js --probe): operator sahifasi ochiladimi, qancha vaqtda, jo'nash shahri
+// topiladimi va shu shahardan qaysi davlatlar sotiladi. Narx so'ralmaydi; login/parol chiqarilmaydi.
+async function probe(op, from = 'tas') {
+  const t0 = Date.now();
+  const out = {};
+  const signal = AbortSignal.timeout(TIMEOUT);
+  // Sahifa qaytadan ochiladi (keshdagi sessiya ochilish vaqtini 0 deb ko'rsatmasin)
+  sessions.delete((op.authKey || op.id) + '|search_tour');
+  try {
+    const s = await session(op, signal);
+    out.pageMs = Date.now() - t0;
+    out.towns = s.towns.length;
+    if (s.loginWall) out.loginWall = true;
+    const want = (FROM_RU[from] || FROM_RU.tas).map(norm);
+    const town = s.towns.find(t => want.includes(norm(t.title)));
+    out.departure = town ? town.title : null;
+    if (!town) out.townsSample = s.towns.slice(0, 8).map(t => t.title);
+    if (town) {
+      const t1 = Date.now();
+      out.states = (await states(op, town.inc, signal)).map(x => x.title);
+      out.statesMs = Date.now() - t1;
+    }
+  } catch (error) {
+    out.error = error.code || error.name || 'error';
+    if (error.status) out.http = error.status;
+    out.ms = Date.now() - t0;
+  }
+  return out;
+}
 
 async function search(op, q) {
   const ctl = new AbortController();
@@ -1002,7 +1042,7 @@ async function searchFlights(op, q) {
 }
 
 module.exports = { paxMatches,
-  search, searchHotels, statesFor, withLang, searchFlights, parseRows, parseTowns, townKeys, mealCode, seatsCode, seatsOf, COUNTRY_RU, FROM_RU, GDS_RE,
+  search, searchHotels, statesFor, withLang, probe, searchFlights, parseRows, parseTowns, townKeys, mealCode, seatsCode, seatsOf, COUNTRY_RU, FROM_RU, GDS_RE,
   logon, authCookie, authStatus, resetAuth, mergeCookies, isVerificationChallenge, setBudget, supplierRejection, splitRange,
   // Diagnostika (operatorning o'z ro'yxatlari: jo'nash shaharlari, davlatlar)
   departure, states
