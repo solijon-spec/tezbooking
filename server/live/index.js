@@ -245,7 +245,8 @@ function createLive({
       if (!best[t.date] || t.price < best[t.date].price) best[t.date] = t;
     });
     return offers.map(o => {
-      const t = !o.gds && o.price > 0 && best[o.checkIn];
+      // Chipta jo'nash kuni bo'yicha: tunda uchadigan reysda kirish ertasi kuni, chipta esa reys kuni (depDate)
+      const t = !o.gds && o.price > 0 && best[o.depDate || o.checkIn];
       if (!t) return o;
       const ticket = {
         price: t.price, airline: t.airline || '', no: t.no || '', dep: t.dep, arr: t.arr, fromCode: t.fromCode || '', toCode: t.toCode || '',
