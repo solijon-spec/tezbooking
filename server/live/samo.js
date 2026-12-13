@@ -19,7 +19,7 @@
 
 const { createSafeFetch } = require('./safe-http');
 const { createAuth, authError, mergeCookies, setCookiesOf } = require('./auth');
-const { hotelMatcher } = require('./hotel-match');
+const { hotelMatcher, preferSameHotel } = require('./hotel-match');
 const { cityMatcher } = require('../../js/cities.js');
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Safari/537.36 TezBooking/1.0';
 // Bitta operator qidiruvi (barcha sahifalari bilan). FS Travel'ning 1000 qatorli sahifasi sekin tarmoqda 25 s dan oshardi.
@@ -664,7 +664,9 @@ async function searchState(op, q, town, st, ctl, started, metaMs = 0) {
     const matchHotel = q.hotel ? hotelMatcher(q.hotel) : null;
     let hotelIds = null;
     if (matchHotel) {
-      hotelIds = (await hotelsOf(op, town.inc, st.inc, ctl.signal)).filter(h => matchHotel(h.name)).map(h => h.id).slice(0, 40);
+      // Aynan shu nomli mehmonxona bo'lsa — faqat u (o'xshash nomlilar, masalan boshqa kurortdagi filiali, qo'shilmaydi)
+      const matched = (await hotelsOf(op, town.inc, st.inc, ctl.signal)).filter(h => matchHotel(h.name));
+      hotelIds = preferSameHotel(matched, q.hotel, h => h.name).map(h => h.id).slice(0, 40);
       if (!hotelIds.length) return { offers: [], note: 'no_hotel' };
     }
     // Shahar (kurort) tanlangan bo'lsa — operatorning o'z TOWNS filtri bilan (tumanlarni operator o'zi biladi)
