@@ -23,11 +23,16 @@ function coreName(name) {
   return s.trim() ? s : String(name || '');
 }
 
-// name -> (hotelName) => boolean; nom bo'sh bo'lsa — null (filtr yo'q)
-function hotelMatcher(name) {
+// Nomning muhim so'zlari (umumiy so'zlar — hotel, resort, spa — bo'lmasa; faqat ulardan iborat bo'lsa — hammasi)
+function keyTokens(name) {
   const all = words(coreName(name)).filter(word => word.length >= 2 || /\d/.test(word));
   const key = all.filter(word => !GENERIC.has(word));
-  const tokens = key.length ? key : all;
+  return key.length ? key : all;
+}
+
+// name -> (hotelName) => boolean; nom bo'sh bo'lsa — null (filtr yo'q)
+function hotelMatcher(name) {
+  const tokens = keyTokens(name);
   if (!tokens.length) return null;
   return (hotel) => {
     const text = ' ' + words(hotel).join(' ');
@@ -35,4 +40,21 @@ function hotelMatcher(name) {
   };
 }
 
-module.exports = { hotelMatcher, coreName };
+// Aynan shu mehmonxona: muhim so'zlar to'plami bir xil ("Camia Resort" = "CAMIA RESORT & SPA", lekin ≠ "Camia Phu Quoc").
+// hotelMatcher so'z boshi bo'yicha keng moslaydi: "Kaya Palazzo" -> "Kaya Palazzo Golf", "Kaya Palazzo Ruins" ham.
+// 2026-12-13: agent mehmonxona nomi bilan qidirganda shu "qo'shni" mehmonxonalarning paketlari ham kelardi.
+const tokenSet = (name) => [...new Set(keyTokens(name))].sort().join(' ');
+function sameHotel(name) {
+  const want = tokenSet(name);
+  if (!want) return null;
+  return (hotel) => tokenSet(hotel) === want;
+}
+// Mos kelganlar ichida aynan shu nomli mehmonxona bo'lsa — faqat u; bo'lmasa ro'yxat o'zgarmaydi
+function preferSameHotel(list, name, nameOf = (x) => x) {
+  const same = sameHotel(name);
+  if (!same) return list;
+  const exact = list.filter(x => same(nameOf(x)));
+  return exact.length ? exact : list;
+}
+
+module.exports = { hotelMatcher, coreName, sameHotel, preferSameHotel };
