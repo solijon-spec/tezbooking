@@ -14,7 +14,7 @@
  */
 
 const { DESTINATIONS, countryCode } = require('../../js/agent-parser.js');
-const { hotelMatcher } = require('../live/hotel-match');
+const { hotelMatcher, preferSameHotel } = require('../live/hotel-match');
 const { findCity } = require('../../js/cities.js');
 const { hasCredentials } = require('../live/credentials');
 
@@ -88,6 +88,8 @@ const hhmm = (m) => String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + Str
 const AVAILABILITY = { ok: 'available', few: 'available', req: 'on_request' };
 const SEAT_AVAILABILITY = { ok: 'available', few: 'few_left', none: 'sold_out' };
 const soldOut = (o) => o.avail === 'stop' || o.seats === 'none';
+// Paket jo'naydigan kun: reys sanasi, bo'lmasa (GDS) mehmonxonaga kirish sanasi — saytdagi P.dayOf bilan bir xil
+const departureDay = (o) => (o && (o.depDate || o.checkIn)) || null;
 
 // Jonli taklif (samo.js) -> agent taklifi (normalize.js kutadigan ko'rinish)
 function toAgentOffer(o, parameters, sourceUrl) {
@@ -127,6 +129,14 @@ function toAgentOffer(o, parameters, sourceUrl) {
 // sotuvdan chiqqan / joyi yo'q paketlar tashlanadi (hammasi sotilgan bo'lsa — jurnalda "no_seats").
 function selectOffers(offers, parameters, { uzsRate, limit, cityApplied = false }) {
   let list = offers.filter(o => o && o.hotel && o.price > 0);
+  // Faqat so'ralgan kunda JO'NAYDIGAN paketlar (sayt asosiy natijasidagidek). Operator filtri mehmonxonaga kirish sanasi bo'yicha:
+  // tunda uchadigan reysda (Kompas: Maldiv, Shri-Lanka, Tailand, Vyetnam...) "kirish = so'ralgan kun" qatorlari bir kun OLDIN
+  // jo'naydi. 2026-12-13 gacha agent ularni ham olib, "aynan so'ralgan kun" deb birinchi qo'yardi (saytda ular "Yaqin sanalar"da).
+  // Jo'nash ham, kirish sanasi ham yo'q paket qoldiriladi (operator o'zi shu sana bo'yicha bergan).
+  const beforeDate = list.length;
+  if (parameters.date) list = list.filter(o => !departureDay(o) || departureDay(o) === parameters.date);
+  const offDay = beforeDate - list.length;
+  const dateFiltered = beforeDate > 0 && list.length === 0;
   const allSoldOut = list.length > 0 && list.every(soldOut);
   list = list.filter(o => !soldOut(o));
   // Operator shaharni o'zi filtrlagan bo'lsa (SAMO TOWNS, Pegas hudud, Asialuxe shahar) — nom bo'yicha qayta saralanmaydi:
@@ -141,7 +151,7 @@ function selectOffers(offers, parameters, { uzsRate, limit, cityApplied = false 
   // Topshiriqda mehmonxona nomi bo'lsa — faqat shu mehmonxona paketlari
   const matchesHotel = parameters.hotelName ? hotelMatcher(parameters.hotelName) : null;
   const beforeHotel = list.length;
-  if (matchesHotel) list = list.filter(o => matchesHotel(o.hotel));
+  if (matchesHotel) list = preferSameHotel(list.filter(o => matchesHotel(o.hotel)), parameters.hotelName, o => o.hotel);
   const hotelFiltered = !!matchesHotel && beforeHotel > 0 && list.length === 0;
   if (parameters.mealPlan) list = list.filter(o => o.meal === parameters.mealPlan || (parameters.mealPlan === 'AI' && o.meal === 'UAI'));
   if (parameters.hotelStars) list = list.filter(o => o.stars >= parameters.hotelStars);
@@ -150,11 +160,8 @@ function selectOffers(offers, parameters, { uzsRate, limit, cityApplied = false 
       : parameters.currency === 'UZS' && uzsRate > 0 ? parameters.budget / uzsRate : null;   // EUR kursi yo'q — filtr qo'llanmaydi
     if (cap) list = list.filter(o => o.price <= cap);
   }
-  // Qidiruv ±3 kun (saytdagidek); chegara bo'lsa — aynan so'ralgan kundagilar birinchi, keyin eng arzoni
-  const offDay = (o) => (o.checkIn === parameters.date ? 0 : 1);
-  list.sort((a, b) => offDay(a) - offDay(b) || Number(soldOut(a)) - Number(soldOut(b))
-    || a.price - b.price || (a.avail === 'req') - (b.avail === 'req'));
-  return { offers: list.slice(0, limit), placeFiltered, hotelFiltered, soldOut: allSoldOut };
+  list.sort((a, b) => Number(soldOut(a)) - Number(soldOut(b)) || a.price - b.price || (a.avail === 'req') - (b.avail === 'req'));
+  return { offers: list.slice(0, limit), placeFiltered, hotelFiltered, dateFiltered, offDay, soldOut: allSoldOut };
 }
 
 function liveParams(parameters) {
@@ -267,12 +274,12 @@ function registerLiveWorkers({ live, service, workers, maxOffers = MAX_OFFERS, u
           pageCount,
           operatorPages: st.pages != null ? st.pages : null, operatorRows: st.read != null ? st.read : null,
           parsedRows: st.parsed != null ? st.parsed : null, keptRows: st.kept != null ? st.kept : null, dropped: st.drop || {},
-          selected: picked.offers.length,
+          selected: picked.offers.length, offDay: picked.offDay,
           durationMs: now() - started
         });
         // Natija yo'qligi sababi jurnalda: no_country (operator bu davlatga sotmaydi), no_hotel (bu mehmonxona yo'q), empty, closed, ...
         if (!picked.offers.length) {
-          context.log(picked.placeFiltered ? 'destination_no_match' : picked.hotelFiltered ? 'hotel_no_match' : picked.soldOut ? 'no_seats'
+          context.log(picked.dateFiltered ? 'date_no_match' : picked.placeFiltered ? 'destination_no_match' : picked.hotelFiltered ? 'hotel_no_match' : picked.soldOut ? 'no_seats'
             : result.status === 'ok' ? 'no_match_filters' : 'no_offers_' + String(result.status || 'empty').replace(/[^a-z0-9_-]/gi, ''), {});
         } else if (picked.soldOut) {
           context.log('offers_sold_out', { recordCount: picked.offers.length });

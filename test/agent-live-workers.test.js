@@ -15,7 +15,7 @@ const { registerLiveWorkers, selectOffers, toAgentOffer, destinationMatcher, liv
 const { parseNaturalLanguage } = require('../js/agent-parser.js');
 
 const future = (days = 40) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
-const offer = (o) => Object.assign({ opId: 'kompas', hotel: 'Hotel', stars: 4, city: 'Кемер', checkIn: '2026-12-15', nights: 7, meal: 'AI', room: 'Standard', price: 900, avail: 'ok', seats: 'ok', gds: false }, o);
+const offer = (o) => Object.assign({ opId: 'kompas', hotel: 'Hotel', stars: 4, city: 'Кемер', checkIn: future(), nights: 7, meal: 'AI', room: 'Standard', price: 900, avail: 'ok', seats: 'ok', gds: false }, o);
 const params = (p) => Object.assign({ destination: 'Antalya', country: 'tr', date: future(), nights: 7, adults: 2, childrenAges: [], budget: null, currency: 'USD', hotelStars: null, mealPlan: null, departureAirport: null }, p);
 
 test('kurort filtri: Antalya butun sohil, Alanya alohida, davlat va Maldiv — filtrsiz', () => {
@@ -54,9 +54,10 @@ test('saralash: faqat joyi bor va kam joyli takliflar, sotilganlar tashlanadi; o
   const none = selectOffers([offer({ city: 'Стамбул' })], params(), { limit: 30 });
   assert.equal(none.offers.length, 0);
   assert.equal(none.placeFiltered, true);
-  // Chegara bo'lsa aynan so'ralgan kun birinchi (qolgan ±3 kun — keyin)
+  // Faqat so'ralgan kunda jo'naydiganlar: boshqa kun (arzonroq bo'lsa ham) olinmaydi
   const day = params().date;
-  const exact = selectOffers([offer({ hotel: 'X', price: 500 }), offer({ hotel: 'Y', price: 900, checkIn: day })], params(), { limit: 1 }).offers;
+  const other = new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10);
+  const exact = selectOffers([offer({ hotel: 'X', price: 500, checkIn: other }), offer({ hotel: 'Y', price: 900, checkIn: day })], params(), { limit: 30 }).offers;
   assert.deepEqual(exact.map(o => o.hotel), ['Y']);
   const sold = selectOffers([offer({ avail: 'stop' }), offer({ seats: 'none' })], params(), { limit: 30 });
   assert.equal(sold.offers.length, 0);
@@ -64,7 +65,7 @@ test('saralash: faqat joyi bor va kam joyli takliflar, sotilganlar tashlanadi; o
 });
 
 test('taklif formati normalizatordan o\'tadi: uchish, GDS, mavjudlik, chiqish sanasi', () => {
-  const raw = offer({ fromCode: 'TAS', toCode: 'AYT', depDate: '2026-12-15', dep: 6 * 60 + 40, avail: 'req', gds: true });
+  const raw = offer({ checkIn: '2026-12-15', fromCode: 'TAS', toCode: 'AYT', depDate: '2026-12-15', dep: 6 * 60 + 40, avail: 'req', gds: true });
   const n = normalizeOffer(Object.assign(toAgentOffer(raw, params({ childrenAges: [5] }), 'https://online.uz.kompastour.com/search_tour'), { operatorName: 'Kompas Tour' }));
   assert.equal(n.hotelName, 'Hotel');
   assert.equal(n.totalPrice, 900);
@@ -233,4 +234,37 @@ test('agent: with a hotel name the place filter is skipped (operator already fil
   // Mehmonxonasiz ham: Al Barsha — Dubay tumani
   const plain = selectOffers(offers, { destination: 'Dubai', country: 'ae', date: '2026-12-10' }, { uzsRate: 0, limit: 10 });
   assert.strictEqual(plain.offers.length, 2);
+});
+
+test('agent: faqat so\'ralgan kunda jo\'naydigan paketlar — tungi reysda kirish = so\'ralgan kun bo\'lsa ham oldingi kun jo\'naganlar olinmaydi', () => {
+  // Kompas, Shri-Lanka: 20-dek tanlangan. Operator "kirish = 20-dek" qatorlarini beradi — ular 19-dek kechasi uchadi.
+  // "kirish = 21-dek" qatorlaridan 20-dek kechasi uchadiganlari — aynan so'ralgan kun.
+  const p = { destination: 'Sri Lanka', country: 'lk', date: '2026-12-20', nights: 7 };
+  const base = { city: 'Bentota', stars: 4, meal: 'BB', nights: 7, avail: 'ok', seats: 'ok' };
+  const offers = [
+    Object.assign({ hotel: 'Day Before', checkIn: '2026-12-20', depDate: '2026-12-19', price: 700 }, base),
+    Object.assign({ hotel: 'Night Flight', checkIn: '2026-12-21', depDate: '2026-12-20', price: 900 }, base),
+    Object.assign({ hotel: 'Day Flight', checkIn: '2026-12-20', depDate: '2026-12-20', price: 950 }, base),
+    Object.assign({ hotel: 'GDS Same Day', checkIn: '2026-12-20', price: 1000 }, base),
+    Object.assign({ hotel: 'GDS Next Day', checkIn: '2026-12-21', price: 600 }, base)
+  ];
+  const r = selectOffers(offers, p, { limit: 30 });
+  assert.deepStrictEqual(r.offers.map(o => o.hotel), ['Night Flight', 'Day Flight', 'GDS Same Day']);
+  assert.strictEqual(r.offDay, 2);
+  const none = selectOffers([offers[0]], p, { limit: 30 });
+  assert.strictEqual(none.offers.length, 0);
+  assert.strictEqual(none.dateFiltered, true);
+});
+
+test('agent: mehmonxona nomi aynan mos kelsa — o\'xshash nomli boshqa mehmonxonalar olinmaydi', () => {
+  const p = { destination: 'Antalya', country: 'tr', date: '2026-12-20', nights: 7, hotelName: 'Kaya Palazzo' };
+  const base = { city: 'Belek', stars: 5, meal: 'AI', nights: 7, checkIn: '2026-12-20', avail: 'ok', seats: 'ok' };
+  const offers = [
+    Object.assign({ hotel: 'KAYA PALAZZO GOLF RESORT', price: 1500 }, base),
+    Object.assign({ hotel: 'Kaya Palazzo', price: 1400 }, base),
+    Object.assign({ hotel: 'Kaya Palazzo Hotel', price: 1450 }, base)
+  ];
+  assert.deepStrictEqual(selectOffers(offers, p, { limit: 30 }).offers.map(o => o.hotel), ['Kaya Palazzo', 'Kaya Palazzo Hotel']);
+  // Aynan mos yo'q — so'z boshi bo'yicha (avvalgidek)
+  assert.deepStrictEqual(selectOffers(offers.slice(0, 1), p, { limit: 30 }).offers.map(o => o.hotel), ['KAYA PALAZZO GOLF RESORT']);
 });
