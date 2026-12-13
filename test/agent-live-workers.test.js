@@ -268,3 +268,25 @@ test('agent: mehmonxona nomi aynan mos kelsa — o\'xshash nomli boshqa mehmonxo
   // Aynan mos yo'q — so'z boshi bo'yicha (avvalgidek)
   assert.deepStrictEqual(selectOffers(offers.slice(0, 1), p, { limit: 30 }).offers.map(o => o.hotel), ['KAYA PALAZZO GOLF RESORT']);
 });
+
+test('agent: tunlar va yo\'lovchi tarkibi so\'rovdagidek bo\'lmasa — boshqa paket, olinmaydi', () => {
+  const p = { destination: 'Antalya', country: 'tr', date: '2026-12-20', nights: 7, adults: 2, childrenAges: [5] };
+  const base = { city: 'Kemer', stars: 4, meal: 'AI', checkIn: '2026-12-20', depDate: '2026-12-20', avail: 'ok', seats: 'ok' };
+  const offers = [
+    Object.assign({ hotel: 'Right', nights: 7, pax: '2+1', price: 1200 }, base),
+    Object.assign({ hotel: 'Adults Only Price', nights: 7, pax: '2+0', price: 900 }, base),
+    Object.assign({ hotel: 'Eight Nights', nights: 8, pax: '2+1', price: 1300 }, base),
+    Object.assign({ hotel: 'Three Adults', nights: 7, pax: '3+0', price: 1100 }, base),
+    Object.assign({ hotel: 'No Pax Field', nights: 7, price: 1250 }, base)
+  ];
+  assert.deepStrictEqual(selectOffers(offers, p, { limit: 30 }).offers.map(o => o.hotel), ['Right', 'No Pax Field']);
+});
+
+test('yo\'lovchi tarkibi: chaqaloq ba\'zi operatorlarda bola sanalmaydi', () => {
+  const { paxMatches } = require('../server/live/samo');
+  assert.strictEqual(paxMatches('2+1', 2, [1]), true);
+  assert.strictEqual(paxMatches('2+0', 2, [1]), true, 'chaqaloq sanalmagan');
+  assert.strictEqual(paxMatches('2+0', 2, [5]), false, 'bola narxi yo\'q — kattalar narxi');
+  assert.strictEqual(paxMatches('1+0', 2, []), false);
+  assert.strictEqual(paxMatches('', 2, []), true, 'tarkib yozilmagan qator qoldiriladi');
+});

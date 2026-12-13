@@ -571,12 +571,26 @@ async function aroundRange(op, qsFor, from, till, steps, signal, deadline, samoP
   return { rows, pages: stat.pages, read: stat.read, parsed: stat.parsed };
 }
 
+// Operator qatoridagi yo'lovchi tarkibi ("2+1", SAMO adult/child kalitlari) so'rovga mos keladimi. Ba'zi operatorlar CHILD
+// parametrini e'tiborsiz qoldirib, kattalar narxini yoki boshqa tarkib narxini qaytaradi — bunday paket boshqa paket.
+// Chaqaloq (2 yoshgacha) ba'zi operatorlarda bola deb sanalmaydi, shuning uchun bola soni chaqaloqlar soniga qadar kam bo'lishi mumkin.
+// Tarkib yozilmagan qator (pax bo'sh) qoldiriladi.
+function paxMatches(pax, adults, childAges) {
+  if (!pax) return true;
+  const m = String(pax).match(/^(\d+)\+(\d+)$/);
+  if (!m) return true;
+  const ages = (childAges || []).map(Number);
+  const infants = ages.filter(a => a < 2).length;
+  const a = +m[1], c = +m[2];
+  return a === Number(adults) && c <= ages.length && c >= ages.length - infants;
+}
+
 // Paket qaysi bosqichda va nega tushdi: operator qaytargan (read) -> o'qilgan -> takror (dup) -> sana / tunlar / mehmonxona /
 // shahar filtri -> qolgan (kept). Faqat sonlar (mijoz ma'lumoti yo'q).
 function funnel(st, rows, checks) {
   const pagesN = st.pages || 0, read = st.read || 0, parsed = st.parsed || 0;
   // unreadable — operator qatori bor, lekin o'qib bo'lmadi (mehmonxona ustuni yo'q); dup — aynan bir xil taklif takrori
-  const drop = { unreadable: Math.max(0, read - parsed), dup: Math.max(0, parsed - rows.length), date: 0, nights: 0, hotel: 0, city: 0 };
+  const drop = { unreadable: Math.max(0, read - parsed), dup: Math.max(0, parsed - rows.length), date: 0, nights: 0, pax: 0, hotel: 0, city: 0 };
   const kept = rows.filter(o => {
     for (const [k, ok] of checks) if (!ok(o)) { drop[k]++; return false; }
     return true;
@@ -709,6 +723,7 @@ async function searchState(op, q, town, st, ctl, started, metaMs = 0) {
     // Filtr bosqichlari (funnel): sana, tunlar, mehmonxona, shahar — har biri qancha paketni tushirgani alohida sanaladi
     const commonChecks = [
       ['nights', o => o.nights >= q.nights && o.nights <= nightsTo],
+      ['pax', o => paxMatches(o.pax, q.adults, ages)],            // operator so'ralgan tarkibni emas, boshqasini qaytarsa
       ['hotel', o => !matchHotel || matchHotel(o.hotel)],          // operator filtrni e'tiborsiz qoldirsa ham — faqat so'ralgan mehmonxona
       ['city', o => !cityByName || cityByName(o.city) || cityByName(o.hotel)]
     ];
@@ -976,7 +991,7 @@ async function searchFlights(op, q) {
   } finally { clearTimeout(timer); }
 }
 
-module.exports = {
+module.exports = { paxMatches,
   search, searchHotels, statesFor, searchFlights, parseRows, parseTowns, townKeys, mealCode, seatsCode, seatsOf, COUNTRY_RU, FROM_RU, GDS_RE,
   logon, authCookie, authStatus, resetAuth, mergeCookies, isVerificationChallenge, setBudget, supplierRejection, splitRange,
   // Diagnostika (operatorning o'z ro'yxatlari: jo'nash shaharlari, davlatlar)

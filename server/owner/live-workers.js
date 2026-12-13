@@ -17,6 +17,7 @@ const { DESTINATIONS, countryCode } = require('../../js/agent-parser.js');
 const { hotelMatcher, preferSameHotel } = require('../live/hotel-match');
 const { findCity } = require('../../js/cities.js');
 const { hasCredentials } = require('../live/credentials');
+const { paxMatches } = require('../live/samo');
 
 const MAX_AGENT_PAGES = 12;
 const SITE_TO_LIVE = {
@@ -136,6 +137,11 @@ function selectOffers(offers, parameters, { uzsRate, limit, cityApplied = false 
   const beforeDate = list.length;
   if (parameters.date) list = list.filter(o => !departureDay(o) || departureDay(o) === parameters.date);
   const offDay = beforeDate - list.length;
+  // Tunlar va yo'lovchi tarkibi ham so'rovdagidek bo'lishi kerak: bazadagi eski natija yoki operator filtrni e'tiborsiz qoldirsa
+  // (masalan, bolali so'rovga kattalar narxi, 7 kecha o'rniga 8) — bu boshqa paket, agentga berilmaydi.
+  const nights = Number(parameters.nights) || 0;
+  if (nights) list = list.filter(o => !o.nights || o.nights === nights);
+  if (parameters.adults) list = list.filter(o => paxMatches(o.pax, parameters.adults, parameters.childrenAges || []));
   const dateFiltered = beforeDate > 0 && list.length === 0;
   const allSoldOut = list.length > 0 && list.every(soldOut);
   list = list.filter(o => !soldOut(o));
