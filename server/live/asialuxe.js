@@ -155,6 +155,8 @@ function parseHotels(op, j, q, cityName) {
       // Mehmonxonaga kirish sanasi: operator yozsa — o'sha; aks holda NOMA'LUM (qidiruv sanasi kirish deb o'ylab topilmaydi).
       // searchDate — so'ralgan begin_date (date_mode: fixed): sana tasmasi va bron so'rovi uchun, kartada jo'nash deb yozilmaydi.
       checkIn: String(room.check_in || h.check_in || h.checkin || '').slice(0, 10) || null, searchDate: q.date,
+      // Tarkib: narx so'ralgan xona tarkibi (rooms: adult + child_age) uchun
+      ...(q.adults ? { pax: q.adults + '+' + (q.childAges || []).slice(0, 4).length } : {}),
       nights: Number(h.nights || room.nights) || q.nights,
       meal: mealCode(room.board || (room.boards || [])[0] || ''), mealRaw: room.board || '',
       room: String(room.name || '').trim(), roomKey: String(room.room_code || ''), mealKey: String(room.board_code || ''),

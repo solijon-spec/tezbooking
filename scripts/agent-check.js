@@ -7,6 +7,8 @@
  * Operatorga ochiq qidiruv orqali so'rov yuboriladi (serverdagi sayt bilan bir xil kod). Hech qanday sir chiqarilmaydi.
  *
  *   node scripts/agent-check.js --op kompas --country lk --date 2026-12-20 --nights 7 --adults 2 [--children 5] [--hotel "..."]
+ *   node scripts/agent-check.js --all --country ae --date 2026-12-21 --nights 7 --adults 2 --rows 3   (hamma yoqilgan operatorlar)
+ * Har operator uchun: holati (no_departure, no_country, ...), funnel (operator qaytargan / o'qilgan / tashlangan sababi), valyuta.
  */
 const { selectOffers } = require('../server/owner/live-workers');
 const { createLive } = require('../server/live');
@@ -20,31 +22,56 @@ function args(argv) {
   return out;
 }
 
-async function main() {
-  const a = args(process.argv.slice(2));
-  if (!a.op || !a.country || !a.date) {
-    console.log('Ishlatish: node scripts/agent-check.js --op kompas --country lk --date 2026-12-20 --nights 7 --adults 2 [--children 5] [--hotel "Nomi"]');
-    process.exit(64);
-  }
-  // Serverdagi bilan bir xil jonli qidiruv moduli (sayt logini kerak emas; bazaga yozmaydi, fon yangilash o'chiq)
-  const live = createLive({ sendJson: () => {}, refreshMs: 0 });
+// Funnel: operator qaytargan (read) -> o'qilgan (parsed) -> qoldi (kept); tashlanganlar sababi bilan
+function statsLine(st) {
+  if (!st) return '';
+  const drop = Object.entries(st.drop || {}).filter(([, v]) => v).map(([k, v]) => k + ' ' + v).join(', ');
+  const parts = ['sahifa ' + (st.pages || 0), 'operator qaytargan ' + (st.read || 0), "o'qilgan " + (st.parsed || 0), 'qoldi ' + (st.kept || 0)];
+  if (drop) parts.push('tashlangan: ' + drop);
+  if (st.states && st.states.length) parts.push('yo\'nalish: ' + st.states.join(' | '));
+  return parts.join('; ');
+}
+
+async function checkOne(live, op, a) {
   const qp = { country: a.country, date: a.date, nights: a.nights || '7', adults: a.adults || '2', from: a.from || 'tas', window: '0' };
   if (a.children) qp.children = a.children;
   if (a.hotel) qp.hotel = a.hotel;
   let result;
-  try { result = await live.searchOne('tours', a.op, qp); } finally { if (typeof live.stop === 'function') live.stop(); }
-  const status = { status: (result.status || 'ok') + (result.error ? ' (' + result.error + ')' : '') };
+  try { result = await live.searchOne('tours', op, qp); } catch (e) { console.log(`Operator ${op}: xato ${e.message}`); return; }
   const raw = result.offers || [];
   const params = {
     country: a.country, date: a.date, nights: Number(a.nights || 7), adults: Number(a.adults || 2),
     childrenAges: a.children ? String(a.children).split(',').map(Number) : [], hotelName: a.hotel || undefined
   };
-  const r = selectOffers(raw, params, { limit: 30 });
-  console.log(`Operator ${a.op}: holati ${status.status}; saytdan ${raw.length} ta, agentga ${r.offers.length} ta (boshqa kun: ${r.offDay})`);
-  console.table(r.offers.map(o => ({
-    mehmonxona: o.hotel, jonash: o.depDate || '-', kirish: o.checkIn, tun: o.nights + (o.hotelNights && o.hotelNights !== o.nights ? ' (' + o.hotelNights + ')' : ''),
-    tarkib: o.pax || '-', ovqat: o.meal, xona: o.room, narx: o.price
+  const r = selectOffers(raw, params, { limit: Number(a.limit) || 30 });
+  // status: ok | empty | no_departure (jo'nash shahri topilmadi) | no_country (davlat yo'q) | closed | error (sababi bilan)
+  const status = (result.status || 'ok') + (result.error ? ' (' + result.error + ')' : '')
+    + (result.detail ? ' [' + Object.entries(result.detail).map(([k, v]) => k + '=' + v).join(' ') + ']' : '')
+    + (result.stale ? ' (eski natija)' : '') + (result.incomplete ? ' (qisman)' : '');
+  console.log(`\nOperator ${op}: holati ${status}; saytdan ${raw.length} ta, agentga ${r.offers.length} ta (boshqa kun: ${r.offDay}); narxlar USD da`);
+  const st = statsLine(result.stats);
+  if (st) console.log('  ' + st);
+  if (!r.offers.length) return;
+  console.table(r.offers.slice(0, Number(a.rows) || 30).map(o => ({
+    mehmonxona: o.hotel, jonash: o.depDate || '-', kirish: o.checkIn || (o.searchDate ? o.searchDate + '?' : '-'),
+    tun: o.nights + (o.hotelNights && o.hotelNights !== o.nights ? ' (' + o.hotelNights + ')' : ''),
+    tarkib: o.pax || '-', ovqat: o.meal, xona: o.room, narx: o.price, valyuta: 'USD'
   })));
+}
+
+async function main() {
+  const a = args(process.argv.slice(2));
+  if ((!a.op && !a.all) || !a.country || !a.date) {
+    console.log('Ishlatish: node scripts/agent-check.js --op kompas|--all --country ae --date 2026-12-21 --nights 7 --adults 2 [--children 5] [--hotel "Nomi"] [--rows 3]');
+    process.exit(64);
+  }
+  // Serverdagi bilan bir xil jonli qidiruv moduli (sayt logini kerak emas; bazaga yozmaydi, fon yangilash o'chiq, keshsiz)
+  const live = createLive({ sendJson: () => {}, refreshMs: 0 });
+  const ops = a.all ? live.OPERATORS.map(o => o.id) : String(a.op).split(',');
+  try {
+    // Ketma-ket: operatorlarga bir vaqtda ko'p so'rov yuborilmaydi
+    for (const op of ops) await checkOne(live, op, a);
+  } finally { if (typeof live.stop === 'function') live.stop(); }
 }
 
 main().catch(e => { console.log('Xato: ' + e.message); process.exit(1); });
