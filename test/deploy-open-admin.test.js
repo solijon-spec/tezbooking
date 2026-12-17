@@ -27,7 +27,7 @@ test('open-admin: admin and agency routes become public over HTTPS, owner stays 
   assert.ok(!/location ~ \^\/\(\?:owner\(\?:/.test(conf), '/owner (owner panel) is no longer restricted');
   assert.strictEqual(conf.split(MARK).length - 1, 1, 'one public block (only the HTTPS server has "location /")');
   const block = conf.slice(conf.indexOf(MARK), conf.indexOf('location / {'));
-  assert.ok(block.includes('api/(?:admin|agency|bookings|events|tariffs)'));
+  assert.ok(block.includes('api/(?:admin|agency|agent|bookings|events|tariffs)'));
   assert.ok(block.includes('admin(?:\\.html)?|owner|js/admin\\.js'));
   assert.ok(!/deny all|owner-console|api\/owner/.test(block), 'public block has no deny and no old console paths');
   assert.ok(block.includes('|owner|'), 'owner panel page is public');
