@@ -14,8 +14,11 @@ const path = require('path');
 const P = require('../js/price.js');
 
 const now = new Date();
-const YEAR = now.getUTCMonth() === 11 && now.getUTCDate() >= 15 ? now.getUTCFullYear() + 1 : now.getUTCFullYear();
-const dec = (d) => YEAR + '-12-' + String(d).padStart(2, '0');
+// Testlar "dekabr" kunlarini (dec(15)..dec(29)) NISBIY ishlatadi — muhimi ular ertangidan keyin va 365 kun ichida bo'lsin
+// (parseLiveQuery chegarasi). Kalendar dekabriga bog'lab qo'ysak, dekabr o'rtasida ishga tushganda sanalar 365 kundan oshib
+// ketardi. Shuning uchun "19-dekabr"ni bugundan ~40 kun keyinga bog'laymiz; kunlar orasidagi masofa saqlanadi.
+const decBase = new Date(now.getTime()); decBase.setUTCDate(decBase.getUTCDate() + 40);
+const dec = (d) => { const x = new Date(decBase.getTime()); x.setUTCDate(x.getUTCDate() + (d - 19)); return x.toISOString().slice(0, 10); };
 const ymd = (s) => s.replace(/-/g, '');
 const dmy = (s) => s.slice(8, 10) + '.' + s.slice(5, 7) + '.' + s.slice(0, 4);
 const fromYmd = (s) => s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6, 8);

@@ -144,11 +144,14 @@ const budgetError = () => Object.assign(new Error('operator request budget exhau
 
 async function http(op, url, opts, signal, fetchImpl = safeFetch) {
   const allowedOrigin = new URL(op.search).origin;
-  if (budget) {
+  // op.transport — agentlik brauzeri (kengaytma) orqali olish: so'rov agentlikning o'z login qilingan sessiyasida (o'z cookie,
+  // o'z IP) bajariladi. Cookie'ni brauzer o'zi qo'shadi, shuning uchun server budjeti (umumiy IP limiti) bu yo'lga qo'llanmaydi.
+  const transport = (op && op.transport) || fetchImpl;
+  if (budget && !(op && op.transport)) {
     if (!budget.take(op.id)) throw budgetError();
     await budget.pace(op.id);                       // so'rovlar orasida kamida 1,5 s (LIVE_OP_MIN_GAP_MS)
   }
-  const r = await fetchImpl(url, Object.assign({ signal, allowedOrigin }, opts));
+  const r = await transport(url, Object.assign({ signal, allowedOrigin }, opts));
   if (!r.ok) {
     const error = new Error('supplier request failed');
     error.code = 'LIVE_UPSTREAM_STATUS';
