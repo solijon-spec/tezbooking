@@ -8,19 +8,24 @@
  * Ikki tomon:
  *   Kengaytma (token bilan):
  *     POST /api/agent/pair    { code }               -> { token, agencyId }      (bir martalik 6 xonali kod)
+ *     POST /api/agent/config  { token }              -> { origins:[...] }         ruxsat etilgan operator domenlari
  *     POST /api/agent/jobs    { token }              -> { jobs:[{id,url,method,headers,body}] }  (long-poll)
  *     POST /api/agent/result  { token, id, result }  -> { ok:true }              result: {status,headers,body} yoki {error}
+ *
+ *   Xavfsizlik: kengaytma faqat shu firma ulagan operator domenlariga so'rov yuboradi (origins allowlist). Server
+ *   boshqa saytga yo'naltira olmaydi — kengaytma ro'yxatdan tashqari URL'ni rad etadi (firma cookie'si o'g'irlanmasin).
  *   Firma paneli (cookie bilan — accounts.agencyOf):
  *     POST /api/agency/agent/code     -> { code, ttl }          "Bu kompyuterni ulash"
  *     GET  /api/agency/agent/status   -> { connected, lastSeen, queued }
  */
 'use strict';
 
-const AGENT_PATHS = new Set(['/api/agent/pair', '/api/agent/jobs', '/api/agent/result']);
+const AGENT_PATHS = new Set(['/api/agent/pair', '/api/agent/config', '/api/agent/jobs', '/api/agent/result']);
 const AGENCY_PATHS = new Set(['/api/agency/agent/code', '/api/agency/agent/status']);
 const TOKEN_RE = /^[a-f0-9]{64}$/;
 
-function createAgentApi({ bridge, accounts, sendJson, readBody }) {
+// allowedOrigins(agencyId) -> firma ulagan operatorlarning domenlari (kengaytma allowlist'i). Yo'q bo'lsa — bo'sh.
+function createAgentApi({ bridge, accounts, sendJson, readBody, allowedOrigins = () => [] }) {
   function handles(pathname) { return AGENT_PATHS.has(pathname) || AGENCY_PATHS.has(pathname); }
 
   async function parseBody(req) {
@@ -53,8 +58,14 @@ function createAgentApi({ bridge, accounts, sendJson, readBody }) {
     }
 
     const token = String(b.token || '');
-    if (!TOKEN_RE.test(token) || !bridge.agencyOfToken(token)) return sendJson(res, 401, { error: 'bad_token' });
+    const tokenAgency = TOKEN_RE.test(token) ? bridge.agencyOfToken(token) : null;
+    if (!tokenAgency) return sendJson(res, 401, { error: 'bad_token' });
 
+    if (pathname === '/api/agent/config') {
+      let origins = [];
+      try { origins = (allowedOrigins(tokenAgency) || []).filter(Boolean); } catch (e) { origins = []; }
+      return sendJson(res, 200, { origins });
+    }
     if (pathname === '/api/agent/jobs') {
       const jobs = await bridge.claim(token).catch(() => []);
       return sendJson(res, 200, { jobs });

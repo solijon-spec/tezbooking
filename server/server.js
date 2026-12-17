@@ -444,8 +444,17 @@ const agencyPanelApi = require('./agency-panel').createAgencyPanelApi({
   accounts, operators: operatorLinks, sendJson, readBody, paymentMode: accounts.mode,
   bot: () => (telegramBot && typeof telegramBot.username === 'function' ? telegramBot.username() : '')
 });
-// Agentlik kengaytmasi API'si: bog'lash kodi, long-poll vazifalar, natija (server/agent-api.js)
-const agentApi = require('./agent-api').createAgentApi({ bridge: agentBridge, accounts, sendJson, readBody });
+// Agentlik kengaytmasi API'si: bog'lash kodi, long-poll vazifalar, natija (server/agent-api.js).
+// allowedOrigins — kengaytma faqat firma ulagan operator domenlariga so'rov yuboradi (xavfsizlik allowlist'i).
+const agentApi = require('./agent-api').createAgentApi({ bridge: agentBridge, accounts, sendJson, readBody,
+  allowedOrigins: (agencyId) => {
+    if (!operatorLinks) return [];
+    const origins = new Set();
+    operatorLinks.connections(agencyId).forEach(c => {
+      if (c.searchable && c.site) { try { origins.add(new URL(c.site).origin); } catch (e) {} }
+    });
+    return [...origins];
+  } });
 
 const runAdmin = (req, res, pathname, url) => {
   if (pathname === '/api/admin/agents' || pathname.startsWith('/api/admin/agents/')) {

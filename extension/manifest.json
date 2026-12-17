@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "TezBooking Agent",
+  "version": "0.1.0",
+  "description": "TezBooking agentlik ko'prigi: qidiruv so'rovlarini firmaning o'z brauzeridan, o'z login qilingan operator sessiyasida bajaradi. CAPTCHA'ni hech qachon o'zi yechmaydi.",
+  "permissions": ["storage", "alarms", "tabs", "scripting", "notifications"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "TezBooking Agent"
+  }
+}

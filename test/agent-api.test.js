@@ -8,12 +8,12 @@ const assert = require('node:assert/strict');
 const { createAgentBridge } = require('../server/agent-bridge');
 const { createAgentApi } = require('../server/agent-api');
 
-function harness(agency) {
+function harness(opts = {}) {
   const bridge = createAgentBridge({ pollMs: 20 });   // bo'sh long-poll tez qaytsin
   const accounts = { agencyOf: (req) => req._agency || null };
   const sendJson = (res, status, obj) => { res.status = status; res.body = obj; return res; };
   const readBody = async (req) => (req._body == null ? '' : req._body);
-  const api = createAgentApi({ bridge, accounts, sendJson, readBody });
+  const api = createAgentApi({ bridge, accounts, sendJson, readBody, allowedOrigins: opts.allowedOrigins });
   return { bridge, api };
 }
 const call = async (api, method, pathname, { agency, body } = {}) => {
@@ -91,6 +91,19 @@ test('agent-api: full round trip — server so\'rovi kengaytmadan o\'tadi', asyn
   const r = await pending;
   assert.strictEqual(r.status, 200);
   assert.strictEqual(r.body, '<html>paket</html>');
+});
+
+test('agent-api: config returns only the agency\'s connected operator origins', async () => {
+  const { bridge, api } = harness({
+    allowedOrigins: (agencyId) => agencyId === 'A5' ? ['https://kompas.example', 'https://pegas.example'] : []
+  });
+  const token = bridge.pair(bridge.issueCode('A5').code).token;
+  const cfg = await call(api, 'POST', '/api/agent/config', { body: { token } });
+  assert.strictEqual(cfg.status, 200);
+  assert.deepStrictEqual(cfg.body.origins, ['https://kompas.example', 'https://pegas.example']);
+
+  const bad = await call(api, 'POST', '/api/agent/config', { body: { token: 'x'.repeat(64) } });
+  assert.strictEqual(bad.status, 401);
 });
 
 test('agent-api: delivering an unknown job id is rejected', async () => {

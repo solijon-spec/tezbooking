@@ -1,0 +1,175 @@
+/*
+ * TezBooking Agent — background service worker.
+ *
+ * Vazifasi: TezBooking serveridan qidiruv vazifalarini (long-poll) olib, HAR BIRINI firmaning O'Z ochiq, login qilingan
+ * operator oynasida (tab) bajaradi va natijani qaytaradi. So'rov firmaning o'z brauzeri, o'z cookie va o'z IP'si bilan ketadi.
+ *
+ * MUHIM (xavfsizlik — o'zgartirilmaydi):
+ *   - CAPTCHA'ni HECH QACHON o'zi yechmaydi va aylanib o'tmaydi. Login/CAPTCHA chiqsa — odamdan o'z brauzerida qayta
+ *     kirishini so'raydi (bildirishnoma + belgi), vazifani 'relogin_needed' bilan qaytaradi.
+ *   - Faqat firma ulagan operator domenlariga (server bergan origins allowlist) so'rov yuboradi. Boshqa saytga yo'q.
+ *   - Operator paroli bu yerda saqlanmaydi va yuborilmaydi — brauzer allaqachon login qilingan (cookie brauzerda).
+ *   - So'rov faqat haqiqiy qidiruv kelganda bajariladi. Bo'sh paytda operatorlarga hech narsa yuborilmaydi.
+ */
+'use strict';
+
+const DEFAULTS = { pollErrorBackoffMs: 5000 };
+let running = false;
+
+// ---------- Holat (chrome.storage.local) ----------
+async function getState() {
+  const s = await chrome.storage.local.get(['base', 'token', 'origins', 'relogin']);
+  return { base: s.base || '', token: s.token || '', origins: Array.isArray(s.origins) ? s.origins : [], relogin: s.relogin || {} };
+}
+async function setState(patch) { await chrome.storage.local.set(patch); }
+
+// ---------- Server bilan aloqa ----------
+async function api(base, pathname, body) {
+  const r = await fetch(base.replace(/\/+$/, '') + pathname, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+  if (!r.ok) throw new Error('server ' + r.status);
+  return r.json();
+}
+
+// ---------- Belgi + bildirishnoma (odamga qayta kiring deyish) ----------
+function setBadge(n) {
+  try {
+    chrome.action.setBadgeText({ text: n ? String(n) : '' });
+    chrome.action.setBadgeBackgroundColor({ color: '#B45309' });
+  } catch (e) {}
+}
+async function flagRelogin(origin, host) {
+  const { relogin } = await getState();
+  if (!relogin[origin]) {
+    relogin[origin] = { at: Date.now(), host };
+    await setState({ relogin });
+    try {
+      chrome.notifications.create('relogin:' + origin, {
+        type: 'basic', iconUrl: 'icon128.png', title: 'TezBooking — qayta kiring',
+        message: host + ' operatoriga brauzerda qayta kiring (login yoki CAPTCHA kerak). Dastur buni o\'zi qilmaydi.'
+      });
+    } catch (e) {}
+  }
+  setBadge(Object.keys((await getState()).relogin).length);
+}
+async function clearRelogin(origin) {
+  const { relogin } = await getState();
+  if (relogin[origin]) { delete relogin[origin]; await setState({ relogin }); }
+  setBadge(Object.keys((await getState()).relogin).length);
+}
+
+// ---------- Login / CAPTCHA belgisini matndan aniqlash (yechmaydi — faqat aniqlaydi) ----------
+function looksBlocked(body) {
+  if (!body) return false;
+  const s = body.slice(0, 20000).toLowerCase();
+  return /id="loginform"|name="logon_key"|samo_action=logon|recaptcha|g-recaptcha|hcaptcha|captcha|cf-challenge|just a moment\.\.\./.test(s);
+}
+
+// ---------- Ochiq operator oynasida (tab) bitta fetch ----------
+// Sahifa konteksti (ISOLATED world): firmaning cookie'si, to'g'ri Origin/Referer, o'z sessiyasi bilan ketadi.
+async function tabFor(origin) {
+  const tabs = await chrome.tabs.query({ url: origin + '/*' });
+  // Faol, yuklangan oynani afzal ko'ramiz
+  return tabs.find(t => t.status === 'complete' && !t.discarded) || tabs[0] || null;
+}
+function inPageFetch(url, method, body, headers) {
+  // Bu funksiya OPERATOR SAHIFASIDA bajariladi (chrome.scripting). Faqat xavfsiz sarlavhalar.
+  const safe = {};
+  const allow = ['accept', 'content-type', 'x-requested-with'];
+  Object.keys(headers || {}).forEach(k => { if (allow.includes(k.toLowerCase())) safe[k] = headers[k]; });
+  return fetch(url, { method: method || 'GET', headers: safe, body: body || undefined, credentials: 'include', redirect: 'follow' })
+    .then(r => r.text().then(t => ({ status: r.status, body: t, url: r.url })))
+    .catch(e => ({ status: 0, body: '', error: String(e && e.message || e) }));
+}
+
+async function runJob(state, job) {
+  let origin;
+  try { origin = new URL(job.url).origin; } catch (e) { return { error: 'bad_url' }; }
+  // Xavfsizlik: faqat ruxsat etilgan operator domenlari
+  if (!state.origins.includes(origin)) return { error: 'origin_not_allowed' };
+
+  const tab = await tabFor(origin);
+  const host = origin.replace(/^https?:\/\//, '');
+  if (!tab) { await flagRelogin(origin, host); return { error: 'relogin_needed' }; }   // oyna ochiq emas — odam ochib login qilsin
+
+  let res;
+  try {
+    const out = await chrome.scripting.executeScript({
+      target: { tabId: tab.id }, world: 'ISOLATED', func: inPageFetch,
+      args: [job.url, job.method || 'GET', job.body || null, job.headers || {}]
+    });
+    res = out && out[0] && out[0].result;
+  } catch (e) {
+    await flagRelogin(origin, host);           // sahifaga kira olmadik (boshqa saytga o'tgan/yopilgan)
+    return { error: 'relogin_needed' };
+  }
+  if (!res || res.error) return { error: 'fetch_failed' };
+
+  if (looksBlocked(res.body)) {               // login/CAPTCHA sahifasi — odam yechsin, biz emas
+    await flagRelogin(origin, host);
+    return { status: res.status || 200, body: res.body };   // tanani baribir qaytaramiz — server tahlilchisi hal qiladi
+  }
+  await clearRelogin(origin);                  // ishladi — qayta-kirish belgisini olib tashlaymiz
+  return { status: res.status || 200, body: res.body };
+}
+
+// ---------- Asosiy long-poll sikli ----------
+async function loop() {
+  if (running) return;
+  running = true;
+  try {
+    for (;;) {
+      const state = await getState();
+      if (!state.base || !state.token) break;           // ulanmagan — to'xtaymiz
+      let data;
+      try { data = await api(state.base, '/api/agent/jobs', { token: state.token }); }
+      catch (e) {
+        if (/server 401/.test(e.message)) { await setState({ token: '' }); break; }   // token yaroqsiz
+        await new Promise(r => setTimeout(r, DEFAULTS.pollErrorBackoffMs));            // server yetib bo'lmadi — biroz kutamiz
+        continue;
+      }
+      const jobs = (data && data.jobs) || [];
+      for (const job of jobs) {
+        const result = await runJob(state, job);
+        try { await api(state.base, '/api/agent/result', { token: state.token, id: job.id, result }); } catch (e) {}
+      }
+    }
+  } finally { running = false; }
+}
+
+// Ulangach: allowlist (origins) ni serverdan yangilaymiz
+async function refreshConfig() {
+  const { base, token } = await getState();
+  if (!base || !token) return;
+  try { const c = await api(base, '/api/agent/config', { token }); await setState({ origins: (c && c.origins) || [] }); } catch (e) {}
+}
+
+// ---------- Popup bilan xabarlashish ----------
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  (async () => {
+    if (msg && msg.type === 'pair') {
+      const base = String(msg.base || '').trim();
+      try {
+        const r = await api(base, '/api/agent/pair', { code: String(msg.code || '').replace(/\D/g, '').slice(0, 6) });
+        await setState({ base, token: r.token });
+        await refreshConfig();
+        loop();
+        reply({ ok: true, agencyId: r.agencyId });
+      } catch (e) { reply({ ok: false, error: /server 400/.test(e.message) ? 'bad_code' : 'server' }); }
+    } else if (msg && msg.type === 'status') {
+      const st = await getState();
+      reply({ connected: !!st.token, base: st.base, origins: st.origins, relogin: st.relogin, running });
+    } else if (msg && msg.type === 'refresh') { await refreshConfig(); reply({ ok: true }); loop(); }
+    else if (msg && msg.type === 'unpair') { await setState({ token: '', relogin: {} }); setBadge(0); reply({ ok: true }); }
+    else reply({ ok: false });
+  })();
+  return true;   // async reply
+});
+
+// ---------- Ishga tushirish / uyg'otish ----------
+chrome.runtime.onStartup.addListener(() => loop());
+chrome.runtime.onInstalled.addListener(() => loop());
+chrome.alarms.create('poll', { periodInMinutes: 1 });   // SW o'chib qolsa — qayta uyg'otamiz
+chrome.alarms.onAlarm.addListener(a => { if (a.name === 'poll') loop(); });
+loop();

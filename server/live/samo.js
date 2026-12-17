@@ -217,7 +217,8 @@ async function session(op, signal, page) {
   const sk = (op.authKey || op.id) + '|' + page;
   const s = sessions.get(sk);
   if (s && Date.now() - s.at < 20 * 60000) return s;
-  const loggedIn = await authCookie(op, signal);       // '' — loginsiz (ochiq sahifa)
+  // op.transport — agentlik brauzeri: sessiyaga brauzer o'zi login qilgan, server kabinetga kirmaydi (cookie brauzerda)
+  const loggedIn = op.transport ? '' : await authCookie(op, signal);       // '' — loginsiz (ochiq sahifa / brauzer sessiyasi)
   const headers = Object.assign({ 'User-Agent': UA, Accept: 'text/html' }, LANG_HEADERS);
   if (loggedIn) headers.Cookie = loggedIn;
   const r = await http(op, withLang(pageUrl(op, page)), { headers }, signal);
