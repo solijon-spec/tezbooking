@@ -503,8 +503,12 @@ const adminServer = ADMIN_SEPARATE && http.createServer((req, res) => {
   return sendJson(res, 404, { error: 'not_found' });
 });
 
+// Kengaytma (agent) endpointlari token bilan ishlaydi, cookie emas — CSRF (same-origin) tekshiruvi ularга qo'llanmaydi:
+// kengaytma chrome-extension:// origin'dan POST yuboradi (bu bron API'si kabi bearer-token API). Qolgan shield himoyasi (IP blok,
+// oqim, skaner) o'z kuchida qoladi. CSRF faqat cookie bilan ishlaydigan POST'larни himoya qiladi, bu endpointlarга emas.
 const server = http.createServer((req, res) => {
-  if (shield.guard(req, res, clientIp(req), guardOpts)) return;
+  const agentApiReq = /^\/api\/agent(\/|$)/.test(req.url || '');
+  if (shield.guard(req, res, clientIp(req), agentApiReq ? Object.assign({}, guardOpts, { checkOrigin: false }) : guardOpts)) return;
   cors(req, res);
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   let url;

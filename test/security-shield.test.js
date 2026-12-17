@@ -76,6 +76,23 @@ test('cross-site POST is rejected when origin check is on; same-origin passes', 
   assert.strictEqual(shield.guard(req('/api/bookings', 'POST', { origin: 'https://tez.uz', host: 'tez.uz' }), fakeRes(), '203.0.113.21', opts), false);
 });
 
+test('kengaytma (agent) endpointiga chrome-extension origin\'dan POST — origin tekshiruvi o\'chiq bo\'lsa o\'tadi', () => {
+  // server.js /api/agent/* uchun checkOrigin:false beradi (token bilan ishlaydi, cookie emas — CSRF taalluqli emas).
+  // Shu holatda chrome-extension:// origin'dan kelgan POST bloklanmasligi kerak.
+  const shield = createShield({ log: quiet });
+  const sameOrigin = (o, r) => { try { return new URL(o).host === r.headers.host; } catch (e) { return false; } };
+  const extHeaders = { origin: 'chrome-extension://mdgeoapimfgolgenaekfpakge', host: 'tezbooking.uz' };
+
+  // Origin tekshiruvi YONIQ bo'lsa — bloklanadi (403)
+  const on = fakeRes();
+  assert.strictEqual(shield.guard(req('/api/agent/pair', 'POST', extHeaders), on, '203.0.113.40', { checkOrigin: true, allowedOrigin: sameOrigin }), true);
+  assert.strictEqual(on.statusCode, 403);
+
+  // Origin tekshiruvi O'CHIQ bo'lsa (agent yo'li) — o'tadi, boshqa shield himoyasi saqlanadi
+  assert.strictEqual(shield.guard(req('/api/agent/pair', 'POST', extHeaders), fakeRes(), '203.0.113.41', { checkOrigin: false, allowedOrigin: sameOrigin }), false);
+  assert.strictEqual(shield.guard(req('/api/agent/jobs', 'POST', extHeaders), fakeRes(), '203.0.113.42', { checkOrigin: false, allowedOrigin: sameOrigin }), false);
+});
+
 test('PATCH is allowed only on the agents/owner API (operator on/off) and is origin-checked; elsewhere 405', () => {
   const shield = createShield({ log: quiet });
   const opts = { checkOrigin: true, allowedOrigin: (o, r) => new URL(o).host === r.headers.host };
