@@ -108,7 +108,7 @@ async function runJob(state, job) {
 
   if (looksBlocked(res.body)) {               // login/CAPTCHA sahifasi — odam yechsin, biz emas
     await flagRelogin(origin, host);
-    return { status: res.status || 200, body: res.body };   // tanani baribir qaytaramiz — server tahlilchisi hal qiladi
+    return { status: res.status || 200, body: res.body, relogin: true };   // tanani baribir qaytaramiz (server tahlilchisi hal qiladi) + panelга belgi
   }
   await clearRelogin(origin);                  // ishladi — qayta-kirish belgisini olib tashlaymiz
   return { status: res.status || 200, body: res.body };

@@ -35,7 +35,7 @@
   const PAY_ST = { pending: ['wait', 'Kutilmoqda'], paid: ['ok', 'To\'langan'], cancelled: ['off', 'Bekor qilingan'] };
   const REASON = { not_received: 'Pul hisobga tushmagan', wrong_amount: 'Summa to\'g\'ri kelmadi', bad_receipt: 'Chek o\'qilmadi' };
 
-  const state = { tab: 'home', me: null, tariffs: [], mode: 'manual', panel: { bot: '' }, ops: null, tgCode: null, note: '' };
+  const state = { tab: 'home', me: null, tariffs: [], mode: 'manual', panel: { bot: '' }, ops: null, tgCode: null, note: '', agent: null, agentCode: null };
 
   // ---------- Yordamchilar ----------
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -234,6 +234,41 @@ ${payBox((me.pending || [])[0])}
     <button class="btn btn-dark" type="submit">Saqlash va tekshirish</button>
   </form>
   <p class="hint">Saqlangach login operator saytida bir marta tekshiriladi. Ro'yxatda yo'q operator kerak bo'lsa — TezBooking'ga yozing, qo'shib beramiz.</p>
+</section>
+${viewAgent()}`;
+  }
+
+  // ---- Bu kompyuterni ulash (brauzer kengaytmasi: qidiruv firmaning o'z brauzeridan ketadi) ----
+  function viewAgent() {
+    const a = state.agent;
+    const connected = a && a.connected;
+    const dot = connected ? 'tbx-ok' : 'tbx-muted';
+    const statusText = connected
+      ? ('Ulangan — qidiruvlarni kutmoqda' + (a.lastSeen ? ' (oxirgi: ' + stamp(a.lastSeen) + ')' : ''))
+      : 'Ulanmagan';
+    const relogin = (a && a.relogin) || [];
+    const reloginBox = relogin.length ? `
+    <div class="card tbx-notice" role="alert" style="margin-top:12px">
+      <b>Quyidagi operatorlarga brauzeringizda qayta kiring:</b>
+      <ul class="tbx-list">${relogin.map(r => `<li>${esc(r.host)} — login yoki CAPTCHA kerak. Operatorni oching va o'zingiz kiring.</li>`).join('')}</ul>
+      <p class="hint">TezBooking CAPTCHA'ni o'zi yechmaydi — buni faqat siz o'z brauzeringizda qilasiz.</p>
+    </div>` : '';
+    const codeBox = state.agentCode ? `
+    <div class="tbx-code" style="margin-top:10px">
+      <span class="label">Ulash kodi (kengaytmaga kiriting):</span>
+      <strong class="tbx-bigcode">${esc(state.agentCode.code)}</strong>
+      <span class="hint">10 daqiqa amal qiladi</span>
+    </div>` : '';
+    return `
+<section class="card tbx-table-card" aria-labelledby="h-agent">
+  <h2 id="h-agent" class="h2">Bu kompyuterni ulash (kengaytma)</h2>
+  <p class="hint">Qidiruv so'rovlari firmaning <b>o'z brauzeridan</b>, o'z login qilingan operator oynalaridan ketadi.
+  Operatorlarga odatdagidek o'zingiz kirib turasiz; CAPTCHA chiqsa — o'zingiz yechasiz. Dastur buni hech qachon o'zi qilmaydi.</p>
+  <p><span class="tbx-dot ${dot}"></span> ${esc(statusText)}${a && a.queued ? ' · navbatda: ' + a.queued : ''}</p>
+  ${codeBox}
+  <div style="margin-top:10px"><button type="button" class="btn btn-dark btn-sm" data-do="agentCode">${connected ? 'Boshqa kompyuterni ulash' : 'Bu kompyuterni ulash'}</button></div>
+  ${reloginBox}
+  <p class="hint" style="margin-top:10px">Kengaytmani o'rnatish: Chrome → chrome://extensions → Developer mode → «Load unpacked» → <code>extension</code> papkasi. Keyin kodni kengaytmaga kiriting.</p>
 </section>`;
   }
 
@@ -329,6 +364,12 @@ ${payBox((me.pending || [])[0])}
       btn.disabled = false;
       if (r) { state.tgCode = { code: r.code, exp: Date.now() + (r.ttl || 600) * 1000 }; draw(); watchTg(); }
     }
+    if (what === 'agentCode') {
+      btn.disabled = true;
+      const r = await act(() => api('/api/agency/agent/code', {}));
+      btn.disabled = false;
+      if (r) { state.agentCode = { code: r.code, exp: Date.now() + (r.ttl || 600) * 1000 }; draw(); watchAgent(); }
+    }
     if (what === 'tgConfirm') {
       const accept = id === '1';
       btn.disabled = true;
@@ -388,6 +429,22 @@ ${payBox((me.pending || [])[0])}
   async function loadOps() {
     try { state.ops = await api('/api/agency/operators'); } catch (e) { if (e.status === 401) showLogin('Sessiya tugadi, qayta kiring.'); }
   }
+  async function loadAgent() {
+    try { state.agent = await api('/api/agency/agent/status'); } catch (e) { /* holatni keyingi safar olamiz */ }
+  }
+  // Ulash kodi chiqarilgach / Operatorlar bo'limida — kengaytma holatini (ulanish, qayta-kirish) yangilab turamiz
+  let agentWatch = 0;
+  function watchAgent() {
+    clearInterval(agentWatch);
+    agentWatch = setInterval(async () => {
+      if (document.hidden || !state.me || state.tab !== 'operators') return;
+      const before = JSON.stringify(state.agent);
+      await loadAgent();
+      // kod muddati tugagan bo'lsa ko'rsatmaymiz
+      if (state.agentCode && state.agentCode.exp < Date.now()) state.agentCode = null;
+      if (JSON.stringify(state.agent) !== before && (!document.activeElement || !document.activeElement.closest('form'))) draw();
+    }, 6000);
+  }
   function route() {
     const h = location.hash.slice(1);
     state.tab = TABS.some(t => t[0] === h) ? h : 'home';
@@ -416,6 +473,8 @@ ${payBox((me.pending || [])[0])}
     state.tariffs = tar.tariffs || []; state.mode = tar.mode || 'manual'; state.rate = tar.rate || 0; state.panel = panel || {};
     await loadOps();
     if (!state.me) return;
+    loadAgent().then(() => { if (state.tab === 'operators') draw(); });
+    watchAgent();
     shell(); route();
     // Tarif holati (owner to'lovni tasdiqlasa) — har daqiqada yangilanadi
     setInterval(async () => {

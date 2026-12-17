@@ -22,9 +22,11 @@ function createAgentBridge({ now = Date.now, jobTimeoutMs = 35000, pollMs = 2500
 
   const stateOf = (agencyId) => {
     let s = agencies.get(agencyId);
-    if (!s) { s = { tokens: new Set(), lastSeen: 0, queue: [], waiters: [], pending: new Map() }; agencies.set(agencyId, s); }
+    // relogin: origin -> {at, host} — kengaytma shu operatorga brauzerda qayta kirish kerakligini bildirdi (login/CAPTCHA)
+    if (!s) { s = { tokens: new Set(), lastSeen: 0, queue: [], waiters: [], pending: new Map(), relogin: new Map() }; agencies.set(agencyId, s); }
     return s;
   };
+  const originOf = (url) => { try { const u = new URL(url); return { origin: u.origin, host: u.host }; } catch (e) { return null; } };
 
   // --- Bog'lash (agentlik kabinetida "Bu kompyuterni ulash" bosilganda kod chiqadi) ---
   function issueCode(agencyId) {
@@ -58,7 +60,8 @@ function createAgentBridge({ now = Date.now, jobTimeoutMs = 35000, pollMs = 2500
   }
   function status(agencyId) {
     const s = agencies.get(String(agencyId));
-    return { connected: connected(agencyId), lastSeen: s ? s.lastSeen || null : null, queued: s ? s.queue.length : 0 };
+    const relogin = s ? [...s.relogin.entries()].map(([origin, v]) => ({ origin, host: v.host, at: v.at })) : [];
+    return { connected: connected(agencyId), lastSeen: s ? s.lastSeen || null : null, queued: s ? s.queue.length : 0, relogin };
   }
 
   // --- Server tomoni: operatorga so'rovni kengaytma orqali yuborish ---
@@ -125,6 +128,13 @@ function createAgentBridge({ now = Date.now, jobTimeoutMs = 35000, pollMs = 2500
     if (!job) return false;
     s.pending.delete(jobId);
     clearTimeout(job.timer);
+    // Qayta-kirish holati: kengaytma 'relogin_needed' xatosi yoki relogin:true bersa — shu operatorni belgilaymiz;
+    // muvaffaqiyatli (xatosiz) natijada belgini olib tashlaymiz.
+    const info = originOf(job.url);
+    if (info) {
+      if (result && (result.error === 'relogin_needed' || result.relogin === true)) s.relogin.set(info.origin, { at: now(), host: info.host });
+      else if (result && !result.error) s.relogin.delete(info.origin);
+    }
     if (result && result.error) job.reject(Object.assign(new Error('agent error'), { code: 'agent_error', detail: String(result.error).slice(0, 120) }));
     else job.resolve({ status: Number(result && result.status) || 0, headers: (result && result.headers) || {}, body: (result && result.body) || '' });
     return true;

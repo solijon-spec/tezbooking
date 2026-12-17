@@ -121,3 +121,35 @@ test('bir vaqtda ikki vazifa: ikkalasi mustaqil hal bo\'ladi', async () => {
   assert.equal((await p2).body, 'B');
   b.stop();
 });
+
+test('qayta-kirish (relogin) holati: kengaytma belgisi status\'da ko\'rinadi va muvaffaqiyatda tozalanadi', async () => {
+  const b = createAgentBridge({ pollMs: 50, jobTimeoutMs: 2000 });
+  const token = pairUp(b);
+  await b.claim(token);
+  // 1) login/CAPTCHA sahifasi — relogin:true bilan keladi
+  const p1 = b.remoteFetch('A1', { url: 'https://kompas.example/search_tour' });
+  let jobs = await b.claim(token);
+  b.deliver(token, jobs[0].id, { status: 200, body: '<form id="loginForm">', relogin: true });
+  await p1;
+  let st = b.status('A1');
+  assert.equal(st.relogin.length, 1);
+  assert.equal(st.relogin[0].origin, 'https://kompas.example');
+  assert.equal(st.relogin[0].host, 'kompas.example');
+
+  // 2) o'sha operator keyin muvaffaqiyatli javob berdi — belgi olib tashlanadi
+  const p2 = b.remoteFetch('A1', { url: 'https://kompas.example/search_tour' });
+  jobs = await b.claim(token);
+  b.deliver(token, jobs[0].id, { status: 200, body: '<html>paket</html>' });
+  await p2;
+  assert.equal(b.status('A1').relogin.length, 0, 'muvaffaqiyatda tozalandi');
+
+  // 3) tab yo'q — 'relogin_needed' xatosi ham belgi qo'yadi (va job reject bo'ladi)
+  const p3 = b.remoteFetch('A1', { url: 'https://pegas.example/x' });
+  jobs = await b.claim(token);
+  b.deliver(token, jobs[0].id, { error: 'relogin_needed' });
+  await assert.rejects(() => p3, /agent error/);
+  st = b.status('A1');
+  assert.equal(st.relogin.length, 1);
+  assert.equal(st.relogin[0].host, 'pegas.example');
+  b.stop();
+});
