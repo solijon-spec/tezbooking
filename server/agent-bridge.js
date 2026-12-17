@@ -143,4 +143,28 @@ function createAgentBridge({ now = Date.now, jobTimeoutMs = 35000, pollMs = 2500
     _state: stateOf };   // _state — faqat test uchun
 }
 
-module.exports = { createAgentBridge };
+// samo http() uchun mos "fetch": operatorga so'rovni agentlik brauzeri (kengaytma) orqali bajaradi.
+// http() javobdan .ok, .status, .text(), .url va .headers.getSetCookie() kutadi. Cookie'ni brauzer o'zi
+// boshqargani uchun serverga set-cookie qaytmaydi (getSetCookie -> []). Xato (offline/timeout/busy) remoteFetch
+// reject qiladi — samo uni operator xatosi sifatida ko'rsatadi (eski paket emas).
+function browserFetch(bridge, agencyId) {
+  return async (url, opts = {}) => {
+    const res = await bridge.remoteFetch(agencyId, {
+      url: String(url),
+      method: (opts.method || 'GET').toUpperCase(),
+      headers: opts.headers || {},
+      body: opts.body
+    });
+    const status = Number(res.status) || 0;
+    const body = typeof res.body === 'string' ? res.body : '';
+    return {
+      ok: status >= 200 && status < 400,
+      status,
+      url: String(url),
+      text: async () => body,
+      headers: { getSetCookie: () => [], get: () => null }
+    };
+  };
+}
+
+module.exports = { createAgentBridge, browserFetch };

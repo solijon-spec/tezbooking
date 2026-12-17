@@ -18,6 +18,7 @@
 
 const crypto = require('crypto');
 const { verifyLogin, SEARCHABLE_PLATFORMS } = require('./live');
+const { browserFetch } = require('./agent-bridge');
 
 const PLATFORMS = ['samo', 'other'];
 const COLORS = ['#0F766E', '#7C3AED', '#B45309', '#BE185D', '#1D4ED8', '#15803D', '#C2410C', '#4D7C0F', '#0369A1', '#9333EA'];
@@ -42,7 +43,7 @@ function slug(name) {
   return s.normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'operator';
 }
 
-function createOperatorLinks({ db, box, live, accounts, verify = verifyLogin, now = Date.now }) {
+function createOperatorLinks({ db, box, live, accounts, bridge = null, verify = verifyLogin, now = Date.now }) {
   const raw = db.raw;
   const q = {
     custom: raw.prepare('SELECT * FROM operators ORDER BY name'),
@@ -222,16 +223,25 @@ function createOperatorLinks({ db, box, live, accounts, verify = verifyLogin, no
   function agencyContext(agencyId) {
     const rows = q.links.all(agencyId);
     if (!rows.length) return null;
-    const sig = rows.map(r => r.operator_id + '.' + r.updated_at).join(',');
+    // Kengaytma ulangan bo'lsa — qidiruv firmaning o'z brauzeri orqali ketadi (o'z login qilingan sessiyasi).
+    // sig'ga kengaytma holatini ham qo'shamiz: ulanish o'zgarsa kesh yangilansin.
+    const viaExt = !!(bridge && bridge.connected(agencyId));
+    const sig = rows.map(r => r.operator_id + '.' + r.updated_at).join(',') + (viaExt ? '|ext' : '');
     return {
       id: agencyId,
       sig: crypto.createHash('sha1').update(sig).digest('hex').slice(0, 12),
       ops: () => {
+        const transport = viaExt ? browserFetch(bridge, agencyId) : null;
         const cat = new Map(catalog().map(op => [op.id, op]));
         return q.links.all(agencyId).map(r => {
           const op = cat.get(r.operator_id);
-          if (!op || !op.searchable || (r.status === 'failed' && r.error === 'auth_failed')) return null;
-          return opWithCreds(agencyId, r, op);
+          if (!op || !op.searchable) return null;
+          // Server-login "auth_failed" bo'lsa o'tkazib yuboramiz — lekin kengaytma orqali login brauzerda bo'ladi,
+          // shuning uchun transport bor bo'lsa bu cheklov qo'llanmaydi.
+          if (!transport && r.status === 'failed' && r.error === 'auth_failed') return null;
+          const full = opWithCreds(agencyId, r, op);
+          if (full && transport) full.transport = transport;
+          return full;
         }).filter(Boolean);
       }
     };

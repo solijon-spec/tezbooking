@@ -333,6 +333,8 @@ const bookingsApi = require('./bookings').createBookingsApi({ db, sendJson, read
 accounts.setNotify(bookingsApi.notify);
 // Operatorlardan haqiqiy narxlar. Admin qo'shgan operatorlar (server/operators.js) ham qidiruvga kiradi
 let operatorLinks = null;
+// Agent-ko'prik: firmaning o'z brauzer kengaytmasi orqali operatorga so'rov (o'z sessiyasi, o'z IP; CAPTCHA'ni odam yechadi)
+const agentBridge = require('./agent-bridge').createAgentBridge({});
 // SAMO operatorlariga soatlik so'rov limiti (CAPTCHA'ga qarab o'zi moslashadi; holat — data/operator-budget.json)
 const liveBudget = require('./live/budget').createBudget({ file: path.join(path.dirname(DB_FILE), 'operator-budget.json') });
 // Qidiruvlar avval bazadan (1 soat ichida olingan bo'lsa — operatorga so'rov ketmaydi); baza rejali yig'ish bilan to'ldiriladi
@@ -349,7 +351,7 @@ const live = require('./live').createLive({ sendJson, clientIp, budget: liveBudg
 // Tur firmalarning o'z operator kabinetlari (login + shifrlangan parol). Kalit: OPERATOR_SECRET_KEY yoki data/operator-secret.key
 try {
   const box = require('./secret-box').createSecretBox({ keyFile: path.join(path.dirname(DB_FILE), 'operator-secret.key') });
-  operatorLinks = require('./operators').createOperatorLinks({ db, box, live, accounts });
+  operatorLinks = require('./operators').createOperatorLinks({ db, box, live, accounts, bridge: agentBridge });
 } catch (e) { console.error('[operators] shifrlash kaliti bilan muammo — operator kabinetlari o\'chiq:', e.message); }
 // Dollar kursi (Markaziy bank, har 6 soatda) — owner panel narxlarni $ va so'mda ko'rsatadi
 const fx = require('./fx').createFx({
@@ -442,6 +444,8 @@ const agencyPanelApi = require('./agency-panel').createAgencyPanelApi({
   accounts, operators: operatorLinks, sendJson, readBody, paymentMode: accounts.mode,
   bot: () => (telegramBot && typeof telegramBot.username === 'function' ? telegramBot.username() : '')
 });
+// Agentlik kengaytmasi API'si: bog'lash kodi, long-poll vazifalar, natija (server/agent-api.js)
+const agentApi = require('./agent-api').createAgentApi({ bridge: agentBridge, accounts, sendJson, readBody });
 
 const runAdmin = (req, res, pathname, url) => {
   if (pathname === '/api/admin/agents' || pathname.startsWith('/api/admin/agents/')) {
@@ -549,6 +553,14 @@ const server = http.createServer((req, res) => {
     live.handle(req, res, pathname, url, ctx).catch(e => {
       console.error('[live] xato:', e.message);
       sendJson(res, 500, { error: 'server' });
+    });
+    return;
+  }
+  // Agentlik kengaytmasi: bog'lash / long-poll vazifalar / natija (token yoki firma cookie)
+  if (agentApi.handles(pathname)) {
+    agentApi.handle(req, res, pathname).catch(e => {
+      console.error('[agent-api] xato:', e.message);
+      if (!res.headersSent) sendJson(res, 500, { error: 'server' });
     });
     return;
   }
