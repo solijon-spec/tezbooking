@@ -163,3 +163,21 @@ test('a ticket more expensive than 90 % of the package does not produce a hotel 
   assert.strictEqual(o.ticket.price, 380);
   assert.strictEqual(o.hotelPrice, undefined);
 });
+
+test('chipta paketga reys sanasi va tunlari bo\'yicha biriktiriladi: tungi reys (kirish = ertasi) mos, boshqa tunli paket — yo\'q', async () => {
+  const { live, result } = makeLive({
+    tours: async () => ({ offers: [
+      tourOffer({ hotel: 'Night Flight Hotel', checkIn: '2026-12-06', depDate: D, hotelNights: 6 }),   // D da uchadi, ertasi kiradi
+      tourOffer({ hotel: 'Next Day Hotel', checkIn: '2026-12-06', depDate: '2026-12-06' }),            // boshqa kunning paketi
+      tourOffer({ hotel: 'Eight Nights Hotel', nights: 8 })                                            // tunlar oralig'i: 8 kecha
+    ] }),
+    hotels: async () => ({ offers: [] }),
+    flights: async () => ({ offers: [ticket()] })
+  });
+  await live.handle({ method: 'GET', headers: {}, socket: { remoteAddress: '10.0.0.1' } }, {}, '/api/live/tours',
+    new URL('http://x/api/live/tours?country=tr&date=' + D + '&nights=7&adults=2&window=0'));
+  const by = (h) => result().body.offers.find(o => o.hotel === h);
+  assert.strictEqual(by('Night Flight Hotel').ticket.price, 380, 'reys sanasi bo\'yicha');
+  assert.strictEqual(by('Next Day Hotel').ticket, undefined, 'boshqa kuni uchadigan paketdan boshqa kunning chiptasi ayirilmaydi');
+  assert.strictEqual(by('Eight Nights Hotel').ticket, undefined, '7 kechalik chipta 8 kechalik paketga mos emas');
+});

@@ -242,7 +242,9 @@ function createLive({
       if (!best[t.date] || t.price < best[t.date].price) best[t.date] = t;
     });
     return offers.map(o => {
-      const t = !o.gds && o.price > 0 && best[o.checkIn];
+      // Chipta reys sanasi (depDate; yo'q bo'lsa kirish) va paket tunlari bo'yicha: tungi reysda kirish = ertasi kun, tunlar
+      // oralig'ida (±1..3) paket tuni so'ralganidan farq qiladi — boshqa kunning/tunning chiptasi ayirilmasin
+      const t = !o.gds && o.price > 0 && Number(o.nights) === Number(nights) && best[o.depDate || o.checkIn];
       if (!t) return o;
       const ticket = {
         price: t.price, airline: t.airline || '', no: t.no || '', dep: t.dep, arr: t.arr, fromCode: t.fromCode || '', toCode: t.toCode || '',
