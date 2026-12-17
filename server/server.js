@@ -333,8 +333,14 @@ const bookingsApi = require('./bookings').createBookingsApi({ db, sendJson, read
 accounts.setNotify(bookingsApi.notify);
 // Operatorlardan haqiqiy narxlar. Admin qo'shgan operatorlar (server/operators.js) ham qidiruvga kiradi
 let operatorLinks = null;
-// Agent-ko'prik: firmaning o'z brauzer kengaytmasi orqali operatorga so'rov (o'z sessiyasi, o'z IP; CAPTCHA'ni odam yechadi)
-const agentBridge = require('./agent-bridge').createAgentBridge({});
+// Agent-ko'prik: firmaning o'z brauzer kengaytmasi orqali operatorga so'rov (o'z sessiyasi, o'z IP; CAPTCHA'ni odam yechadi).
+// MV3 kengaytma fonini (service worker) Chrome bo'sh turganda uxlatadi va 1 daqiqalik alarm bilan uyg'otadi. Shuning uchun:
+//  - jobTimeoutMs ~65s: uxlagan kengaytma alarm bilan uyg'onib vazifani olguncha vazifa o'chmasin;
+//  - connectedMs ~3 daq: alarm oralig'ida "ulangan" holati yo'qolmasin (aks holda so'rov server yo'liga tushib qoladi).
+const agentBridge = require('./agent-bridge').createAgentBridge({
+  jobTimeoutMs: Math.max(5000, Number(process.env.LIVE_AGENT_JOB_TIMEOUT_MS) || 65000),
+  connectedMs: Math.max(60000, Number(process.env.LIVE_AGENT_CONNECTED_MS) || 180000)
+});
 // SAMO operatorlariga soatlik so'rov limiti (CAPTCHA'ga qarab o'zi moslashadi; holat — data/operator-budget.json)
 const liveBudget = require('./live/budget').createBudget({ file: path.join(path.dirname(DB_FILE), 'operator-budget.json') });
 // Qidiruvlar avval bazadan (1 soat ichida olingan bo'lsa — operatorga so'rov ketmaydi); baza rejali yig'ish bilan to'ldiriladi

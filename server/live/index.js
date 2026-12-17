@@ -82,6 +82,9 @@ const OPERATORS = [
 const SEARCHABLE_PLATFORMS = new Set(['samo', 'pegas', 'asialuxe']);
 // Sayt/bot qidiruvi bitta operatorni ko'pi bilan shuncha kutadi (Asialuxe sekin); qolganlar natijasi baribir qaytadi
 const SITE_WAIT_MS = Number(process.env.LIVE_SITE_WAIT_MS) || 50000;
+// Agent (kengaytma) operatori uchun uzunroq kutish: uxlagan kengaytma 1 daqiqalik alarm bilan uyg'onib so'rovni olguncha
+// butun qidiruv uni "timeout" deb belgilamasin. Uyg'ongach keyingi so'rovlar tez bo'ladi (SW faol poll qiladi).
+const AGENT_WAIT_MS = Number(process.env.LIVE_AGENT_SITE_WAIT_MS) || 75000;
 // Paketlar operator saytlarida o'zgarib turadi (narx, joy, yangi paketlar): faol qidiruvlar har LIVE_REFRESH_MS da
 // (sukut bo'yicha 5 daqiqa) fon rejimida operatorlardan qayta tortiladi. Faol — oxirgi LIVE_ACTIVE_MS ichida sayt, bot
 // yoki agent so'ragan. Yangi natija kelguncha eskisi beriladi; 0 — fon yangilash o'chiq.
@@ -561,6 +564,8 @@ function createLive({
     const capped = (operator) => {
       let timer;
       const timing = { queuedAt: now() };
+      // Kengaytma (transport) operatori uchun uzunroq kutamiz — uxlagan SW uyg'onguncha
+      const opWait = operator.transport ? Math.max(siteWaitMs, AGENT_WAIT_MS) : siteWaitMs;
       const late = new Promise(resolve => { timer = setTimeout(() => {
         // Bu yerda "sayt o'chiq" deb hisoblanmaydi: operator navbatda turgan bo'lishi mumkin (bir vaqtda ko'p davlat qidirilsa).
         // (2026-12-03: shu sabab sog'lom Asialuxe 10 daqiqaga o'chib, sahifada 0 ta paket chiqardi.)
@@ -571,9 +576,9 @@ function createLive({
         if (queued && coverage && kind === 'tours' && !(Number(query.page) > 1)) {
           coverage.record(query.country, { id: operator.id, status: 'error', error: 'queue_timeout', count: 0, sent: false });
         }
-        resolve(withStale(kind, operator, query, { id: operator.id, status: 'error', error: queued ? 'queue_timeout' : 'timeout', count: 0, ms: siteWaitMs, offers: [],
+        resolve(withStale(kind, operator, query, { id: operator.id, status: 'error', error: queued ? 'queue_timeout' : 'timeout', count: 0, ms: opWait, offers: [],
           queueMs: (timing.startedAt || t) - timing.queuedAt, opMs: queued ? 0 : t - timing.startedAt, sent: !queued }));
-      }, siteWaitMs); });
+      }, opWait); });
       return Promise.race([runOperator(kind, operator, query, { timing, explicit }), late]).finally(() => clearTimeout(timer));
     };
     // query.op — faqat shu operator (sayt: "Operatordan yana yuklash", query.page dan boshlab)
