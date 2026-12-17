@@ -691,6 +691,7 @@
     if (o.error === 'queue_timeout') return 'queue';
     if (o.error === 'timeout' || o.error === 'site_down') return 'timeout';
     if (o.error === 'verification_required') return 'manual';
+    if (o.error === 'rate_limited') return 'limit';     // agent: limitga yaqin — biroz dam (CAPTCHA oldini olish)
     if (/^auth/.test(o.error || '')) return 'auth';
     if (o.error === 'rejected') return 'rejected';
     if (o.error === 'source_blocked') return 'blocked';
@@ -745,7 +746,7 @@
     const report = ids.length ? {
       total: ids.length, ok: count('ok'), stale: count('stale'), empty: count('empty'), noroute: count('noroute'),
       err: count('error'), failedNames: namesOf('error'),
-      byErr: ['timeout', 'queue', 'auth', 'manual', 'rejected', 'blocked', 'busy'].map(k => ({ k, names: namesOf(k) })).filter(x => x.names.length),
+      byErr: ['timeout', 'queue', 'auth', 'manual', 'limit', 'rejected', 'blocked', 'busy'].map(k => ({ k, names: namesOf(k) })).filter(x => x.names.length),
       // Qisman natija (sahifalarning bir qismi kelmadi, oraliqning bir qismi so'raldi, operatorda yana sahifalar bor) —
       // "hammasi" deb ko'rsatilmaydi
       partialNames: Object.keys(partialIds).filter(id => per[id] !== 'error').map(id => (D.OPS.find(o => o.id === id) || { name: id }).name),
@@ -1343,6 +1344,7 @@
       return { id: o.id, name: o.name, color: o.color, site: o.site, sys: o.sys, live: o.live || !!liveOps[o.id], cnt, on: state.ops[o.id] !== false,
         sub: staleOps[o.id] ? t('op_stale', { time: staleTime(staleOps[o.id]) }) + ' · ' + t('offers_n', { n: cnt })
           : liveErrors[o.id] === 'verification_required' ? t('op_verification_required')
+          : liveErrors[o.id] === 'rate_limited' ? t('op_rate_limited')
           : (liveErrors[o.id] === 'throttled' || liveErrors[o.id] === 'busy') && !cnt ? t('op_busy')
           : liveErrors[o.id] === 'queue_timeout' && !cnt ? t('op_queue')
           // Login, timeout, operator xatosi — "0 ta taklif" (ya'ni "tur yo'q") deb ko'rsatilmaydi

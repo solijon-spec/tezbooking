@@ -18,6 +18,7 @@
 'use strict';
 
 const samo = require('./samo');
+const { createAgentPace } = require('./agent-pace');
 const { hasCredentials } = require('./credentials');
 const pegas = require('./pegas');
 const asialuxe = require('./asialuxe');
@@ -200,6 +201,15 @@ function createLive({
   const DOWN_AFTER = 3, DOWN_MS = 10 * 60000;
   const failRun = new Map();          // operator -> ketma-ket javobsizlar soni
   const downUntil = new Map();        // operator -> shu vaqtgacha "ishlamayapti" (so'rov yuborilmaydi)
+  // Agent yo'li (firma kengaytmasi) uchun yumshoq tezlik chegarasi: operatorning limitiga yetmasdan oldin biroz dam —
+  // CAPTCHA umuman chiqmasin. CAPTCHA'ni yechmaydi/aylanib o'tmaydi; faqat so'rovni kamaytiradi (server/live/agent-pace.js).
+  const agentPace = createAgentPace({
+    now,
+    windowMs: Math.max(5000, Number(env.LIVE_AGENT_WINDOW_MS) || 60000),
+    softMax: Math.max(1, Number(env.LIVE_AGENT_SOFT_MAX) || 18),
+    minGapMs: Math.max(0, Number(env.LIVE_AGENT_MIN_GAP_MS) || 400),
+    cooldownMs: Math.max(1000, Number(env.LIVE_AGENT_COOLDOWN_MS) || 20000)
+  });
   if (budget) samo.setBudget(budget);
   // Natija shuncha vaqt yangi hisoblanadi: fon yangilash yoqiq bo'lsa — uning davri (5 daqiqa), aks holda 10 daqiqa
   const CACHE_MS = refreshMs ? Math.max(refreshMs, 60000) : CACHE_MS_NO_REFRESH;
@@ -481,6 +491,14 @@ function createLive({
     if (downAt > now()) {
       // Sayt ketma-ket javob bermagan — pauza: bu safar so'rov yuborilmadi ("vaqt tugadi" emas)
       return timed({ id: operator.id, status: 'error', error: 'site_down', paused: 'down', count: 0, ms: 0, offers: [], retryAt: downAt });
+    }
+    // Agent yo'li (firma brauzeri): operatorning limitiga yaqinlashganda biroz dam — CAPTCHA chiqishining oldini olish.
+    // So'rov YUBORILMAYDI (xato emas, "limitga yaqin — biroz dam"). Xodim operatorга kirib tursa, dam tugagach davom etadi.
+    if (operator.transport) {
+      const pk = (operator.agencyId || '') + ':' + operator.id;
+      const g = agentPace.gate(pk);
+      if (!g.ok) return timed({ id: operator.id, status: 'error', error: 'rate_limited', paused: 'limit', count: 0, ms: 0, offers: [], retryAt: g.retryAt });
+      agentPace.record(pk);
     }
     try {
       const response = await searchOperator(kind, operator, query, timing);

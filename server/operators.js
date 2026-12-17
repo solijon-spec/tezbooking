@@ -240,7 +240,7 @@ function createOperatorLinks({ db, box, live, accounts, bridge = null, verify = 
           // shuning uchun transport bor bo'lsa bu cheklov qo'llanmaydi.
           if (!transport && r.status === 'failed' && r.error === 'auth_failed') return null;
           const full = opWithCreds(agencyId, r, op);
-          if (full && transport) full.transport = transport;
+          if (full && transport) { full.transport = transport; full.agencyId = agencyId; }
           return full;
         }).filter(Boolean);
       }
