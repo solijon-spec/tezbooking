@@ -244,7 +244,16 @@ const MIGRATIONS = [
      checked_at  INTEGER NOT NULL,
      created_at  INTEGER NOT NULL
    );
-   CREATE INDEX IF NOT EXISTS tg_watches_chat ON tg_watches(chat_id);`
+   CREATE INDEX IF NOT EXISTS tg_watches_chat ON tg_watches(chat_id);`,
+
+  // Agentlik kengaytmasi (brauzer) ulanish tokenlari — serverda doimiy saqlanadi, aks holda har restart/deploy'da
+  // ulanish uzilib, firma qayta "Bu kompyuterni ulash" qilishga majbur bo'lardi (token xotirada edi).
+  `CREATE TABLE IF NOT EXISTS agent_tokens (
+     token       TEXT PRIMARY KEY,
+     agency_id   TEXT NOT NULL,
+     created_at  INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS agent_tokens_agency ON agent_tokens(agency_id);`
 ];
 
 const PRODUCTS = ['tour', 'hotel', 'flight'];

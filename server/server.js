@@ -337,7 +337,14 @@ let operatorLinks = null;
 // MV3 kengaytma fonini (service worker) Chrome bo'sh turganda uxlatadi va 1 daqiqalik alarm bilan uyg'otadi. Shuning uchun:
 //  - jobTimeoutMs ~65s: uxlagan kengaytma alarm bilan uyg'onib vazifani olguncha vazifa o'chmasin;
 //  - connectedMs ~3 daq: alarm oralig'ida "ulangan" holati yo'qolmasin (aks holda so'rov server yo'liga tushib qoladi).
+// Ulanish tokenlari bazada saqlanadi (agent_tokens jadvali) — restart/deploy'da ulanish uzilmasin.
+const agentTokenStore = {
+  loadTokens: () => db.raw.prepare('SELECT token, agency_id AS agencyId FROM agent_tokens').all(),
+  saveToken: (token, agencyId) => db.raw.prepare('INSERT OR REPLACE INTO agent_tokens (token, agency_id, created_at) VALUES (?, ?, ?)').run(token, String(agencyId), Date.now()),
+  deleteToken: (token) => db.raw.prepare('DELETE FROM agent_tokens WHERE token = ?').run(token)
+};
 const agentBridge = require('./agent-bridge').createAgentBridge({
+  store: agentTokenStore,
   jobTimeoutMs: Math.max(5000, Number(process.env.LIVE_AGENT_JOB_TIMEOUT_MS) || 65000),
   connectedMs: Math.max(60000, Number(process.env.LIVE_AGENT_CONNECTED_MS) || 180000)
 });

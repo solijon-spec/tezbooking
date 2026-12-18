@@ -153,3 +153,29 @@ test('qayta-kirish (relogin) holati: kengaytma belgisi status\'da ko\'rinadi va 
   assert.equal(st.relogin[0].host, 'pegas.example');
   b.stop();
 });
+
+test('tokenlar doimiy saqlanadi: restartdan keyin (yangi bridge, o\'sha store) qayta ulashsiz ishlaydi', async () => {
+  // Oddiy xotira-store (DB o'rnida)
+  const rows = new Map();
+  const store = {
+    loadTokens: () => [...rows.entries()].map(([token, agencyId]) => ({ token, agencyId })),
+    saveToken: (token, agencyId) => rows.set(token, agencyId),
+    deleteToken: (token) => rows.delete(token)
+  };
+  const b1 = createAgentBridge({ pollMs: 20, store });
+  const token = b1.pair(b1.issueCode('A1').code).token;
+  assert.strictEqual(b1.agencyOfToken(token), 'A1');
+  assert.strictEqual(rows.size, 1, 'token store\'ga yozildi');
+  b1.stop();
+
+  // "Restart" — yangi bridge, o'sha store. Token qayta ulashsiz amal qilishi kerak.
+  const b2 = createAgentBridge({ pollMs: 20, store });
+  assert.strictEqual(b2.agencyOfToken(token), 'A1', 'token restartdan keyin ham amal qiladi');
+  // Kengaytma shu token bilan poll qilsa — ulanadi (lastSeen yangilanadi)
+  await b2.claim(token);
+  assert.strictEqual(b2.connected('A1'), true, 'poll qilgach qayta ulandi');
+  // Uzish — store'dan ham o'chadi
+  b2.unpair(token);
+  assert.strictEqual(rows.size, 0, 'uzilganda store\'dan o\'chdi');
+  b2.stop();
+});

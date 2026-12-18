@@ -15,7 +15,9 @@
  */
 const crypto = require('crypto');
 
-function createAgentBridge({ now = Date.now, jobTimeoutMs = 35000, pollMs = 25000, connectedMs = 60000, codeTtlMs = 10 * 60000, maxQueue = 50 } = {}) {
+// store (ixtiyoriy) — tokenlarni doimiy saqlash (DB): { loadTokens():[{token,agencyId}], saveToken(token,agencyId), deleteToken(token) }.
+// Berilmasa — faqat xotirada (test uchun). Kodlar va navbatlar doim xotirada (ular qisqa umrli).
+function createAgentBridge({ now = Date.now, jobTimeoutMs = 35000, pollMs = 25000, connectedMs = 60000, codeTtlMs = 10 * 60000, maxQueue = 50, store = null } = {}) {
   const agencies = new Map();   // agencyId -> { tokens:Set, lastSeen, queue:[job], waiters:[{resolve,timer}], pending:Map(jobId->{resolve,reject,timer}) }
   const tokens = new Map();     // token -> agencyId
   const codes = new Map();      // code -> { agencyId, exp }
@@ -27,6 +29,17 @@ function createAgentBridge({ now = Date.now, jobTimeoutMs = 35000, pollMs = 2500
     return s;
   };
   const originOf = (url) => { try { const u = new URL(url); return { origin: u.origin, host: u.host }; } catch (e) { return null; } };
+
+  // Restartdan keyin saqlangan tokenlarni yuklaymiz — kengaytma qayta ulashsiz (keyingi poll'da) o'zi ulanib oladi.
+  if (store && typeof store.loadTokens === 'function') {
+    try {
+      for (const r of (store.loadTokens() || [])) {
+        if (!r || !r.token || !r.agencyId) continue;
+        tokens.set(r.token, String(r.agencyId));
+        stateOf(String(r.agencyId)).tokens.add(r.token);
+      }
+    } catch (e) { /* bazadan yuklash xatosi — xotirada davom etamiz */ }
+  }
 
   // --- Bog'lash (agentlik kabinetida "Bu kompyuterni ulash" bosilganda kod chiqadi) ---
   function issueCode(agencyId) {
@@ -42,6 +55,7 @@ function createAgentBridge({ now = Date.now, jobTimeoutMs = 35000, pollMs = 2500
     const token = crypto.randomBytes(32).toString('hex');
     tokens.set(token, c.agencyId);
     stateOf(c.agencyId).tokens.add(token);
+    if (store && typeof store.saveToken === 'function') { try { store.saveToken(token, c.agencyId); } catch (e) {} }
     return { token, agencyId: c.agencyId };
   }
   function agencyOfToken(token) { return tokens.get(String(token || '')) || null; }
@@ -51,6 +65,7 @@ function createAgentBridge({ now = Date.now, jobTimeoutMs = 35000, pollMs = 2500
     tokens.delete(token);
     const s = agencies.get(agencyId);
     if (s) s.tokens.delete(token);
+    if (store && typeof store.deleteToken === 'function') { try { store.deleteToken(token); } catch (e) {} }
     return true;
   }
   // Kengaytma yaqinda so'rov olib ketdimi (ulanganmi)
