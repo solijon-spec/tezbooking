@@ -17,11 +17,18 @@ const DEFAULTS = { pollErrorBackoffMs: 5000 };
 let running = false;
 
 // ---------- Faoliyat jurnali (popup'da ko'rsatish + tashxis) ----------
-const activity = [];
+let activity = [];
+let activityLoaded = false;
+async function loadActivity() {
+  if (activityLoaded) return;
+  try { const s = await chrome.storage.local.get(['activity']); if (Array.isArray(s.activity)) activity = s.activity; } catch (e) {}
+  activityLoaded = true;
+}
 function logAct(msg) {
   const line = new Date().toLocaleTimeString() + '  ' + msg;
   activity.push(line);
   if (activity.length > 40) activity.shift();
+  try { chrome.storage.local.set({ activity: activity.slice(-40) }); } catch (e) {}   // SW uxlasa ham o'chmasin
   try { console.log('[TezAgent]', msg); } catch (e) {}
 }
 
@@ -191,6 +198,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         reply({ ok: true, agencyId: r.agencyId });
       } catch (e) { reply({ ok: false, error: /server 400/.test(e.message) ? 'bad_code' : 'server' }); }
     } else if (msg && msg.type === 'status') {
+      await loadActivity();
       const st = await getState();
       reply({ connected: !!st.token, base: st.base, origins: st.origins, relogin: st.relogin, running, activity: activity.slice(-30) });
     } else if (msg && msg.type === 'refresh') { await refreshConfig(); reply({ ok: true }); boot(); }
