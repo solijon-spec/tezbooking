@@ -85,6 +85,11 @@ const SITE_WAIT_MS = Number(process.env.LIVE_SITE_WAIT_MS) || 50000;
 // Agent (kengaytma) operatori uchun uzunroq kutish: uxlagan kengaytma 1 daqiqalik alarm bilan uyg'onib so'rovni olguncha
 // butun qidiruv uni "timeout" deb belgilamasin. Uyg'ongach keyingi so'rovlar tez bo'ladi (SW faol poll qiladi).
 const AGENT_WAIT_MS = Number(process.env.LIVE_AGENT_SITE_WAIT_MS) || 75000;
+// Firma kengaytmasi orqali ulagan operatorlar har qidiruvda JONLI (keshsiz) olinadi — "qidirilgan vaqtda agent kirib oladi".
+// (Kesh ochiq operatorlar/server uchun qoladi.) O'chirish: LIVE_AGENT_FRESH=0.
+const AGENT_FRESH = process.env.LIVE_AGENT_FRESH !== '0';
+// Faqat kengaytma orqali qidirish — server (ochiq/public) usuli umuman ishlatilmaydi. Yoqish: LIVE_AGENT_ONLY=1.
+const AGENT_ONLY = process.env.LIVE_AGENT_ONLY === '1';
 // Paketlar operator saytlarida o'zgarib turadi (narx, joy, yangi paketlar): faol qidiruvlar har LIVE_REFRESH_MS da
 // (sukut bo'yicha 5 daqiqa) fon rejimida operatorlardan qayta tortiladi. Faol — oxirgi LIVE_ACTIVE_MS ichida sayt, bot
 // yoki agent so'ragan. Yangi natija kelguncha eskisi beriladi; 0 — fon yangilash o'chiq.
@@ -715,13 +720,15 @@ function createLive({
     if (isStatus) {
       const ownOps = own ? own.ops() : [];
       const ownIds = new Set(ownOps.map(op => op.id));
+      // Faqat-kengaytma rejimida ochiq (public) operatorlar ro'yxatda ko'rsatilmaydi (ular qidirilmaydi)
+      const pubOps = AGENT_ONLY ? [] : publicOperators().filter(op => !ownIds.has(op.id));
       return sendJson(res, 200, {
         kinds: Object.keys(searches),
         // Faqat ro'yxat (texnik holat — har operatorning oxirgi urinishi turli sana/yo'nalishdagi qidiruvlardan bo'lishi mumkin va
         // chalg'itadi; u faqat owner panelda). Har qidiruvning o'z holati qidiruv javobining operators ro'yxatida keladi.
-        operators: publicOperators().filter(op => !ownIds.has(op.id)).map(operator => ({ id: operator.id }))
+        operators: pubOps.map(operator => ({ id: operator.id }))
           .concat(ownOps.map(op => ({ id: op.id, own: true }))),
-        catalog: publicOperators().filter(op => !ownIds.has(op.id)).map(op => catalogView(op, false))
+        catalog: pubOps.map(op => catalogView(op, false))
           .concat(ownOps.map(op => catalogView(op, true)))
       });
     }
@@ -730,9 +737,21 @@ function createLive({
     if (!query) return sendJson(res, 400, { error: 'bad_request' });
 
     const forceFresh = url.searchParams.get('fresh') === '1';
+    const ownFresh = forceFresh || AGENT_FRESH;   // ulagan operatorlar har qidiruvda jonli (keshsiz) olinadi
+
+    // Faqat-kengaytma rejimi: server (ochiq/public) umuman qidirilmaydi; firma operatorlari har safar jonli olinadi
+    if (AGENT_ONLY) {
+      if (!own) return sendJson(res, 200, { searchId: '', offers: [], operators: [], at: now(), cached: false, age: 0, agentOnly: true });
+      const mineOnly = await cachedSearch(kind, query, true, own, { progressive: true });
+      const d = mineOnly.data;
+      return sendJson(res, 200, { searchId: d.searchId, offers: d.offers,
+        operators: d.operators.map(s => Object.assign({}, s, { own: true })), at: d.at, aged: d.aged,
+        cached: false, age: Math.max(0, now() - d.at), agentOnly: true });
+    }
+
     const [pub, mine] = await Promise.all([
       cachedSearch(kind, query, forceFresh, PUBLIC, { progressive: true }),
-      own ? cachedSearch(kind, query, forceFresh, own, { progressive: true }) : null
+      own ? cachedSearch(kind, query, ownFresh, own, { progressive: true }) : null
     ]);
     let data = pub.data, entry = pub.entry;
     if (mine) {
