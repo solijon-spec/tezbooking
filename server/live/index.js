@@ -584,7 +584,10 @@ function createLive({
         resolve(withStale(kind, operator, query, { id: operator.id, status: 'error', error: queued ? 'queue_timeout' : 'timeout', count: 0, ms: opWait, offers: [],
           queueMs: (timing.startedAt || t) - timing.queuedAt, opMs: queued ? 0 : t - timing.startedAt, sent: !queued }));
       }, opWait); });
-      return Promise.race([runOperator(kind, operator, query, { timing, explicit }), late]).finally(() => clearTimeout(timer));
+      // Ulagan (transport) operator — har qidiruvda JONLI: bazani (eski paketni) o'tkazib yuboramiz, kengaytma orqali olinadi.
+      // Agent jonli ololmasa (login/tab yopiq/vaqt tugadi) — STALE_FALLBACK o'chiq bo'lgani uchun eski paket emas, haqiqiy holat chiqadi.
+      const opFresh = operator.transport ? (AGENT_FRESH || explicit) : false;
+      return Promise.race([runOperator(kind, operator, query, { timing, explicit, fresh: opFresh }), late]).finally(() => clearTimeout(timer));
     };
     // query.op — faqat shu operator (sayt: "Operatordan yana yuklash", query.page dan boshlab)
     const list = query.op ? ops.filter(op => op.id === query.op) : ops;
