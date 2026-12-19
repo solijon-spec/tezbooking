@@ -37,6 +37,23 @@ async function render() {
   } else {
     if (st && st.base) $('base').value = st.base;
   }
+
+  // Jonli faoliyat jurnali (tashxis) — ulangan yoki yo'q, baribir ko'rsatamiz
+  let logBox = $('actLog');
+  if (!logBox) {
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'margin-top:10px;border-top:1px solid #334;padding-top:6px';
+    const t = document.createElement('div');
+    t.textContent = 'Faoliyat jurnali:';
+    t.style.cssText = 'font-size:11px;color:#9aa;margin-bottom:4px';
+    logBox = document.createElement('div');
+    logBox.id = 'actLog';
+    logBox.style.cssText = 'font-size:11px;font-family:monospace;white-space:pre-wrap;max-height:180px;overflow:auto;color:#cde;line-height:1.5';
+    wrap.appendChild(t); wrap.appendChild(logBox);
+    document.body.appendChild(wrap);
+  }
+  const act = (st && st.activity) || [];
+  logBox.textContent = act.length ? act.join('\n') : '(hali faoliyat yo\'q — qidiruv qiling)';
 }
 
 $('pairBtn').addEventListener('click', async () => {
@@ -56,3 +73,4 @@ $('refreshBtn').addEventListener('click', async () => { await send({ type: 'refr
 $('unpairBtn').addEventListener('click', async () => { await send({ type: 'unpair' }); render(); });
 
 render();
+setInterval(render, 2000);   // jurnal jonli yangilanib tursin

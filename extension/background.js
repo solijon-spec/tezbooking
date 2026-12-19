@@ -16,6 +16,15 @@
 const DEFAULTS = { pollErrorBackoffMs: 5000 };
 let running = false;
 
+// ---------- Faoliyat jurnali (popup'da ko'rsatish + tashxis) ----------
+const activity = [];
+function logAct(msg) {
+  const line = new Date().toLocaleTimeString() + '  ' + msg;
+  activity.push(line);
+  if (activity.length > 40) activity.shift();
+  try { console.log('[TezAgent]', msg); } catch (e) {}
+}
+
 // ---------- Holat (chrome.storage.local) ----------
 async function getState() {
   const s = await chrome.storage.local.get(['base', 'token', 'origins', 'relogin']);
@@ -100,14 +109,15 @@ function inPageFetch(url, method, body, headers) {
 
 async function runJob(state, job) {
   let origin;
-  try { origin = new URL(job.url).origin; } catch (e) { return { error: 'bad_url' }; }
+  try { origin = new URL(job.url).origin; } catch (e) { logAct('job: bad_url'); return { error: 'bad_url' }; }
   // Xavfsizlik: faqat ruxsat etilgan operator domenlari
-  if (!state.origins.includes(origin)) return { error: 'origin_not_allowed' };
+  if (!state.origins.includes(origin)) { logAct('job: ruxsat yo\'q ' + origin); return { error: 'origin_not_allowed' }; }
 
   const host = origin.replace(/^https?:\/\//, '');
   let tab = await tabFor(origin);
-  if (!tab) tab = await openTabFor(origin);   // oyna ochiq emas — o'zimiz fon oynasini ochamiz (cookie brauzerda saqlangan)
-  if (!tab) { await flagRelogin(origin, host); return { error: 'relogin_needed' }; }   // oyna ochib bo'lmadi — odam ochib login qilsin
+  if (!tab) { logAct(host + ': oyna ochyapman'); tab = await openTabFor(origin); }   // oyna ochiq emas — o'zimiz fon oynasini ochamiz
+  else logAct(host + ': oyna bor');
+  if (!tab) { logAct(host + ': oyna ochib bo\'lmadi'); await flagRelogin(origin, host); return { error: 'relogin_needed' }; }
 
   let res;
   try {
@@ -117,15 +127,18 @@ async function runJob(state, job) {
     });
     res = out && out[0] && out[0].result;
   } catch (e) {
+    logAct(host + ': sahifaga kirib bo\'lmadi (' + String(e && e.message || e).slice(0, 40) + ')');
     await flagRelogin(origin, host);           // sahifaga kira olmadik (boshqa saytga o'tgan/yopilgan)
     return { error: 'relogin_needed' };
   }
-  if (!res || res.error) return { error: 'fetch_failed' };
+  if (!res || res.error) { logAct(host + ': fetch xato (' + (res && res.error || 'natija yo\'q') + ')'); return { error: 'fetch_failed' }; }
 
   if (looksBlocked(res.body)) {               // login/CAPTCHA sahifasi — odam yechsin, biz emas
+    logAct(host + ': login/CAPTCHA kerak (javob ' + res.status + ')');
     await flagRelogin(origin, host);
     return { status: res.status || 200, body: res.body, relogin: true };   // tanani baribir qaytaramiz (server tahlilchisi hal qiladi) + panelга belgi
   }
+  logAct(host + ': OK javob ' + res.status + ' (' + (res.body ? res.body.length : 0) + ' bayt)');
   await clearRelogin(origin);                  // ishladi — qayta-kirish belgisini olib tashlaymiz
   return { status: res.status || 200, body: res.body };
 }
@@ -141,11 +154,13 @@ async function loop() {
       let data;
       try { data = await api(state.base, '/api/agent/jobs', { token: state.token }); }
       catch (e) {
-        if (/server 401/.test(e.message)) { await setState({ token: '' }); break; }   // token yaroqsiz
+        if (/server 401/.test(e.message)) { logAct('token yaroqsiz — uzildi'); await setState({ token: '' }); break; }   // token yaroqsiz
+        logAct('server xato: ' + String(e.message).slice(0, 40));
         await new Promise(r => setTimeout(r, DEFAULTS.pollErrorBackoffMs));            // server yetib bo'lmadi — biroz kutamiz
         continue;
       }
       const jobs = (data && data.jobs) || [];
+      if (jobs.length) logAct('== ' + jobs.length + ' ta vazifa keldi ==');
       // Vazifalarni BIR VAQTDA (parallel) bajaramiz: har operator oynasi birdan ochiladi, ketma-ket emas.
       // Ketma-ket bo'lsa 9 ta operator x ~15s = 90s+ bo'lib, oxirgilari server chegarasidan (75s) oshib "vaqt tugadi" bo'lardi.
       await Promise.all(jobs.map(async (job) => {
@@ -177,7 +192,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       } catch (e) { reply({ ok: false, error: /server 400/.test(e.message) ? 'bad_code' : 'server' }); }
     } else if (msg && msg.type === 'status') {
       const st = await getState();
-      reply({ connected: !!st.token, base: st.base, origins: st.origins, relogin: st.relogin, running });
+      reply({ connected: !!st.token, base: st.base, origins: st.origins, relogin: st.relogin, running, activity: activity.slice(-30) });
     } else if (msg && msg.type === 'refresh') { await refreshConfig(); reply({ ok: true }); boot(); }
     else if (msg && msg.type === 'unpair') { await setState({ token: '', relogin: {} }); setBadge(0); reply({ ok: true }); }
     else reply({ ok: false });
