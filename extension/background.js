@@ -146,10 +146,12 @@ async function loop() {
         continue;
       }
       const jobs = (data && data.jobs) || [];
-      for (const job of jobs) {
+      // Vazifalarni BIR VAQTDA (parallel) bajaramiz: har operator oynasi birdan ochiladi, ketma-ket emas.
+      // Ketma-ket bo'lsa 9 ta operator x ~15s = 90s+ bo'lib, oxirgilari server chegarasidan (75s) oshib "vaqt tugadi" bo'lardi.
+      await Promise.all(jobs.map(async (job) => {
         const result = await runJob(state, job);
         try { await api(state.base, '/api/agent/result', { token: state.token, id: job.id, result }); } catch (e) {}
-      }
+      }));
     }
   } finally { running = false; }
 }
