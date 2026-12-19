@@ -172,20 +172,35 @@ function createAgentBridge({ now = Date.now, jobTimeoutMs = 35000, pollMs = 2500
 // http() javobdan .ok, .status, .text(), .url va .headers.getSetCookie() kutadi. Cookie'ni brauzer o'zi
 // boshqargani uchun serverga set-cookie qaytmaydi (getSetCookie -> []). Xato (offline/timeout/busy) remoteFetch
 // reject qiladi — samo uni operator xatosi sifatida ko'rsatadi (eski paket emas).
+// Tashxis: LIVE_AGENT_DEBUG=1 bo'lsa, har transport fetch journalga yoziladi (status, uzunlik, login belgisi).
+const AGENT_DBG = process.env.LIVE_AGENT_DEBUG === '1';
+function dbgLogin(body) {
+  const s = (body || '').slice(0, 40000).toLowerCase();
+  if (s.includes('name="logon_key"') || s.includes('samo_action=logon')) return 'logon_key';
+  if (s.includes('id="loginform"')) return 'loginform';
+  if (s.includes('g-recaptcha') || s.includes('recaptcha') || s.includes('hcaptcha') || s.includes('cf-challenge')) return 'captcha';
+  return '';
+}
 function browserFetch(bridge, agencyId) {
   return async (url, opts = {}) => {
-    const res = await bridge.remoteFetch(agencyId, {
-      url: String(url),
-      method: (opts.method || 'GET').toUpperCase(),
-      headers: opts.headers || {},
-      body: opts.body
-    });
+    const u = String(url);
+    const short = u.replace(/^https?:\/\//, '').slice(0, 80);
+    let res;
+    try {
+      res = await bridge.remoteFetch(agencyId, {
+        url: u, method: (opts.method || 'GET').toUpperCase(), headers: opts.headers || {}, body: opts.body
+      });
+    } catch (e) {
+      if (AGENT_DBG) console.log('[AGENTDBG]', agencyId, short, 'XATO', (e && e.code) || (e && e.message) || e);
+      throw e;
+    }
     const status = Number(res.status) || 0;
     const body = typeof res.body === 'string' ? res.body : '';
+    if (AGENT_DBG) console.log('[AGENTDBG]', agencyId, short, 'status=' + status, 'len=' + body.length, 'login=' + (dbgLogin(body) || '-'), res.relogin ? 'relogin' : '');
     return {
       ok: status >= 200 && status < 400,
       status,
-      url: String(url),
+      url: u,
       text: async () => body,
       headers: { getSetCookie: () => [], get: () => null }
     };
