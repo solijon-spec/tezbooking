@@ -73,6 +73,21 @@ async function tabFor(origin) {
   // Faol, yuklangan oynani afzal ko'ramiz
   return tabs.find(t => t.status === 'complete' && !t.discarded) || tabs[0] || null;
 }
+// Ochiq oyna yo'q bo'lsa — operator domenini O'ZIMIZ fon (background) oynasida ochamiz.
+// Login cookie brauzerda saqlangan bo'lsa — oyna login holatida ochiladi va fetch ishlaydi.
+// Agar login/CAPTCHA chiqsa — looksBlocked uni tutadi, odamdan qayta kirish so'raladi (biz yechmaymiz).
+// Yangi hisob OCHMAYMIZ, CAPTCHA'ni aylanib o'tMAYMIZ — faqat firmaning o'z brauzeri, o'z cookie, o'z IP.
+async function openTabFor(origin) {
+  let tab;
+  try { tab = await chrome.tabs.create({ url: origin + '/', active: false }); } catch (e) { return null; }
+  const deadline = Date.now() + 20000;
+  for (;;) {
+    let t; try { t = await chrome.tabs.get(tab.id); } catch (e) { return null; }
+    if (t.status === 'complete') return t;
+    if (Date.now() > deadline) return t;        // vaqt tugasa — baribir urinib ko'ramiz
+    await new Promise(r => setTimeout(r, 500));
+  }
+}
 function inPageFetch(url, method, body, headers) {
   // Bu funksiya OPERATOR SAHIFASIDA bajariladi (chrome.scripting). Faqat xavfsiz sarlavhalar.
   const safe = {};
@@ -89,9 +104,10 @@ async function runJob(state, job) {
   // Xavfsizlik: faqat ruxsat etilgan operator domenlari
   if (!state.origins.includes(origin)) return { error: 'origin_not_allowed' };
 
-  const tab = await tabFor(origin);
   const host = origin.replace(/^https?:\/\//, '');
-  if (!tab) { await flagRelogin(origin, host); return { error: 'relogin_needed' }; }   // oyna ochiq emas — odam ochib login qilsin
+  let tab = await tabFor(origin);
+  if (!tab) tab = await openTabFor(origin);   // oyna ochiq emas — o'zimiz fon oynasini ochamiz (cookie brauzerda saqlangan)
+  if (!tab) { await flagRelogin(origin, host); return { error: 'relogin_needed' }; }   // oyna ochib bo'lmadi — odam ochib login qilsin
 
   let res;
   try {
