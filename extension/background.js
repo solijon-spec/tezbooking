@@ -76,11 +76,19 @@ async function clearRelogin(origin) {
 }
 
 // ---------- Login / CAPTCHA belgisini matndan aniqlash (yechmaydi — faqat aniqlaydi) ----------
-function looksBlocked(body) {
-  if (!body) return false;
-  const s = body.slice(0, 20000).toLowerCase();
-  return /id="loginform"|name="logon_key"|samo_action=logon|recaptcha|g-recaptcha|hcaptcha|captcha|cf-challenge|just a moment\.\.\./.test(s);
+// Qaytaradi: qaysi belgi topilgani (tashxis uchun) yoki null. SAMO uchun ishonchli: logon_key / samo_action=logon / loginform.
+function blockReason(body) {
+  if (!body) return null;
+  const s = body.slice(0, 40000).toLowerCase();
+  const pats = [
+    ['logon_key', 'name="logon_key"'], ['samo_logon', 'samo_action=logon'], ['loginform', 'id="loginform"'],
+    ['cf_challenge', 'cf-challenge'], ['just_a_moment', 'just a moment...'],
+    ['hcaptcha', 'hcaptcha'], ['recaptcha', 'g-recaptcha'], ['recaptcha2', 'recaptcha'], ['captcha', 'captcha']
+  ];
+  for (const [name, pat] of pats) if (s.includes(pat)) return name;
+  return null;
 }
+function looksBlocked(body) { return !!blockReason(body); }
 
 // ---------- Ochiq operator oynasida (tab) bitta fetch ----------
 // Sahifa konteksti (ISOLATED world): firmaning cookie'si, to'g'ri Origin/Referer, o'z sessiyasi bilan ketadi.
@@ -140,8 +148,9 @@ async function runJob(state, job) {
   }
   if (!res || res.error) { logAct(host + ': fetch xato (' + (res && res.error || 'natija yo\'q') + ')'); return { error: 'fetch_failed' }; }
 
-  if (looksBlocked(res.body)) {               // login/CAPTCHA sahifasi — odam yechsin, biz emas
-    logAct(host + ': login/CAPTCHA kerak (javob ' + res.status + ')');
+  const reason = blockReason(res.body);
+  if (reason) {               // login/CAPTCHA sahifasi — odam yechsin, biz emas
+    logAct(host + ': login/CAPTCHA kerak (javob ' + res.status + ', "' + reason + '", ' + (res.body ? res.body.length : 0) + ' bayt)');
     await flagRelogin(origin, host);
     return { status: res.status || 200, body: res.body, relogin: true };   // tanani baribir qaytaramiz (server tahlilchisi hal qiladi) + panelга belgi
   }
