@@ -172,22 +172,36 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         const r = await api(base, '/api/agent/pair', { code: String(msg.code || '').replace(/\D/g, '').slice(0, 6) });
         await setState({ base, token: r.token });
         await refreshConfig();
-        loop();
+        boot();
         reply({ ok: true, agencyId: r.agencyId });
       } catch (e) { reply({ ok: false, error: /server 400/.test(e.message) ? 'bad_code' : 'server' }); }
     } else if (msg && msg.type === 'status') {
       const st = await getState();
       reply({ connected: !!st.token, base: st.base, origins: st.origins, relogin: st.relogin, running });
-    } else if (msg && msg.type === 'refresh') { await refreshConfig(); reply({ ok: true }); loop(); }
+    } else if (msg && msg.type === 'refresh') { await refreshConfig(); reply({ ok: true }); boot(); }
     else if (msg && msg.type === 'unpair') { await setState({ token: '', relogin: {} }); setBadge(0); reply({ ok: true }); }
     else reply({ ok: false });
   })();
   return true;   // async reply
 });
 
+// ---------- SW'ni uyg'oq saqlash (MV3: ~30s bo'sh tursa uxlaydi) ----------
+// Ulangan bo'lsak — har 20s da yengil chrome API chaqiruvi SW'ning "bo'sh" taymerini nolga qaytaradi va siklni
+// qayta yoqadi. Shunda qidiruv kelganda long-poll uyg'oq turadi va operatorga so'rov DARHOL ketadi
+// (SW uxlab qolsa, so'rov navbatda qolib "vaqt tugadi" bo'lardi). Xavfsizlikka aloqasi yo'q — faqat SW'ni tetik tutadi.
+let keepAliveTimer = null;
+function keepAlive() {
+  if (keepAliveTimer) return;
+  keepAliveTimer = setInterval(() => {
+    try { chrome.runtime.getPlatformInfo(() => {}); } catch (e) {}   // idle taymerni nolga qaytaradi
+    loop();                                                          // sikl to'xtagan bo'lsa — qayta yoqamiz
+  }, 20000);
+}
+
 // ---------- Ishga tushirish / uyg'otish ----------
-chrome.runtime.onStartup.addListener(() => loop());
-chrome.runtime.onInstalled.addListener(() => loop());
-chrome.alarms.create('poll', { periodInMinutes: 1 });   // SW o'chib qolsa — qayta uyg'otamiz
-chrome.alarms.onAlarm.addListener(a => { if (a.name === 'poll') loop(); });
-loop();
+function boot() { keepAlive(); loop(); }
+chrome.runtime.onStartup.addListener(boot);
+chrome.runtime.onInstalled.addListener(boot);
+chrome.alarms.create('poll', { periodInMinutes: 1 });   // SW butunlay o'chib qolsa — zaxira uyg'otgich
+chrome.alarms.onAlarm.addListener(a => { if (a.name === 'poll') boot(); });
+boot();
