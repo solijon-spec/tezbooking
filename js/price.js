@@ -18,10 +18,11 @@
 
   const hasPrice = (o) => !!o && typeof o.price === 'number' && isFinite(o.price) && o.price > 0;
 
-  // Operator narxi: { amount, currency } yoki null. Operator boshqa valyutada bergan bo'lsa (EUR) — o'sha summa va valyuta.
+  // Operator narxi: { amount, currency } yoki null. HAMMA narx USD'da ko'rsatiladi. Operator boshqa valyutada (EUR) bergan bo'lsa,
+  // operatorning o'zi o'girgan USD summasi (o.price = data-converted-price-number) ishlatiladi — paket yashirilmaydi.
+  // Asl summa/valyuta (opPrice/opCurrency) saqlanadi va admin panelida ko'rinadi (bron oldidan tekshirish uchun).
   function operatorAmount(o) {
     if (!hasPrice(o)) return null;
-    if (o.opCurrency && o.opCurrency !== 'USD' && typeof o.opPrice === 'number' && o.opPrice > 0) return { amount: o.opPrice, currency: o.opCurrency };
     return { amount: o.price, currency: 'USD' };
   }
 

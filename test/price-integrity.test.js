@@ -60,8 +60,10 @@ test('1-bosqich, SAMO (har bir ulangan SAMO operatori): kasrli jami summa, tarif
 
 test('SAMO: boshqa valyuta (EUR) — operator summasi va valyutasi saqlanadi; bolali paket yo\'lovchi tarkibi bilan', () => {
   const [eur] = samo.parseRows({ id: 'kompas' }, samoRow({ cat: '1987.45', cur: '3', conv: '2180' }));
-  assert.deepStrictEqual(P.operatorAmount(eur), { amount: 1987.45, currency: 'EUR' }, '"Operator narxi" — EUR, konvertatsiyasiz');
-  assert.strictEqual(eur.price, 2180, 'USD — faqat saralash va mijoz narxi uchun (operatorning o\'z konvertatsiyasi)');
+  assert.deepStrictEqual(P.operatorAmount(eur), { amount: 2180, currency: 'USD' }, '"Operator narxi" — endi USD (operatorning o\'z konvertatsiyasi)');
+  assert.strictEqual(eur.price, 2180, 'USD — operatorning o\'z konvertatsiyasi (data-converted-price-number)');
+  assert.strictEqual(eur.opPrice, 1987.45, 'asl summa saqlanadi (admin panel/bron tekshiruvi uchun)');
+  assert.strictEqual(eur.opCurrency, 'EUR', 'asl valyuta saqlanadi');
   const [kid] = samo.parseRows({ id: 'kompas' }, samoRow({ adult: 2, child: 1, cat: '2799.5', conv: '2800' }));
   assert.deepStrictEqual([kid.pax, kid.price], ['2+1', 2799.5]);
   const [adultsOnly] = samo.parseRows({ id: 'kompas' }, samoRow({}));
@@ -167,6 +169,6 @@ test('Mijoz narxi: ustama bir marta, faqat mijoz narxida; operator narxi ustamas
   assert.deepStrictEqual(P.clientAmount(o, 8), { amount: 2500, currency: 'USD' });       // 2316 × 1.08 = 2501.28 -> $5 ga: 2500
   assert.deepStrictEqual(P.clientAmount(o, 0), { amount: 2315, currency: 'USD' }, 'ustama 0 — faqat $5 ga yaxlitlash (avvalgidek)');
   const eur = { price: 2180, opPrice: 1987.45, opCurrency: 'EUR' };
-  assert.deepStrictEqual(P.operatorAmount(eur), { amount: 1987.45, currency: 'EUR' });
+  assert.deepStrictEqual(P.operatorAmount(eur), { amount: 2180, currency: 'USD' }, 'EUR operator ham USD ko\'rsatiladi');
   assert.deepStrictEqual(P.clientAmount(eur, 10), { amount: 2400, currency: 'USD' });   // 2180 × 1.1 = 2398 -> 2400, bir marta
 });
