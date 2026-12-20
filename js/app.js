@@ -720,9 +720,10 @@
         done++; e.ops.forEach(o => {
           if ((o.error === 'timeout' || o.error === 'queue_timeout' || o.error === 'busy') && !o.stale && o.ms > 0) waiting[o.id] = true;
           if (o.status === 'ok') ops[o.id] = (ops[o.id] || 0) + o.count;
-          if (o.incomplete && o.status !== 'error' && o.status !== 'busy') partialIds[o.id] = true;   // operator natijasi qisman
-          // Sahifalar chegarasiga yetildi, operatorda davomi bor — bu ham qisman natija ("hammasi" emas), "Yana yuklash" bilan davom
-          if (o.status === 'ok' && o.more && o.next > 1) { partialIds[o.id] = true; moreIds[o.id] = true; }
+          if (o.incomplete && o.status !== 'error' && o.status !== 'busy') partialIds[o.id] = true;   // operator natijasi qisman (sahifa xato/vaqt)
+          // Sahifalar chegarasiga yetildi, operatorda davomi bor — bu NORMAL natija (xato emas), "qisman" deb belgilamaymiz.
+          // Faqat "Yana yuklash" tugmasi uchun belgilanadi (moreIds), xulosada/izohda "qisman" chiqmaydi.
+          if (o.status === 'ok' && o.more && o.next > 1) moreIds[o.id] = true;
           const kind = kindOf(o);
           if (!(o.id in per) || rank[kind] > rank[per[o.id]]) per[o.id] = kind;
         });
@@ -792,8 +793,8 @@
         const st = o.stats || {};
         const kind = liveKindOf(o);
         const notes = dropText(st);
-        if (o.more && o.next > 1) notes.push(t('trace_more'));
-        else if (o.incomplete) notes.push(t('trace_partial'));
+        // "operatorda yana sahifalar bor" (o.more) — normal, izohga "qisman" yozilmaydi. Faqat haqiqiy qisman (sahifa xato/vaqt).
+        if (o.incomplete) notes.push(t('trace_partial'));
         if (st.states && st.states.length > 1) notes.push(t('trace_states') + ': ' + st.states.join(', '));
         if (st.statesSkipped && st.statesSkipped.length) notes.push(t('trace_skipped') + ': ' + st.statesSkipped.join(', '));
         if (st.cities && st.cities.length) notes.push(t('trace_cities') + ': ' + st.cities.join(', '));
