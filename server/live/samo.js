@@ -685,12 +685,17 @@ async function search(op, q) {
   try {
     const town = await departure(op, q.from, ctl.signal);
     if (!town) return { offers: [], note: 'no_departure' };
-    const { use, skipped } = statesFor(await states(op, town.inc, ctl.signal), q.country);
+    const stateList = await states(op, town.inc, ctl.signal);
+    const { use, skipped } = statesFor(stateList, q.country);
     // Sahifa ochish va yo'nalish ro'yxatlari (shahar, davlat) — "navigatsiya" bosqichi; keshda bo'lsa ~0
     const metaMs = Date.now() - started;
     phase = 'search';
     // Bizda bu davlat nomining moslamasi yo'q — "operator sotmaydi" emas (no_mapping); bor bo'lsa-yu ro'yxatda yo'q — no_country
     if (!use.length) {
+      // Tashxis (LIVE_AGENT_DEBUG=1): qaysi shahar tanlandi va operator qaysi davlatlarni berdi — Turkiya boshqa nom bilan bormi yoki umuman yo'qmi
+      if (process.env.LIVE_AGENT_DEBUG === '1') {
+        try { console.log('[AGENTDBG]', op.id, 'no_country · shahar=' + (town.title || town.inc) + ' · davlatlar: ' + (stateList || []).map(s => s.title).join(' | ').slice(0, 700)); } catch (e) {}
+      }
       return { offers: [], note: (COUNTRY_RU[q.country] || []).length ? 'no_country' : 'no_mapping',
         stats: { timing: { metaMs, totalMs: Date.now() - started } } };
     }
