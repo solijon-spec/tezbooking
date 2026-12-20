@@ -12,7 +12,12 @@ function harness(opts = {}) {
   const bridge = createAgentBridge({ pollMs: 20 });   // bo'sh long-poll tez qaytsin
   const accounts = { agencyOf: (req) => req._agency || null };
   const sendJson = (res, status, obj) => { res.status = status; res.body = obj; return res; };
-  const readBody = async (req) => (req._body == null ? '' : req._body);
+  // Haqiqiy readBody kabi: max chegaradan oshsa 413 (server.js shunday qiladi) — katta natijalarni tekshirish uchun
+  const readBody = async (req, max) => {
+    const b = req._body == null ? '' : req._body;
+    if (max && b.length > max) { const e = new Error('too large'); e.status = 413; throw e; }
+    return b;
+  };
   const api = createAgentApi({ bridge, accounts, sendJson, readBody, allowedOrigins: opts.allowedOrigins });
   return { bridge, api };
 }
@@ -91,6 +96,24 @@ test('agent-api: full round trip — server so\'rovi kengaytmadan o\'tadi', asyn
   const r = await pending;
   assert.strictEqual(r.status, 200);
   assert.strictEqual(r.body, '<html>paket</html>');
+});
+
+test('agent-api: katta operator natijasi (64 KB dan katta) qabul qilinadi', async () => {
+  // Regressiya: oldin /api/agent/result 64 KB bilan o'qilardi — 70 KB+ operator sahifasi 413 bo'lib yiqilardi.
+  const { bridge, api } = harness();
+  const token = bridge.pair(bridge.issueCode('A9').code).token;
+  await call(api, 'POST', '/api/agent/jobs', { body: { token } });
+  const pending = bridge.remoteFetch('A9', { url: 'https://op.example/search_tour', method: 'GET' });
+  const got = await call(api, 'POST', '/api/agent/jobs', { body: { token } });
+  const job = got.body.jobs[0];
+
+  const bigBody = '<html>' + 'x'.repeat(200 * 1024) + '</html>';   // ~200 KB
+  const delivered = await call(api, 'POST', '/api/agent/result', {
+    body: { token, id: job.id, result: { status: 200, body: bigBody } }
+  });
+  assert.strictEqual(delivered.status, 200);
+  const r = await pending;
+  assert.strictEqual(r.body.length, bigBody.length);
 });
 
 test('agent-api: config returns only the agency\'s connected operator origins', async () => {

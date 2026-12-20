@@ -28,8 +28,11 @@ const TOKEN_RE = /^[a-f0-9]{64}$/;
 function createAgentApi({ bridge, accounts, sendJson, readBody, allowedOrigins = () => [] }) {
   function handles(pathname) { return AGENT_PATHS.has(pathname) || AGENCY_PATHS.has(pathname); }
 
-  async function parseBody(req) {
-    try { return JSON.parse((await readBody(req, 64 * 1024)) || '{}'); } catch (e) { return null; }
+  // Operator HTML sahifasi katta bo'ladi (70 KB+), shuning uchun /api/agent/result uchun chegara kattaroq.
+  // Boshqa endpointlar (pair/config/jobs) kichik — 64 KB yetarli.
+  const RESULT_MAX = Math.max(256 * 1024, Number(process.env.LIVE_AGENT_RESULT_MAX) || 8 * 1024 * 1024);
+  async function parseBody(req, max) {
+    try { return JSON.parse((await readBody(req, max || 64 * 1024)) || '{}'); } catch (e) { return null; }
   }
 
   async function handle(req, res, pathname) {
@@ -48,7 +51,8 @@ function createAgentApi({ bridge, accounts, sendJson, readBody, allowedOrigins =
 
     // --- Kengaytma (token) ---
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'method' });
-    const b = await parseBody(req);
+    // Natija endpointida operator HTML'i katta bo'lishi mumkin — chegarani oshiramiz (64 KB → RESULT_MAX)
+    const b = await parseBody(req, pathname === '/api/agent/result' ? RESULT_MAX : 64 * 1024);
     if (b === null) return sendJson(res, 400, { error: 'bad_request' });
 
     if (pathname === '/api/agent/pair') {
