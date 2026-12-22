@@ -396,4 +396,4 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
 const authStatus = (id, env) => auth.status(id, env);
 function resetAuth(id) { auth.reset(id); if (!id) cache.clear(); }
 
-module.exports = { search, parseHotels, logon, authStatus, resetAuth, citiesFor, cityAliases, TIMEOUT, _call: call };
+module.exports = { search, parseHotels, logon, authStatus, resetAuth, citiesFor, cityAliases, TIMEOUT, _call: call, _listCity: listCity };
