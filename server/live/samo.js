@@ -1070,7 +1070,7 @@ async function searchFlights(op, q) {
 }
 
 module.exports = { paxMatches,
-  search, searchHotels, statesFor, withLang, probe, searchFlights, parseRows, parseTowns, townKeys, mealCode, seatsCode, seatsOf, COUNTRY_RU, FROM_RU, GDS_RE,
+  search, searchHotels, statesFor, withLang, probe, searchFlights, parseRows, derivedDep, parseTowns, townKeys, mealCode, seatsCode, seatsOf, COUNTRY_RU, FROM_RU, GDS_RE,
   logon, authCookie, authStatus, resetAuth, mergeCookies, isVerificationChallenge, setBudget, supplierRejection, splitRange,
   // Diagnostika (operatorning o'z ro'yxatlari: jo'nash shaharlari, davlatlar)
   departure, states

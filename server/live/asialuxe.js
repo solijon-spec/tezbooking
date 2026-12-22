@@ -103,10 +103,14 @@ async function citiesFor(op, from, country, signal, fetchImpl, city) {
   airports.forEach(c => (c.cities || []).forEach(city => { if (String(city.code).toUpperCase() === from) fromCity = city; }));
   if (!fromCity) return { note: 'no_departure', cities: [] };
   const target = (fromCity.to || []).find(c => String(c.country).toUpperCase() === country);
-  const all = target ? (target.cities || []).filter(c => c.location_id && /^[A-Z]{3}$/.test(String(c.code).toUpperCase())) : [];
+  // charter: Asialuxe'ning shu shahardan shu kurortga charter yo'nalishi bor — u yerda Asialuxe kabineti charter reysli paketlarni
+  // beradi (charter kalendari bo'yicha); boshqa kunlar uchun API muntazam/ulanishli reys bilan "dinamik" paket tuzadi (pastda)
+  const charterCodes = new Set(directions.filter(d => String(d.depute).toUpperCase() === from && String(d.country).toUpperCase() === country)
+    .map(d => String(d.arrive).toUpperCase()));
+  const all = (target ? (target.cities || []).filter(c => c.location_id && /^[A-Z]{3}$/.test(String(c.code).toUpperCase())) : [])
+    .map(c => Object.assign({}, c, { charter: charterCodes.has(String(c.code).toUpperCase()) }));
   if (!all.length) return { note: 'no_country', cities: [] };
-  const charter = directions.filter(d => String(d.depute).toUpperCase() === from && String(d.country).toUpperCase() === country)
-    .map(d => all.find(c => String(c.code).toUpperCase() === String(d.arrive).toUpperCase())).filter(Boolean);
+  const charter = all.filter(c => c.charter);
   // Shahar (kurort) tanlangan bo'lsa (sayt filtri yoki agent topshirig'i: Istanbul, Antalya, Dubay) — faqat shu shahar,
   // boshqa shahar qo'shilmaydi (TezBooking filtri bilan bir xil). Asialuxe'da bunday shahar bo'lmasa — no_city.
   if (city) {
@@ -181,7 +185,7 @@ function parseHotels(op, j, q, cityName) {
 // Asialuxe har so'rovda "standart" reysni o'zi tanlaydi va u har safar har xil bo'lishi mumkin (2026-11-26 sinovi: Istanbul,
 // bir xil so'rovga navbat bilan CENTRUM $673 yoki NEMO $824 — paket narxi $157 ga sakraydi). Shuning uchun barcha reyslar olinadi
 // (/v2/tour/flights) va narx eng arzon borish-qaytish reysi bilan hisoblanadi — bir xil so'rovga bir xil, eng past narx.
-async function cheapestFlight(op, body, signal, fetchImpl, deadline) {
+async function cheapestFlight(op, body, signal, fetchImpl, deadline, directOnly = false) {
   const req = Object.assign({}, body);
   let flight = null;
   for (let i = 0; i < 5; i++) {
@@ -193,7 +197,10 @@ async function cheapestFlight(op, body, signal, fetchImpl, deadline) {
     if (Date.now() + wait > deadline) break;
     await sleep(wait, signal);
   }
-  const offers = ((flight && flight.offers) || []).filter(o => o && o.result_id && Number(o.total) > 0 && (!o.flight_trip || o.flight_trip === 'rt'));
+  // Charter yo'nalishda eng arzon reys faqat to'g'ridan-to'g'rilar ichidan (ulanishli muntazam reys charter paket o'rniga qo'yilmaydi)
+  const legs = (o) => (o.segments || []).filter(s => !s.is_return).length;
+  const offers = ((flight && flight.offers) || []).filter(o => o && o.result_id && Number(o.total) > 0 && (!o.flight_trip || o.flight_trip === 'rt')
+    && (!directOnly || legs(o) <= 1));
   offers.sort((a, b) => Number(a.total) - Number(b.total));
   return offers[0] || null;
 }
@@ -230,9 +237,11 @@ async function listCity(op, q, city, filter, signal, fetchImpl, deadline, preset
   }
   if (!preset && (j.hotels || []).length && body.flight_offer_id && Date.now() + 10000 < deadline) {
     try {
-      const best = await cheapestFlight(op, body, signal, fetchImpl, deadline);
+      const best = await cheapestFlight(op, body, signal, fetchImpl, deadline, !!city.charter);
       const selected = ((j.flight && j.flight.offers) || []).find(o => o.result_id === (j.flight && j.flight.selected_id));
-      if (best && best.result_id !== (selected && selected.result_id) && (!selected || Number(best.total) < Number(selected.total))) {
+      // Charter yo'nalishda operator tanlagan reys ulanishli bo'lsa — charter (to'g'ridan-to'g'ri) reysga, narxidan qat'i nazar
+      const connecting = (o) => !!o && (o.segments || []).filter(x => !x.is_return).length > 1;
+      if (best && best.result_id !== (selected && selected.result_id) && (!selected || Number(best.total) < Number(selected.total) || (city.charter && connecting(selected)))) {
         body.flight_id = best.result_id;
         const again = await call(op, 'POST', '/v2/tour/list', body, signal, fetchImpl);
         if ((again.hotels || []).length) j = again;
@@ -277,6 +286,17 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
         skipped = rest.map(c => String(c.code).toUpperCase());
       }
     }
+    // Charter yo'nalishli shahar: faqat charter (to'g'ridan-to'g'ri) reysli paketlar. Charter reys yo'q kunda Asialuxe API
+    // ulanishli/muntazam reys bilan paket tuzib beradi, Asialuxe kabineti esa u kunga paket ko'rsatmaydi (2026-12-22: Vyetnam
+    // 11-fevral — kabinetda paket yo'q, TezBooking'da 100+ "11 fev, 13:10" Fukok paketi). Charter'siz kurortlarda o'zgarmaydi.
+    let notCharter = 0;
+    const own = (city, jj, qd) => {
+      const list = parseHotels(op, jj, qd, city.name);
+      if (!city.charter) return list;
+      const kept = list.filter(o => !o.gds);
+      notCharter += list.length - kept.length;
+      return kept;
+    };
     // Bitta shahar, bitta kun (qd.date), sahifa pageNo
     const runCity = async (city, qd, pageNo) => {
       try {
@@ -291,13 +311,13 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
             presets.set(pkey, preset);
           }
           const jp = await listCity(op, qd, city, null, signal, fetchImpl, deadline, preset.flight, page);
-          return { offers: parseHotels(op, jp, qd, city.name), more: !!(jp.pagination && jp.pagination.has_more) };
+          return { offers: own(city, jp, qd), more: !!(jp.pagination && jp.pagination.has_more) };
         }
         let j = await listCity(op, qd, city, null, signal, fetchImpl, deadline);
         if (!matchHotel) {
           presets.set(pkey, { flight: j.__flight, at: Date.now() });
           if (presets.size > 500) presets.delete(presets.keys().next().value);
-          return { offers: parseHotels(op, j, qd, city.name), more: !!(j.pagination && j.pagination.has_more) };
+          return { offers: own(city, j, qd), more: !!(j.pagination && j.pagination.has_more) };
         }
         if (matchHotel) {
           // Operator mehmonxona filtri mehmonxona kodini kutadi — kodlarni birinchi javobdagi ro'yxatdan (nom bo'yicha) olamiz
@@ -307,7 +327,7 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
           if (codes.length && onPage.length < codes.length) j = await listCity(op, qd, city, { hotel: codes }, signal, fetchImpl, deadline, j.__flight);
           else if (!codes.length && !onPage.length) return { offers: [], noHotel: true };
         }
-        return { offers: parseHotels(op, j, qd, city.name) };
+        return { offers: own(city, j, qd) };
       } catch (error) {
         if (error && /^LIVE_AUTH/.test(error.code || '')) throw error;
         return { offers: [], error };
@@ -348,9 +368,12 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
     // Natija qisman: oraliqning hamma kuni olinmagan (vaqt yetmadi yoki kunda yana sahifa bor), xato bergan shahar,
     // so'ralmagan shaharlar (COUNTRY_CITIES dan ortig'i)
     const partial = results.some(r => r.error || r.partialDays) || skipped.length > 0;
-    const read = results.reduce((n, r) => n + (r.offers || []).length, 0);     // operator qaytargan (mehmonxona filtridan oldin)
+    const read = results.reduce((n, r) => n + (r.offers || []).length, 0) + notCharter;     // operator qaytargan (filtrlardan oldin)
+    const drop = {};
+    if (notCharter) drop.flight = notCharter;          // charter yo'nalishda charter bo'lmagan (ulanishli/muntazam) reysli paketlar
+    if (matchHotel && read - notCharter - offers.length) drop.hotel = read - notCharter - offers.length;
     const stats = { pages: results.length, read, parsed: read, kept: offers.length,
-      drop: matchHotel ? { hotel: read - offers.length } : {}, cities: cities.map(c => String(c.code).toUpperCase()), skippedCities: skipped,
+      drop, cities: cities.map(c => String(c.code).toUpperCase()), skippedCities: skipped,
       ...(rangeDays.length > 1 ? { days: rangeDays.length } : {}) };
     if (!offers.length) {
       const failed = results.filter(r => r.error);

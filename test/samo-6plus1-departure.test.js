@@ -71,3 +71,12 @@ for (const [country, title] of [['vn', 'Вьетнам'], ['my', 'Малайзи
     });
   }
 }
+
+test('ANEX (SAMO asosli): "6+1" qatorda jo\'nash kirishdan bir kun oldin, tunlar teng bo\'lsa noma\'lum', () => {
+  const { parseRows } = require('../server/live/anex');
+  const rows = parseRows({ id: 'anex' }, [{ prices: [
+    { hotelName: 'A', checkIn: '2027-02-11T00:00:00', nights: 7, hNights: 6, currencyInc: 2, price: 1000 },
+    { hotelName: 'B', checkIn: '2027-02-11T00:00:00', nights: 7, hNights: 7, currencyInc: 2, price: 1000 }
+  ] }]);
+  assert.deepEqual(rows.map(r => [r.hotel, r.checkIn, r.depDate]), [['A', '2027-02-11', '2027-02-10'], ['B', '2027-02-11', null]]);
+});
