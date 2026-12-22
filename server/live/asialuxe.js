@@ -15,7 +15,7 @@
 
 const { createSafeFetch } = require('./safe-http');
 const { createAuth, authError } = require('./auth');
-const { hotelMatcher } = require('./hotel-match');
+const { hotelMatcher, preferSameHotel } = require('./hotel-match');
 const { mealCode } = require('./samo');
 const { DESTINATIONS } = require('../../js/agent-parser.js');
 const { cityMatcher } = require('../../js/cities.js');
@@ -306,7 +306,7 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
       }
     }));
     let offers = [].concat(...results.map(r => r.offers));
-    if (matchHotel) offers = offers.filter(o => matchHotel(o.hotel));
+    if (matchHotel) offers = preferSameHotel(offers.filter(o => matchHotel(o.hotel)), q.hotel, o => o.hotel);
     // Asialuxe faqat aniq sana (date_mode: fixed) bilan qidiriladi: jo'nash oralig'i so'ralsa faqat birinchi kuni olinadi —
     // natija qisman (oraliqning qolgan kunlari "tur yo'q" degani emas). Xato bergan shahar ham natijani qisman qiladi.
     // So'ralmagan shaharlar (COUNTRY_CITIES dan ortig'i) ham natijani qisman qiladi
