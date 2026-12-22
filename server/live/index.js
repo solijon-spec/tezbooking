@@ -35,7 +35,10 @@ const { runBackground } = require('./bg');
 //    yo'q edi (BAA 13-dek: FUN&SUN, Kazunion — 14–16-dek; FUN&SUN saytida 14-dek $1 132), ular esa 1–6 soat bazadan berilardi.
 // 3: aniq narx (kasr bilan), tarif/"6+1"/jo'nash sanasi bo'yicha alohida paketlar, narxsiz qatorlar (2026-12-09). 2-avlod
 //    natijalarida narx yaxlitlangan va tariflar bitta kalitga tushardi — deploy'dan keyin ular bazadan yangi deb berilardi.
-const DATA_V = 3;
+// 4: mehmonxona nomi butun so'z bo'yicha (Wyndham Grand ≠ Wyndham Garden Grandworld), Asialuxe oraliqning har kuni,
+//    chipta faqat so'ralgan tunli paketga (2026-12-22). 3-avlod natijalarida Asialuxe boshqa mehmonxona paketini bergan —
+//    deploy'dan keyin ular bazadan 1–6 soat davomida yangi/eski deb berilib, "Asialuxe'da yo'q paket" ko'rinib turardi.
+const DATA_V = 4;
 const INCOMPLETE_FRESH_MS = 10 * 60000;
 const currentGen = (g) => !!g && g.v === DATA_V;
 
