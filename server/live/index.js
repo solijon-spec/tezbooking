@@ -38,7 +38,7 @@ const { runBackground } = require('./bg');
 // 4: mehmonxona nomi butun so'z bo'yicha (Wyndham Grand ≠ Wyndham Garden Grandworld), Asialuxe oraliqning har kuni,
 //    chipta faqat so'ralgan tunli paketga (2026-12-22). 3-avlod natijalarida Asialuxe boshqa mehmonxona paketini bergan —
 //    deploy'dan keyin ular bazadan 1–6 soat davomida yangi/eski deb berilib, "Asialuxe'da yo'q paket" ko'rinib turardi.
-const DATA_V = 5;   // 5: SAMO FREIGHT=1 + FILTER=1 (2026-12-22) — joyi yo'q / sotuvi yopiq eski natijalar berilmasin
+const DATA_V = 6;   // 6: SAMO "6+1" GDS qatorida jo'nash = kirish − 1 (2026-12-22) — eski "11 fev" natijalar berilmasin
 const INCOMPLETE_FRESH_MS = 10 * 60000;
 const currentGen = (g) => !!g && g.v === DATA_V;
 

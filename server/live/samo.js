@@ -55,6 +55,19 @@ const GDS_RE = /\bGDS\b|регуляр|regular|рег\.\s*рейс|динами�
 const CURRENCY_CODE = { 2: 'USD', 3: 'EUR', 5: 'UZS' };
 const ymd = (iso) => iso.replace(/-/g, '');
 const isoFromYmd = (s) => s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6, 8);
+// Reys ustuni (sortie) yo'q qatorda (GDS / muntazam reys) jo'nash kuni: SAMO dagi checkIn — MEHMONXONAGA KIRISH sanasi.
+// "6+1" paket (tur 7 tun, mehmonxonada 6) — tunda uchib ertasi kuni kiradi: jo'nash = kirish − 1 kun (Kompas Langkavi
+// namunasida: jo'nash 19, kirish 20, 7 tun, mehmonxona 6). 2026-12-22 gacha bunday GDS qatorda jo'nash = kirish deb olinardi:
+// FUN&SUN Nyachang GDS "6+1" paketlari (kirish 11-fevral, ya'ni jo'nash 10-fevral) 11-fevral qidiruvida "11 fev" bo'lib chiqardi,
+// operator kabinetida esa 11-fevralga Vyetnam paketi yo'q. Kirish = jo'nash bo'lgan (tunlar teng) qatorda jo'nash noma'lum qoladi.
+function derivedDep(checkInYmd, nights, hnights) {
+  const n = +nights, h = +hnights;
+  if (!checkInYmd || !(h > 0) || n - h !== 1) return null;
+  const d = new Date(isoFromYmd(String(checkInYmd)) + 'T00:00:00Z');
+  if (isNaN(d)) return null;
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
 const norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, ' ').trim();
 
 function isVerificationChallenge(body) {
@@ -379,7 +392,8 @@ function parseRows(op, js) {
     out.push({
       opId: op.id, hotelKey: attr('hotel') || key('hotelKey'), hotel: name, stars: Math.min(5, stars), city,
       tour, gds: /\bfreight-external\b/.test(cls) || GDS_RE.test(tour) || /\bGDS\b/.test(info),
-      dep: depM ? +depM[4] * 60 + +depM[5] : null, depDate: depM ? depM[3] + '-' + depM[2] + '-' + depM[1] : null,
+      dep: depM ? +depM[4] * 60 + +depM[5] : null, depDate: depM ? depM[3] + '-' + depM[2] + '-' + depM[1] : derivedDep(attr('checkin') || key('checkIn'), attr('nights') || key('nights'), attr('hnights') || key('hnights')),
+      ...(!depM && derivedDep(attr('checkin') || key('checkIn'), attr('nights') || key('nights'), attr('hnights') || key('hnights')) ? { depDerived: true } : {}),
       fromCode: route ? route[1] : '', toCode: route ? route[2] : '', checkIn: isoFromYmd(attr('checkin') || key('checkIn')), nights: +(attr('nights') || key('nights')),
       // Mehmonxonadagi tunlar (SAMO hnights): "6+1" paketda nights 7, hnights 6 — 7 kechalik paket bilan aralashmasin
       hotelNights: +(attr('hnights') || key('hnights')) || null,
