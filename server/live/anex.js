@@ -15,6 +15,7 @@
 
 const { createSafeFetch } = require('./safe-http');
 const { mealCode, GDS_RE } = require('./samo');
+const { hotelMatcher } = require('./hotel-match');
 
 const ORIGIN = 'https://api.anextour.ru';
 const META_MS = 6 * 3600000;
@@ -98,7 +99,7 @@ async function search(op, q, { fetchImpl, now = Date.now() } = {}) {
   });
   const data = await getJson('/search?' + params, fetchImpl);
   let offers = parseRows(op, data);
-  if (q.hotel) offers = offers.filter(o => norm(o.hotel).includes(norm(q.hotel)));
+  if (q.hotel) { const match = hotelMatcher(q.hotel); if (match) offers = offers.filter(o => match(o.hotel)); }
   const pages = Math.max(0, ...[].concat(...(Array.isArray(data) ? data : []).map(g => ((g && g.prices) || []).map(r => Number(r.pages) || 0))));
   return Object.assign({ offers }, pages > page ? { more: true, next: page + 1 } : {});
 }

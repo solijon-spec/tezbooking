@@ -449,7 +449,8 @@
     const nMin = Math.max(1, state.nights - m), nMax = Math.min(30, state.nights + m, nMin + 6);
     return { date: from, q: Object.assign({}, q, { nights: nMin, nightsTo: nMax > nMin ? nMax : 0, dateTo: to > from ? to : '', flex: k + ':' + m }) };
   }
-  // Mehmonxona nomi mosligi (serverdagi hotel-match.js bilan bir xil qoida): muhim so'zlarning har biri nomda so'z boshi sifatida
+  // Mehmonxona nomi mosligi (serverdagi hotel-match.js bilan bir xil qoida): muhim so'zlarning har biri nomda butun so'z sifatida
+  // (2026-12-22: "Wyndham Grand" — "Wyndham Garden Grandworld"ga mos kelardi, "grand" so'z boshi deb olingani uchun)
   const HOTEL_GENERIC = ['hotel', 'hotels', 'otel', 'отель', 'resort', 'resorts', 'spa', 'the', 'and', 'by'];
   const hotelWords = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
   // Eski nom va izoh hisobga olinmaydi: "... EX. (GOLDEN TULIP AL BARSHA)", "(ex. ...)", "5*"
@@ -458,13 +459,22 @@
       .replace(/(^|[\s,.;-])(ex|former|formerly|бывш\p{L}*)([.\s-]).*$/iu, '$1').replace(/\b\d\s*\*+|\*+/g, ' ');
     return s.trim() ? s : String(name || '');
   };
-  function hotelNameMatch(name, wanted) {
-    const all = hotelWords(hotelCore(wanted)).filter(w => w.length >= 2 || /\d/.test(w));
+  const hotelKeyTokens = (name) => {
+    const all = hotelWords(hotelCore(name)).filter(w => w.length >= 2 || /\d/.test(w));
     const key = all.filter(w => HOTEL_GENERIC.indexOf(w) < 0);
-    const tokens = key.length ? key : all;
+    return key.length ? key : all;
+  };
+  function hotelNameMatch(name, wanted) {
+    const tokens = hotelKeyTokens(wanted);
     if (!tokens.length) return true;
-    const text = ' ' + hotelWords(name).join(' ');
-    return tokens.every(tk => text.indexOf(' ' + tk) >= 0);
+    const have = hotelWords(name);
+    return tokens.every(tk => have.indexOf(tk) >= 0);
+  }
+  // Aynan shu mehmonxona: muhim so'zlar to'plami bir xil ("Kaya Palazzo" ≠ "Kaya Palazzo Golf") — hotel-match.js sameHotel
+  const hotelKeySet = (name) => hotelKeyTokens(name).filter((w, i, a) => a.indexOf(w) === i).sort().join(' ');
+  function hotelSameName(name, wanted) {
+    const want = hotelKeySet(wanted);
+    return !!want && hotelKeySet(name) === want;
   }
 
   function compute() {
@@ -1026,9 +1036,11 @@
     rows.forEach(r => { offersByHotel[r.h.id] = r.offers; r.offers.forEach(o => { offerIndex[o.key] = { h: r.h, o }; }); });
     nearRows.forEach(r => r.offers.forEach(o => { offerIndex[o.key] = { h: r.h, o }; }));   // "Yaqin sanalar" kartalaridan ham bron/taklif
     const hotelQuery = state.hotelQuery.trim().toLowerCase();
+    // Tanlangan mehmonxona: shu nomli mehmonxona topilgan bo'lsa — faqat u ("qo'shni" Wyndham Garden, Kaya Palazzo Golf emas)
+    const focusExact = !!state.hotelFocus && rows.some(r => r.offers.length && hotelSameName(r.h.name, state.hotelFocus));
     const hotelVisible = (h) => {
       if (!starOn(h.stars) || !cityOn(cityKey(h))) return false;
-      if (state.hotelFocus && !hotelNameMatch(h.name, state.hotelFocus)) return false;
+      if (state.hotelFocus && !(focusExact ? hotelSameName(h.name, state.hotelFocus) : hotelNameMatch(h.name, state.hotelFocus))) return false;
       if (!hotelQuery) return true;
       return [h.name, countryName(h.country), cityName(h.city)]
         .some(value => value.toLowerCase().includes(hotelQuery));
