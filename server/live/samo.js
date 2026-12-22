@@ -766,7 +766,12 @@ async function searchState(op, q, town, st, ctl, started, metaMs = 0) {
         samo_action: 'PRICES', TOWNFROMINC: town.inc, STATEINC: st.inc, TOURINC: '0', FREIGHTTYPE: '0',
         // Tunlar oralig'i (moslashuvchan qidiruv): q.nightsTo — yo'q bo'lsa aynan q.nights
         CHECKIN_BEG: ymd(from), CHECKIN_END: ymd(till), NIGHTS_FROM: String(q.nights), NIGHTS_TILL: String(nightsTo),
-        ADULT: String(q.adults), CHILD: String(ages.length), CURRENCY: '2', PRICEPAGE: '1', DOLOAD: '1'
+        ADULT: String(q.adults), CHILD: String(ages.length), CURRENCY: '2',
+        // Operator saytining o'z sukut filtrlari: FREIGHT=1 — "есть места на рейсы", FILTER=1 — "нет остановки продажи".
+        // 2026-12-22: ularsiz SAMO reysida joyi yo'q / sotuvi yopiq turlarni ham qaytaradi (FUN&SUN Vyetnam 11-fevral:
+        // operator saytida "Нет данных", TezBooking'da esa 1000+ Nyachang GDS paketi). Endi sayt agentga ko'rsatadigan
+        // paketlargina olinadi — har qanday sana va har qanday SAMO operatori uchun.
+        FREIGHT: '1', FILTER: '1', PRICEPAGE: '1', DOLOAD: '1'
       });
       ages.forEach((a, i) => qs.set('AGES' + (i + 1), String(a)));
       if (ages.length) qs.set('AGES', ages.join(','));
