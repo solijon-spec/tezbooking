@@ -257,7 +257,7 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
   // Qidiruv markaziy sanalari (har biri ±3 kun oynasi bilan so'raladi)
   function centers(st) {
     const t0 = today();
-    if (st.when === 'date' && st.date) return [st.date];
+    if ((st.when === 'date' || st.when === 'range') && st.date) return [st.date];
     if (st.when === 'month') return [P.addDays(t0, 24), P.addDays(t0, 31), P.addDays(t0, 38)];
     return [P.addDays(t0, 6), P.addDays(t0, 13)];
   }
@@ -290,7 +290,9 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
       const qd = { from: st.from || c.from_city, nights: st.nights, adults, childAges: st.kids ? String(st.kids).split(',').map(Number) : [], rooms: 1 };
       const hotels = TB.HOTELS.filter(h => h.country === st.country);
       centers(st).forEach(center => {
-        for (let k = -3; k <= 3; k++) {
+        // Jo'nash oralig'i: [date .. dateTo] ning har kuni; aks holda markaz ±3 kun
+        const span = st.when === 'range' && st.dateTo ? Math.round((Date.parse(st.dateTo) - Date.parse(center)) / 86400000) : null;
+        for (let k = span == null ? -3 : 0; k <= (span == null ? 3 : span); k++) {
           const d = P.addDays(center, k);
           if (d <= today()) continue;
           hotels.forEach(h => TB.offersFor(h, qd, d).forEach(o => {
@@ -308,6 +310,8 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
         const date = center <= today() ? P.addDays(today(), 4) : center;
         const params = { country: st.country, date, nights: String(st.nights), adults: String(adults), from: st.from || c.from_city, window: '0' };
         if (st.kids) params.children = String(st.kids);
+        // Jo'nash oralig'i ("10-20 yanvar, 7 kecha"): operatorlar oraliqning har kunini qidiradi (saytdagi "dan — gacha" filtri kabi)
+        if (st.when === 'range' && st.dateTo && st.dateTo > date) params.dateTo = st.dateTo;
         const data = await live.search('tours', params);
         if ((data.operators || []).some(o => o.status === 'ok' || o.status === 'empty')) anyOk = true;
         (data.offers || []).forEach(o => {
@@ -475,24 +479,31 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
   // ---------- Erkin so'rov ----------
   // Matnda davlat yoki kurort bo'lsa — shu mezonlar bilan qidiruv; aks holda false (menyu ko'rsatiladi)
   async function freeSearch(c, text) {
-    const x = agentParser.parseNaturalLanguage(text).parameters;
+    // "10 dan 20 gacha", "10-20 yanvar, 7 kecha" — jo'nash oralig'i (10 dan 20 gacha istalgan kun); tunlarsiz "15-22 dekabr" —
+    // uchish/qaytish. Oraliq sanalari qolgan shartlardan oldin olib tashlanadi ("20 gacha" byudjet deb o'qilmasin)
+    const range = agentParser.parseDepartureRange(text);
+    const x = agentParser.parseNaturalLanguage(range ? agentParser.withoutDates(text, range.raw) : text).parameters;
     if (!x.country || !COUNTRIES.includes(x.country)) return false;
-    let date = null;
-    if (x.date) {
+    let date = null, dateTo = null;
+    if (range) {
+      date = parseDate(range.date);
+      dateTo = date && range.dateTo > date ? range.dateTo : null;
+      if (!date) { await send(c, tx(c, 'bad_date')); return true; }
+    } else if (x.date) {
       date = parseDate(x.date);
       if (!date) { await send(c, tx(c, 'bad_date')); return true; }
     }
-    const nights = x.nights >= 1 && x.nights <= 30 ? x.nights : 7;
+    const nights = range && range.nights ? range.nights : x.nights >= 1 && x.nights <= 30 ? x.nights : 7;
     const adults = x.adults >= 1 && x.adults <= 8 ? x.adults : 2;
     const kids = (x.childrenAges || []).filter(a => a >= 0 && a <= 17).slice(0, 4).join(',');
     const from = FROM_IDS.includes(x.departureAirport) ? x.departureAirport : c.from_city;
     const city = x.destination ? cityIdOf(x.destination) : null;
     const budget = !x.budget ? null : x.currency === 'USD' ? x.budget : x.currency === 'UZS' && TB.UZS_RATE ? Math.round(x.budget / TB.UZS_RATE) : null;
     const filters = { stars: x.hotelStars || null, meal: x.mealPlan || null, city, hotel: x.hotelName || null, budget };
-    c.st = { step: 'searching', from, country: x.country, nights, adults, kids, filters, when: date ? 'date' : 'soon', date };
+    c.st = { step: 'searching', from, country: x.country, nights, adults, kids, filters, when: dateTo ? 'range' : date ? 'date' : 'soon', date, ...(dateTo ? { dateTo } : {}) };
     save(c);
     const n = nm(c);
-    const what = [n.country(x.country), city ? n.city(city) : null, n.fromForm(from), date ? date.slice(8, 10) + '.' + date.slice(5, 7) : tx(c, 'when_soon'),
+    const what = [n.country(x.country), city ? n.city(city) : null, n.fromForm(from), date ? date.slice(8, 10) + '.' + date.slice(5, 7) + (dateTo ? '–' + dateTo.slice(8, 10) + '.' + dateTo.slice(5, 7) : '') : tx(c, 'when_soon'),
       nights + (c.lang === 'ru' ? ' ноч.' : ' kecha'), paxOf(c.st) + (c.lang === 'ru' ? ' чел.' : ' kishi'),
       filters.stars ? filters.stars + '★+' : null, filters.meal, filters.hotel, filters.budget ? '≤ $' + filters.budget : null].filter(Boolean).join(' · ');
     await send(c, tx(c, 'understood', { x: escH(what) }));
