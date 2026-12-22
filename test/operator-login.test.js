@@ -177,6 +177,12 @@ test('mehmonxona nomi mosligi: muhim so\'zlar, umumiy so\'zlar majburiy emas', (
   assert.ok(hotelMatcher('Concorde Deira Hotel (ex. Golden Tulip Deira)')('CONCORDE DEIRA HOTEL (EX.GOLDEN TULIP DEIRA HOTEL)'));
   assert.ok(hotelMatcher('Rixos Premium 5*')('RIXOS PREMIUM DUBAI'));
   assert.ok(hotelMatcher('Expo Hotel')('EXPO HOTEL'));                 // "ex" so'z boshi emas — nom kesilmaydi
+  // 2026-12-22: "grand" so'z boshi sifatida "grandworld"ga mos kelardi — Asialuxe boshqa mehmonxona paketini berdi
+  const wyndham = hotelMatcher('WYNDHAM GRAND PHU QUOC');
+  assert.equal(wyndham('Wyndham Garden Grandworld Phu Quoc'), false);
+  assert.ok(wyndham('Wyndham Grand Phu Quoc'));
+  assert.ok(wyndham('WYNDHAM GRAND PHU QUOC RESORT'));
+  assert.equal(hotelMatcher('Rixos Premium')('RIXOS PREMIUMS BELEK'), false);
 });
 
 test('tahlilchi: buyruqdagi mehmonxona nomi (katta harf, kalit so\'z, qo\'shtirnoq) va Fukuok', () => {

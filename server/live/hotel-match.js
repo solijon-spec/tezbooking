@@ -2,10 +2,12 @@
 
 /*
  * Mehmonxona nomi bo'yicha moslik (agent topshirig'idagi "CAMIA RESORT" -> operatordagi nom).
- * So'ralgan nomdagi har bir muhim so'z operatordagi nomda so'z boshi sifatida bo'lishi kerak:
+ * So'ralgan nomdagi har bir muhim so'z operatordagi nomda butun so'z sifatida bo'lishi kerak:
  *   "Camia Resort"  ~ "CAMIA RESORT & SPA", "Camia Phu Quoc"   ("resort", "hotel", "spa" — umumiy so'zlar, majburiy emas)
  *   "Rixos Belek"   ~ "Rixos Premium Belek"
  *   "Rixos Belek"   ≁ "Rixos The Palm Dubai"
+ *   "Wyndham Grand Phu Quoc" ≁ "Wyndham Garden Grandworld Phu Quoc"   (2026-12-22: "grand" so'z boshi sifatida "grandworld"ga
+ *   mos kelib, Asialuxe boshqa mehmonxona paketini berardi — endi so'z to'liq mos bo'lishi kerak)
  */
 
 const GENERIC = new Set(['hotel', 'hotels', 'otel', 'отель', 'resort', 'resorts', 'spa', 'the', 'and', 'by']);
@@ -35,8 +37,8 @@ function hotelMatcher(name) {
   const tokens = keyTokens(name);
   if (!tokens.length) return null;
   return (hotel) => {
-    const text = ' ' + words(hotel).join(' ');
-    return tokens.every(token => text.includes(' ' + token));
+    const have = new Set(words(hotel));
+    return tokens.every(token => have.has(token));
   };
 }
 
