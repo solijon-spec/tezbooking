@@ -229,8 +229,9 @@
   // Netto rejimda narx ostida: mijozga qancha (firma foizi bilan). Mijoz rejimida — ko'rsatilmaydi (ekranni mijozga ko'rsatish mumkin)
   const clientLine = (v) => (state.mode === 'net' ? t('client_line', { p: money(clientP(v)), m: mPct() }) : '');
   // Uchish: "Toshkentdan uchish · 30 noy, 06:40"
+  const depFrom = (fromId) => fromForm(fromId) + ' (' + ((D.FROM.find(x => x.id === fromId) || D.FROM[0]).code) + ')';
   function depLabel(fromId, dateIso, depMin) {
-    const f = fromForm(fromId) + ' (' + ((D.FROM.find(x => x.id === fromId) || D.FROM[0]).code) + ')';
+    const f = depFrom(fromId);
     return depMin != null ? t('dep_line_t', { from: f, d: fmtDay(dateIso), t: hm(depMin) }) : t('dep_line', { from: f });
   }
   // Paket tarkibi: aviachipta va mehmonxona (ma'lum bo'lsa)
@@ -246,8 +247,12 @@
       hotel: tk && o.hotelPrice > 0 ? t('pk_hotel', { p: money(shown(o.hotelPrice)) }) : '',
       withFlight: fromTour && !!o.withFlight ? t('pk_with_flight') : '',
       fromTourHint: o.withFlight ? t('pk_with_flight_hint') : o.fromTour && o.packagePrice ? t('pk_from_tour_hint', { p: money(shown(o.packagePrice)) }) : t('pk_from_tour'),
-      // Jo'nash sanasi faqat operator bergan reys sanasi (mehmonxonaga kirish yoki qidiruv sanasi jo'nash deb yozilmaydi)
-      dep: !isHotels() ? depLabel(state.from, o.depDate, o.depDate ? depOf(o) : null) : ''
+      // Jo'nash sanasi faqat operator bergan reys sanasi (mehmonxonaga kirish yoki qidiruv sanasi jo'nash deb yozilmaydi).
+      // GDS (muntazam reys) paketda reys bron paytida tanlanadi — sana va vaqt yo'q; kartada tur sanasi shunday deb yoziladi
+      // (2026-12-22: FUN&SUN Nha Trang GDS paketlari sanasiz "uchish" bo'lib chiqardi)
+      dep: isHotels() ? '' : !o.depDate && o.gds && (o.checkIn || o.searchDate)
+        ? t('dep_line_gds', { from: depFrom(state.from), d: fmtDay(o.checkIn || o.searchDate) })
+        : depLabel(state.from, o.depDate, o.depDate ? depOf(o) : null)
     };
   }
   const myList = () => ALL_IDS.filter(id => state.my.indexOf(id) >= 0);
