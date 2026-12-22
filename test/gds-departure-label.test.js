@@ -20,5 +20,5 @@ test('dep_line_gds matni uchala tilda bor va kunni ko\'rsatadi', () => {
 
 test('karta: reys sanasi yo\'q GDS paketda sanasiz "uchish" emas, dep_line_gds ishlatiladi', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'js', 'app.js'), 'utf8');
-  assert.match(src, /!o\.depDate && o\.gds && \(o\.checkIn \|\| o\.searchDate\)\s*\?\s*t\('dep_line_gds'/);
+  assert.match(src, /o\.gds && depOf\(o\) == null && \(o\.depDate \|\| o\.checkIn \|\| o\.searchDate\)\s*\?\s*t\('dep_line_gds', \{ from: depFrom\(state\.from\), d: fmtDay\(o\.depDate \|\| o\.checkIn/);
 });

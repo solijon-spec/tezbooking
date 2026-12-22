@@ -232,7 +232,8 @@
   const depFrom = (fromId) => fromForm(fromId) + ' (' + ((D.FROM.find(x => x.id === fromId) || D.FROM[0]).code) + ')';
   function depLabel(fromId, dateIso, depMin) {
     const f = depFrom(fromId);
-    return depMin != null ? t('dep_line_t', { from: f, d: fmtDay(dateIso), t: hm(depMin) }) : t('dep_line', { from: f });
+    return depMin != null ? t('dep_line_t', { from: f, d: fmtDay(dateIso), t: hm(depMin) })
+      : dateIso ? t('dep_line_d', { from: f, d: fmtDay(dateIso) }) : t('dep_line', { from: f });
   }
   // Paket tarkibi: aviachipta va mehmonxona (ma'lum bo'lsa)
   // Uchish vaqti: operator chiptasidan yoki tur qatorining o'zidan
@@ -250,8 +251,9 @@
       // Jo'nash sanasi faqat operator bergan reys sanasi (mehmonxonaga kirish yoki qidiruv sanasi jo'nash deb yozilmaydi).
       // GDS (muntazam reys) paketda reys bron paytida tanlanadi — sana va vaqt yo'q; kartada tur sanasi shunday deb yoziladi
       // (2026-12-22: FUN&SUN Nha Trang GDS paketlari sanasiz "uchish" bo'lib chiqardi)
-      dep: isHotels() ? '' : !o.depDate && o.gds && (o.checkIn || o.searchDate)
-        ? t('dep_line_gds', { from: depFrom(state.from), d: fmtDay(o.checkIn || o.searchDate) })
+      // "6+1" GDS paketda jo'nash kuni kirishdan bir kun oldin (server depDate ni shunday beradi, depDerived) — o'sha kun yoziladi
+      dep: isHotels() ? '' : o.gds && depOf(o) == null && (o.depDate || o.checkIn || o.searchDate)
+        ? t('dep_line_gds', { from: depFrom(state.from), d: fmtDay(o.depDate || o.checkIn || o.searchDate) })
         : depLabel(state.from, o.depDate, o.depDate ? depOf(o) : null)
     };
   }

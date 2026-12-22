@@ -261,7 +261,7 @@
       ot_price_h: "Narx: {p} (faqat mehmonxona, aviareyssiz)", ot_price_f: "Narx: {p} (barcha yo'lovchilar uchun)",
 
       // --- Paket tarkibi: uchish shahri, aviachipta, mehmonxona, GDS ---
-      dep_line: "{from} uchish", dep_line_gds: "{from} uchish · {d}, muntazam reys: vaqti bron paytida tasdiqlanadi", dep_line_t: "{from} uchish · {d}, {t}", dep_back: "qaytish {d}, {t}",
+      dep_line: "{from} uchish", dep_line_d: "{from} uchish · {d}", dep_line_gds: "{from} uchish · {d}, muntazam reys: vaqti bron paytida tasdiqlanadi", dep_line_t: "{from} uchish · {d}, {t}", dep_back: "qaytish {d}, {t}",
       pk_ticket: "Aviachipta {p}", pk_hotel: "Mehmonxona ≈ {p}", pk_split_hint: "Paket narxi: mehmonxona + aviachipta (chipta — operatorning o'z reys narxi)",
       pk_from_tour: "Tur paket ichidan", pk_with_flight: "narx aviareys bilan", pk_with_flight_hint: "Operator bu mehmonxonani faqat tur paket ichida sotadi: narxga aviareys kiradi (chipta narxi alohida berilmagan)", pk_from_tour_hint: "Mehmonxona narxi tur paketdan olingan: paket {p} − aviachipta",
       gds_badge: "GDS", gds_hint: "Muntazam reys (GDS): chipta alohida, narxi ochiq ko'rsatiladi", charter_badge: "Charter",
@@ -529,7 +529,7 @@
       kind_tour: "Тур", kind_hotel: "Отель", kind_flight: "Авиабилет",
       ot_price_h: "Цена: {p} (только отель, без перелёта)", ot_price_f: "Цена: {p} (за всех пассажиров)",
 
-      dep_line: "Вылет {from}", dep_line_gds: "Вылет {from} · {d}, регулярный рейс: время подтверждается при бронировании", dep_line_t: "Вылет {from} · {d}, {t}", dep_back: "обратно {d}, {t}",
+      dep_line: "Вылет {from}", dep_line_d: "Вылет {from} · {d}", dep_line_gds: "Вылет {from} · {d}, регулярный рейс: время подтверждается при бронировании", dep_line_t: "Вылет {from} · {d}, {t}", dep_back: "обратно {d}, {t}",
       pk_ticket: "Авиабилет {p}", pk_hotel: "Отель ≈ {p}", pk_split_hint: "Цена пакета: отель + авиабилет (билет — цена рейса у самого оператора)",
       pk_from_tour: "Из турпакета", pk_with_flight: "цена с перелётом", pk_with_flight_hint: "Оператор продаёт этот отель только в турпакете: в цене перелёт (цена билета отдельно не указана)", pk_from_tour_hint: "Цена отеля взята из турпакета: пакет {p} − авиабилет",
       gds_badge: "GDS", gds_hint: "Регулярный рейс (GDS): билет отдельно, цена видна", charter_badge: "Чартер",
@@ -789,7 +789,7 @@
       kind_tour: "Tour", kind_hotel: "Hotel", kind_flight: "Flight",
       ot_price_h: "Price: {p} (hotel only, no flights)", ot_price_f: "Price: {p} (all passengers)",
 
-      dep_line: "Departs {from}", dep_line_gds: "Departs {from} · {d}, scheduled flight: time confirmed at booking", dep_line_t: "Departs {from} · {d}, {t}", dep_back: "return {d}, {t}",
+      dep_line: "Departs {from}", dep_line_d: "Departs {from} · {d}", dep_line_gds: "Departs {from} · {d}, scheduled flight: time confirmed at booking", dep_line_t: "Departs {from} · {d}, {t}", dep_back: "return {d}, {t}",
       pk_ticket: "Flight {p}", pk_hotel: "Hotel ≈ {p}", pk_split_hint: "Package price: hotel + flight (flight — the operator's own fare)",
       pk_from_tour: "From tour package", pk_with_flight: "price incl. flight", pk_with_flight_hint: "The operator sells this hotel only as a tour package: the price includes the flight (no separate ticket price given)", pk_from_tour_hint: "Hotel price taken from the tour package: package {p} − flight",
       gds_badge: "GDS", gds_hint: "Scheduled flight (GDS): ticket priced separately and shown", charter_badge: "Charter",
