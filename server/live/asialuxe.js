@@ -151,7 +151,12 @@ function parseHotels(op, j, q, cityName) {
       opId: op.id, hotelKey: String(h.id), hotel: String(h.name).trim(),
       stars: Math.min(5, Math.max(0, Math.round(Number(h.content && h.content.stars) || 0))),
       city: [...new Set([cityName].concat(String(h.city || '').split(',')).map(s => String(s || '').trim()).filter(Boolean))].join(', '),
-      tour: (j.direction && j.direction.name) || '', gds: !!(j.direction && j.direction.channel && j.direction.channel !== 'charter'),
+      // Muntazam (GDS) reys: yo'nalish charter emas YOKI reys ulanishli (borishda 2+ segment). Narx eng arzon reys bilan olinadi
+      // (cheapestFlight) — u charter kunlari bo'lmagan sanada ulanishli muntazam reys bo'lishi mumkin. 2026-12-22: Fukok 11-fevral
+      // (charter yo'q kun) paketlari "charter" ko'rinib, operatorning charter kalendarida yo'q sana deb chalkashlik berdi.
+      tour: (j.direction && j.direction.name) || '',
+      gds: !!(j.direction && j.direction.channel && j.direction.channel !== 'charter') || outbound.length > 1,
+      ...(outbound.length > 1 ? { stops: outbound.length - 1, via: outbound.slice(0, -1).map(s => String(s.arrival || '')).filter(Boolean).join(',') } : {}),
       dep: first ? minutesOf(first.departure_time) : null, depDate: first ? first.departure_date || null : null,
       fromCode: first ? String(first.departure || '') : '', toCode: last ? String(last.arrival || '') : '',
       // Mehmonxonaga kirish sanasi: operator yozsa — o'sha; aks holda NOMA'LUM (qidiruv sanasi kirish deb o'ylab topilmaydi).
