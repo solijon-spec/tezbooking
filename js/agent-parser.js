@@ -307,5 +307,65 @@ function parseNaturalLanguage(text) {
   return { parameters, missing: [...new Set(missing)], mode: 'deterministic' };
 }
 
-return { parseNaturalLanguage, parseHotelName, countryCode, COUNTRIES, DESTINATIONS, FROM_CITIES };
+// Telegram bot uchun jo'nash oralig'i (saytdagi "dan — gacha" filtri kabi). Agent topshiriqlari buni ishlatmaydi.
+//   "10 dan 20 gacha", "10 yanvardan 20 yanvargacha", "10-chi sanadan 20-chi sanagacha", "с 10 по 20 января", "от 10 до 20 января"
+//     — har doim oraliq (tunlar alohida; aytilmasa null)
+//   "10-20 yanvar 7 kecha", "10.01 - 20.01, 7 tun" — tunlar aytilgan va oraliq ≠ tunlar bo'lsa oraliq;
+//     tunlarsiz ("15-22 dekabr") yoki oraliq = tunlar bo'lsa — null (uchish va qaytish sanasi, parseNaturalLanguage)
+// Oraliq ko'pi bilan 14 kun (sayt va server/live/validation.js bilan bir xil). raw — matndagi sana qismi (byudjet deb o'qilmasin).
+const RANGE_MAX_DAYS = 14;
+const NIGHTS_RE = /(?<![\p{L}\p{N}])(\d{1,2})\s*(?:nights?|tun(?:lar|ga)?|kecha(?:lar|ga)?|ноч\p{L}*)(?![\p{L}])/iu;
+const ORD = '(?:\\s*-?\\s*(?:chi|nchi|inchi|ichi))?';
+const WORD_RANGES = [
+  new RegExp('(?:^|[^\\p{L}\\p{N}])(\\d{1,2})' + ORD + '\\s*([\\p{L}]*?)\\s*(?:dan|дан)\\s+(\\d{1,2})' + ORD + '\\s*([\\p{L}]*?)\\s*(?:gacha|гача)(?![\\p{L}])', 'iu'),
+  /(?:^|[^\p{L}\p{N}])(?:с|со|от)\s+(\d{1,2})\s*([\p{L}]*)\s+(?:по|до)\s+(\d{1,2})\s*([\p{L}]*)/iu
+];
+function wordRange(text) {
+  const pad = n => String(n).padStart(2, '0');
+  for (const re of WORD_RANGES) {
+    const m = text.match(re);
+    if (!m) continue;
+    const d1 = +m[1], d2 = +m[3];
+    if (d1 < 1 || d1 > 31 || d2 < 1 || d2 > 31) continue;
+    const mEnd = m[4] ? monthIndex(m[4]) : -1, mStart = m[2] ? monthIndex(m[2]) : -1;
+    const t0 = today();
+    let y = +t0.slice(0, 4);
+    let month = mStart >= 0 ? mStart : mEnd >= 0 ? (d2 >= d1 ? mEnd : (mEnd + 11) % 12) : +t0.slice(5, 7) - 1;
+    let start = `${y}-${pad(month + 1)}-${pad(d1)}`;
+    if (start < t0) {                         // o'tgan bo'lsa — oy berilmagan bo'lsa keyingi oy, berilgan bo'lsa keyingi yil
+      if (mStart < 0 && mEnd < 0) { month = (month + 1) % 12; if (month === 0) y++; } else y++;
+      start = `${y}-${pad(month + 1)}-${pad(d1)}`;
+    }
+    const endMonth = mEnd >= 0 ? mEnd : d2 >= d1 ? month : (month + 1) % 12;
+    const endYear = endMonth < month ? y + 1 : y;
+    const end = `${endYear}-${pad(endMonth + 1)}-${pad(d2)}`;
+    if (end > start) return { date: start, returnDate: end, raw: m[0] };
+  }
+  return null;
+}
+function parseDepartureRange(text) {
+  const s = String(text || '');
+  const nm = s.match(NIGHTS_RE);
+  const nights = nm ? Number(nm[1]) : null;
+  if (nights !== null && (nights < 1 || nights > 30)) return null;
+  let found = wordRange(s);
+  if (!found) {
+    const trip = parseTrip(s);
+    if (!trip || nights === null) return null;
+    const span = Math.round((Date.parse(trip.returnDate) - Date.parse(trip.date)) / 86400000);
+    if (span === nights) return null;
+    found = { date: trip.date, returnDate: trip.returnDate, raw: null };
+  } else if (nights !== null && Math.round((Date.parse(found.returnDate) - Date.parse(found.date)) / 86400000) === nights) return null;
+  const last = new Date(Date.parse(found.date) + (RANGE_MAX_DAYS - 1) * 86400000).toISOString().slice(0, 10);
+  // raw: so'zli oraliq bo'lsa o'zi; raqamli sanalar (10.01, 2027-01-10) bo'lsa — ular olib tashlanadi
+  return { date: found.date, dateTo: found.returnDate > last ? last : found.returnDate, nights, raw: found.raw };
+}
+// Matndan sana qismini olib tashlash (bot: "10 dan 20 gacha" — byudjet "$20 gacha" deb o'qilmasin)
+function withoutDates(text, raw) {
+  let s = String(text || '');
+  if (raw) s = s.replace(raw, ' ');
+  return s.replace(/\b20\d{2}-\d{2}-\d{2}\b|\b\d{1,2}[./]\d{1,2}(?:[./]20\d{2})?(?![\d])/g, ' ');
+}
+
+return { parseNaturalLanguage, parseDepartureRange, withoutDates, parseHotelName, countryCode, COUNTRIES, DESTINATIONS, FROM_CITIES };
 });
