@@ -17,9 +17,9 @@ function loadSamo(rows) {
     const u = new URL(url, SEARCH);
     const a = u.searchParams.get('samo_action');
     if (!a) return html('<select name="TOWNFROMINC"><option value="1">Ташкент</option></select>');
-    if (a === 'TOWNFROMINC') return html("controls.STATEINC).addOptions( [{inc: '8', title: 'Вьетнам'}] )");
+    if (a === 'TOWNFROMINC') return html("controls.STATEINC).addOptions( [{inc: '8', title: 'Вьетнам'}, {inc: '9', title: 'Малайзия'}] )");
     if (a === 'STATEINC') return html("controls.TOWNS).x('')\ncontrols.END");
-    if (a === 'PRICES') return html('<table>' + rows.filter(r => r.checkIn.replace(/-/g, '') === u.searchParams.get('CHECKIN_BEG')).map(gdsRow).join('') + '</table>');
+    if (a === 'PRICES') return html('<table>' + rows.filter(r => { const c = r.checkIn.replace(/-/g, ''); return c >= u.searchParams.get('CHECKIN_BEG') && c <= u.searchParams.get('CHECKIN_END'); }).map(gdsRow).join('') + '</table>');
     throw new Error('unexpected ' + a);
   };
   const sh = require('../server/live/safe-http');
@@ -46,3 +46,28 @@ test('GDS "6+1" (kirish = kun): jo\'nash bir kun oldin; tunlar teng bo\'lsa jo\'
   assert.deepEqual(sel.offers.map(o => o.hotel), ['Day Hotel'], 'boshqa kun (10) jo\'naydigan paket so\'ralgan kunga kirmaydi');
   assert.equal(sel.offDay, 1);
 });
+
+
+// Umumiy qoida: har qanday sana va davlat. Har kun uchun: shu kunda jo'naydigan paket (kunduzgi reys yoki "6+1" ertasi kiradigani)
+// qidiruvda qoladi; kirishi shu kun bo'lgan "6+1" (bir kun oldin jo'nagan) — so'ralgan kunga kirmaydi.
+for (const [country, title] of [['vn', 'Вьетнам'], ['my', 'Малайзия']]) {
+  for (const n of [30, 41, 55]) {
+    test(`${country} ${n}-kun: faqat shu kunda jo'naydiganlar so'ralgan kunga`, async () => {
+      const day = iso(n), next = iso(n + 1);
+      const samo = loadSamo([
+        { hotel: 'Overnight Arrives Today', key: 1, checkIn: day, nights: 7, hnights: 6, price: 1000 },   // jo'nash day-1
+        { hotel: 'Daytime Today', key: 2, checkIn: day, nights: 7, hnights: 7, price: 1100 },             // jo'nash noma'lum, kirish day
+        { hotel: 'Overnight Leaves Today', key: 3, checkIn: next, nights: 7, hnights: 6, price: 1200 }    // jo'nash day, kirish day+1
+      ]);
+      void title;
+      const res = await samo.search({ id: 'fstravel', search: SEARCH }, { country, from: 'tas', date: day, nights: 7, adults: 2, childAges: [], window: 1 });
+      const dep = Object.fromEntries(res.offers.map(o => [o.hotel, o.depDate || o.checkIn]));
+      assert.equal(dep['Overnight Arrives Today'], iso(n - 1));
+      assert.equal(dep['Daytime Today'], day);
+      if (dep['Overnight Leaves Today']) assert.equal(dep['Overnight Leaves Today'], day);
+      const sel = selectOffers(res.offers, { date: day, nights: 7, adults: 2 }, { uzsRate: 12000, limit: 10, cityApplied: true });
+      assert.ok(!sel.offers.some(o => o.hotel === 'Overnight Arrives Today'), 'oldingi kun jo\'nagan paket yo\'q');
+      assert.ok(sel.offers.some(o => o.hotel === 'Daytime Today'));
+    });
+  }
+}
