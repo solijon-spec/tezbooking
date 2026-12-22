@@ -34,6 +34,7 @@ const { createPaymentDesk } = require('./payments');
 const { createWatchdog } = require('./watchdog');
 const agentParser = require('../../js/agent-parser');
 const { runBackground } = require('../live/bg');
+const { hotelMatcher } = require('../live/hotel-match');
 
 const COUNTRIES = ['tr', 'ae', 'eg', 'ge', 'az', 'th', 'vn', 'my', 'lk', 'mv', 'id'];
 const FROM_IDS = ['tas', 'skd', 'bhk', 'ugc', 'nma', 'feg', 'azn', 'tmj', 'nvi', 'ksq', 'ncu', 'dyu'];
@@ -276,7 +277,7 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
     if (f.stars && !(o.s >= f.stars)) return false;
     if (f.meal && !(o.m === f.meal || (f.meal === 'AI' && o.m === 'UAI') || (f.meal === 'RO' && !o.m))) return false;
     if (f.city && o.cid !== f.city && cityIdOf(o.c) !== f.city) return false;
-    if (f.hotel && !slug(o.h).includes(slug(f.hotel))) return false;
+    if (f.hotel && !hotelMatcher(f.hotel)(o.h)) return false;               // butun so'z: "Grand" ≠ "Grandworld" (hotel-match.js)
     if (f.budget && P.clientPrice(o.p, markup) > f.budget) return false;
     return true;
   }
