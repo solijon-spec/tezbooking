@@ -48,11 +48,12 @@ async function checkOne(live, op, a) {
   const qp = { country: a.country, date: a.date, nights: a.nights || '7', adults: a.adults || '2', from: a.from || 'tas', window: '0' };
   if (a.children) qp.children = a.children;
   if (a.hotel) qp.hotel = a.hotel;
+  if (a.to) qp.dateTo = a.to;                                   // jo'nash oralig'i: --date .. --to
   let result;
   try { result = await live.searchOne('tours', op, qp); } catch (e) { console.log(`Operator ${op}: xato ${e.message}`); return; }
   const raw = result.offers || [];
   const params = {
-    country: a.country, date: a.date, nights: Number(a.nights || 7), adults: Number(a.adults || 2),
+    country: a.country, date: a.to ? undefined : a.date, nights: Number(a.nights || 7), adults: Number(a.adults || 2),
     childrenAges: a.children ? String(a.children).split(',').map(Number) : [], hotelName: a.hotel || undefined
   };
   const r = selectOffers(raw, params, { limit: Number(a.limit) || 30 });
@@ -63,6 +64,11 @@ async function checkOne(live, op, a) {
   console.log(`\nOperator ${op}: holati ${status}; ${((result.ms || 0) / 1000).toFixed(1)} s; saytdan ${raw.length} ta, agentga ${r.offers.length} ta (boshqa kun: ${r.offDay}); narxlar USD da`);
   const st = statsLine(result.stats);
   if (st) console.log('  ' + st);
+  if (a.to) {                                                   // oraliq: har jo'nash kunida nechta paket
+    const per = {};
+    raw.forEach(o => { const d = o.depDate || o.checkIn || o.searchDate || '?'; per[d] = (per[d] || 0) + 1; });
+    console.log('  saytdagi paketlar jo\'nash kuni bo\'yicha: ' + (Object.keys(per).sort().map(d => d + ' x' + per[d]).join(', ') || '-'));
+  }
   // Bo'sh yoki xato bo'lsa (yoki --probe) — sababini ko'rish uchun operator sahifasini alohida tekshirish
   if (a.probe || result.status !== 'ok') { try { await probeLine(live, op, a); } catch (e) { console.log('  sahifa: tekshirib bo\'lmadi ' + e.message); } }
   if (!r.offers.length) return;
@@ -76,7 +82,7 @@ async function checkOne(live, op, a) {
 async function main() {
   const a = args(process.argv.slice(2));
   if ((!a.op && !a.all) || !a.country || !a.date) {
-    console.log('Ishlatish: node scripts/agent-check.js --op kompas|--all --country ae --date 2026-12-21 --nights 7 --adults 2 [--children 5] [--hotel "Nomi"] [--rows 3] [--probe]');
+    console.log('Ishlatish: node scripts/agent-check.js --op kompas|--all --country ae --date 2026-12-21 --nights 7 --adults 2 [--children 5] [--to 2026-12-31] [--hotel "Nomi"] [--rows 3] [--probe]');
     process.exit(64);
   }
   // Serverdagi bilan bir xil jonli qidiruv moduli (sayt logini kerak emas; bazaga yozmaydi, fon yangilash o'chiq, keshsiz)

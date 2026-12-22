@@ -37,7 +37,9 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const TIMEOUT = Math.max(Number(process.env.LIVE_SLOW_TIMEOUT_MS) || 0, 150000);
 const safeFetch = createSafeFetch({ timeoutMs: TIMEOUT, maxResponseBytes: 24 * 1024 * 1024 });
 const MAX_CITIES = 2;           // tanlangan kurortga mos shaharlar (masalan Dubay: DXB + DWC)
-const COUNTRY_CITIES = 4;       // butun davlat: ko'pi bilan shuncha shahar (operatorga parallel yuklama cheklangan)
+const COUNTRY_CITIES = 4;
+const RANGE_DAYS_MAX = 14;      // jo'nash oralig'i: ko'pi bilan shuncha kun (sayt va validation.js bilan bir xil)
+const RANGE_RESERVE_MS = 15000; // oraliq: yangi kun so'rovi deadline'ga shuncha qolganda boshlanmaydi       // butun davlat: ko'pi bilan shuncha shahar (operatorga parallel yuklama cheklangan)
 const DAY = 86400000;
 const shiftIso = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
 const minutesOf = (hhmm) => { const m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})/); return m ? +m[1] * 60 + +m[2] : null; };
@@ -270,50 +272,81 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
         skipped = rest.map(c => String(c.code).toUpperCase());
       }
     }
-    const results = await Promise.all(cities.map(async city => {
+    // Bitta shahar, bitta kun (qd.date), sahifa pageNo
+    const runCity = async (city, qd, pageNo) => {
       try {
         // Reys (preset) shahar va so'rov bo'yicha eslab qolinadi: keyingi sahifalar o'sha reys bilan
-        const pkey = [op.id, fromCode, city.code, q.date, q.nights, q.adults, (q.childAges || []).join('.')].join('|');
-        const page = pageOf(city);
+        const pkey = [op.id, fromCode, city.code, qd.date, q.nights, q.adults, (q.childAges || []).join('.')].join('|');
+        const page = pageNo;
         if (page > 1) {
           let preset = presets.get(pkey);
           if (!preset || Date.now() - preset.at > PRESET_TTL) {
-            const first = await listCity(op, qq, city, null, signal, fetchImpl, deadline);
+            const first = await listCity(op, qd, city, null, signal, fetchImpl, deadline);
             preset = { flight: first.__flight, at: Date.now() };
             presets.set(pkey, preset);
           }
-          const jp = await listCity(op, qq, city, null, signal, fetchImpl, deadline, preset.flight, page);
-          return { offers: parseHotels(op, jp, qq, city.name), more: !!(jp.pagination && jp.pagination.has_more) };
+          const jp = await listCity(op, qd, city, null, signal, fetchImpl, deadline, preset.flight, page);
+          return { offers: parseHotels(op, jp, qd, city.name), more: !!(jp.pagination && jp.pagination.has_more) };
         }
-        let j = await listCity(op, qq, city, null, signal, fetchImpl, deadline);
+        let j = await listCity(op, qd, city, null, signal, fetchImpl, deadline);
         if (!matchHotel) {
           presets.set(pkey, { flight: j.__flight, at: Date.now() });
           if (presets.size > 500) presets.delete(presets.keys().next().value);
-          return { offers: parseHotels(op, j, qq, city.name), more: !!(j.pagination && j.pagination.has_more) };
+          return { offers: parseHotels(op, j, qd, city.name), more: !!(j.pagination && j.pagination.has_more) };
         }
         if (matchHotel) {
           // Operator mehmonxona filtri mehmonxona kodini kutadi — kodlarni birinchi javobdagi ro'yxatdan (nom bo'yicha) olamiz
           const codes = ((j.filters && j.filters.hotel) || []).filter(h => h && h.code != null && matchHotel(h.name))
             .map(h => String(h.code)).slice(0, 20);
           const onPage = (j.hotels || []).filter(h => matchHotel(h.name));
-          if (codes.length && onPage.length < codes.length) j = await listCity(op, qq, city, { hotel: codes }, signal, fetchImpl, deadline, j.__flight);
+          if (codes.length && onPage.length < codes.length) j = await listCity(op, qd, city, { hotel: codes }, signal, fetchImpl, deadline, j.__flight);
           else if (!codes.length && !onPage.length) return { offers: [], noHotel: true };
         }
-        return { offers: parseHotels(op, j, qq, city.name) };
+        return { offers: parseHotels(op, j, qd, city.name) };
       } catch (error) {
         if (error && /^LIVE_AUTH/.test(error.code || '')) throw error;
         return { offers: [], error };
       }
-    }));
+    };
+    // Jo'nash oralig'i (q.dateTo): Asialuxe faqat aniq sana (date_mode: fixed) bilan qidiradi — oraliqning HAR KUNI alohida
+    // so'raladi (shahar bo'yicha 1-2 tadan parallel). 2026-12-22 gacha faqat birinchi kun olinardi: "10 dan 20 gacha" qidiruvida
+    // qolgan kunlarning paketlari chiqmasdi. Vaqt yetmasa — qolgan kunlar so'ralmaydi, natija qisman.
+    const today = new Date().toISOString().slice(0, 10);
+    const rangeDays = [];
+    if (q.dateTo && q.dateTo > q.date) {
+      for (let d = q.date; d <= q.dateTo && rangeDays.length < RANGE_DAYS_MAX; d = shiftIso(d, 1)) if (d >= today) rangeDays.push(d);
+    }
+    const runRange = async (city) => {
+      const out = { offers: [], done: 0, noHotel: 0, errors: 0, error: null, cut: false, more: false };
+      let next = 0;
+      const worker = async () => {
+        while (next < rangeDays.length) {
+          if (out.done && Date.now() > deadline - RANGE_RESERVE_MS) { out.cut = true; return; }
+          const day = rangeDays[next++];
+          const r = await runCity(city, Object.assign({}, qq, { date: day }), 1);
+          out.done++;
+          out.offers.push(...r.offers);
+          if (r.more) out.more = true;
+          if (r.noHotel) out.noHotel++;
+          if (r.error) { out.errors++; out.error = r.error; }
+        }
+      };
+      await Promise.all(Array.from({ length: cities.length > 2 ? 1 : 2 }, worker));
+      if (out.errors && out.errors === out.done) return { offers: [], error: out.error };
+      return { offers: out.offers, noHotel: out.done > 0 && out.noHotel === out.done,
+        partialDays: out.cut || out.more || out.done < rangeDays.length, days: out.done };
+    };
+    const results = await Promise.all(cities.map(city => (rangeDays.length > 1 && pageOf(city) === 1
+      ? runRange(city) : runCity(city, rangeDays.length === 1 ? Object.assign({}, qq, { date: rangeDays[0] }) : qq, pageOf(city)))));
     let offers = [].concat(...results.map(r => r.offers));
     if (matchHotel) offers = preferSameHotel(offers.filter(o => matchHotel(o.hotel)), q.hotel, o => o.hotel);
-    // Asialuxe faqat aniq sana (date_mode: fixed) bilan qidiriladi: jo'nash oralig'i so'ralsa faqat birinchi kuni olinadi —
-    // natija qisman (oraliqning qolgan kunlari "tur yo'q" degani emas). Xato bergan shahar ham natijani qisman qiladi.
-    // So'ralmagan shaharlar (COUNTRY_CITIES dan ortig'i) ham natijani qisman qiladi
-    const partial = (!!q.dateTo && q.dateTo > q.date) || results.some(r => r.error) || skipped.length > 0;
+    // Natija qisman: oraliqning hamma kuni olinmagan (vaqt yetmadi yoki kunda yana sahifa bor), xato bergan shahar,
+    // so'ralmagan shaharlar (COUNTRY_CITIES dan ortig'i)
+    const partial = results.some(r => r.error || r.partialDays) || skipped.length > 0;
     const read = results.reduce((n, r) => n + (r.offers || []).length, 0);     // operator qaytargan (mehmonxona filtridan oldin)
     const stats = { pages: results.length, read, parsed: read, kept: offers.length,
-      drop: matchHotel ? { hotel: read - offers.length } : {}, cities: cities.map(c => String(c.code).toUpperCase()), skippedCities: skipped };
+      drop: matchHotel ? { hotel: read - offers.length } : {}, cities: cities.map(c => String(c.code).toUpperCase()), skippedCities: skipped,
+      ...(rangeDays.length > 1 ? { days: rangeDays.length } : {}) };
     if (!offers.length) {
       const failed = results.filter(r => r.error);
       if (failed.length === results.length) throw failed[0].error;     // hamma shahar xato — operator xatosi
