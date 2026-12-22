@@ -14,7 +14,7 @@
  */
 
 const { createSafeFetch } = require('./safe-http');
-const { mealCode, GDS_RE } = require('./samo');
+const { mealCode, GDS_RE, derivedDep } = require('./samo');
 const { hotelMatcher } = require('./hotel-match');
 
 const ORIGIN = 'https://api.anextour.ru';
@@ -66,7 +66,10 @@ function parseRows(op, data) {
       opId: op.id, hotelKey: String(r.hotelInc || ''), hotel: String(r.hotelName).replace(/\.+$/, '').trim(),
       stars: Math.min(5, parseInt(r.starName, 10) || 0), city: String(r.townName || r.hotelTownName || ''),
       tour, gds: GDS_RE.test(tour) || /\bGDS\b/.test(String(r.fullNumber || '')) || /regular/i.test(tour),
-      dep: null, depDate: null, checkIn: r.checkIn.slice(0, 10), nights: Number(r.nights), hotelNights: Number(r.hNights) || null,
+      // Reys sanasi javobda yo'q; "6+1" (tur tunlari = mehmonxona tunlari + 1) — tunda uchadi, jo'nash = kirish − 1 (samo.js bilan bir xil)
+      dep: null, depDate: derivedDep(r.checkIn.slice(0, 10).replace(/-/g, ''), r.nights, r.hNights),
+      ...(derivedDep(r.checkIn.slice(0, 10).replace(/-/g, ''), r.nights, r.hNights) ? { depDerived: true } : {}),
+      checkIn: r.checkIn.slice(0, 10), nights: Number(r.nights), hotelNights: Number(r.hNights) || null,
       tariff: String(r.spog || ''), meal: mealCode(mealRaw), mealRaw, room: String(r.roomName || ''),
       avail: stopped ? 'stop' : 'req'          // joy holati bu javobdan aniq emas — "so'rov bo'yicha"
     }, priceOf(r));
