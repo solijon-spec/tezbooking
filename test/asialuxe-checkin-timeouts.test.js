@@ -40,7 +40,24 @@ test('Sekin SAMO operatorlari: Centrum, Selfie, Prestige 90 s kutiladi, qolganla
   // Agentlik op obyekti katalogdan quriladi (faqat id, name, search ...) — chegara id bo'yicha topilishi kerak
   const byId = (id) => ({ id, name: id, search: 'https://example.invalid/search_tour' });
   assert.ok(live.OPERATORS.some(o => o.id === 'centrum'));
-  for (const id of ['centrum', 'selfie', 'prestige']) assert.equal(samo._limitOf(byId(id)), 90000, id);
+  // Kengaytma orqali (firma kompyuteri, UZ tarmog'i) — 90 s; serverdan to'g'ridan-to'g'ri — 15 s (xorijiy IP'ga yopiq)
+  const viaExt = (id) => Object.assign(byId(id), { transport: async () => ({}) });
+  for (const id of ['centrum', 'selfie', 'prestige']) assert.equal(samo._limitOf(viaExt(id)), 90000, id);
+  for (const id of ['centrum', 'selfie', 'prestige']) assert.equal(samo._limitOf(byId(id)), 15000, id);
+  assert.equal(samo._limitOf(byId('malva')), 60000);
   for (const id of ['kompas', 'fstravel', 'kazunion']) assert.equal(samo._limitOf(byId(id)), 40000, id);
   assert.equal(samo._limitOf({ id: 'x', timeoutMs: 999999 }), 110000);   // ishchi 120 s dan oshmasin
+});
+
+test('UZ operatori kengaytmasiz uzilsa — aniq sabab (LIVE_SERVER_UNREACHABLE), sayt holati "kengaytma kerak"', async () => {
+  const aborted = Object.assign(new Error('The operation was aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+  const fail = async () => { throw aborted; };
+  const op = { id: 'selfie', name: 'Selfie', search: 'https://b2b.selfietravel.kz/search_tour', transport: undefined };
+  // search ichidagi fetch'ni almashtirmasdan: uzOnly o'rami xatoni aylantiradi — searchFlights ham shu o'ram bilan
+  const real = require('../server/live/samo');
+  assert.ok(real.UZ_ONLY.has('selfie') && !real.UZ_ONLY.has('kompas'));
+  const wrapped = require('../server/live/samo')._uzOnly(fail);
+  await assert.rejects(wrapped(op, {}), e => e.code === 'LIVE_SERVER_UNREACHABLE');
+  await assert.rejects(wrapped({ id: 'kompas' }, {}), e => e.code === 'ABORT_ERR');
+  await assert.rejects(wrapped(Object.assign({}, op, { transport: async () => ({}) }), {}), e => e.code === 'ABORT_ERR');
 });
