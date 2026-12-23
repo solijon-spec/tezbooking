@@ -132,6 +132,13 @@ async function citiesFor(op, from, country, signal, fetchImpl, city) {
 const cursors = new Map();
 const CURSOR_TTL = 3600000;
 
+// Ikki sana (YYYY-MM-DD) orasidagi kunlar; noto'g'ri bo'lsa 0
+function daysBetween(a, b) {
+  const x = Date.parse(String(a || '').slice(0, 10) + 'T00:00:00Z'), y = Date.parse(String(b || '').slice(0, 10) + 'T00:00:00Z');
+  const d = Math.round((y - x) / 86400000);
+  return Number.isFinite(d) && d > 0 && d < 60 ? d : 0;
+}
+
 // ---------- Natijalar ----------
 // cityName — qidirilgan shahar (Стамбул, Дубай): Asialuxe mehmonxona joyini tuman bilan yozadi (SULTANAHMET, FATIH),
 // shahar nomi bo'lmasa kurort filtri ularni tashlab yuborardi
@@ -151,6 +158,12 @@ function parseHotels(op, j, q, cityName) {
     const flight = h.flight && (flights.get(h.flight.result_id) || h.flight);
     const outbound = ((flight && flight.segments) || []).filter(s => !s.is_return);
     const first = outbound[0], last = outbound[outbound.length - 1];
+    // Safar tunlari reysdan: borish kuni -> qaytish kuni (11.02 -> 18.02 = 7). Tungi reysda mehmonxona tunlari (h.nights)
+    // bittaga kam bo'ladi (kirish 12.02, 6 tun) — u hotelNights ga yoziladi, paket tunlari so'rovdagidek qoladi.
+    // 2026-12-23 gacha nights = h.nights edi: 7 tunlik so'rovga "6 tun" paket chiqib, agent/bot tunlar filtri uni tashlardi.
+    const back = ((flight && flight.segments) || []).find(s => s.is_return);
+    const tripNights = first && back ? daysBetween(first.departure_date, back.departure_date) : 0;
+    const hn = Number(h.nights || room.nights) || 0;
     out.push({
       opId: op.id, hotelKey: String(h.id), hotel: String(h.name).trim(),
       stars: Math.min(5, Math.max(0, Math.round(Number(h.content && h.content.stars) || 0))),
@@ -168,7 +181,8 @@ function parseHotels(op, j, q, cityName) {
       checkIn: String(room.check_in || h.check_in || h.checkin || '').slice(0, 10) || null, searchDate: q.date,
       // Tarkib: narx so'ralgan xona tarkibi (rooms: adult + child_age) uchun
       ...(q.adults ? { pax: q.adults + '+' + (q.childAges || []).slice(0, 4).length } : {}),
-      nights: Number(h.nights || room.nights) || q.nights,
+      nights: tripNights || hn || q.nights,
+      ...(tripNights && hn && hn !== tripNights ? { hotelNights: hn } : {}),
       meal: mealCode(room.board || (room.boards || [])[0] || ''), mealRaw: room.board || '',
       room: String(room.name || '').trim(), roomKey: String(room.room_code || ''), mealKey: String(room.board_code || ''),
       // Paket kimligi: operator tanlagan reys (result_id) — boshqa reysli narx bu paket o'rniga qo'yilmaydi

@@ -314,10 +314,14 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
         // Jo'nash oralig'i ("10-20 yanvar, 7 kecha"): operatorlar oraliqning har kunini qidiradi (saytdagi "dan — gacha" filtri kabi)
         if (st.when === 'range' && st.dateTo && st.dateTo > date) params.dateTo = st.dateTo;
         const data = await live.search('tours', params);
+        const exactDay = (st.when === 'date' || st.when === 'range') && center === date;
         if ((data.operators || []).some(o => o.status === 'ok' || o.status === 'empty')) anyOk = true;
         (data.offers || []).forEach(o => {
           // Sotuvi to'xtagan va reysda joy qolmaganlar chiqmaydi; "so'rov bo'yicha" (req) — sotiladi (operatorlarda ko'pi shunday)
           if (o.avail === 'stop' || o.seats === 'none' || !(o.price > 0) || o.nights !== st.nights) return;
+          // Aniq sana / oraliq: faqat shu kun(lar)da JO'NAYDIGAN paket (sayt asosiy ro'yxati va agent bilan bir xil). Tungi reysli
+          // "6+1" paket (kirish 11-fev, uchish 10-fev) 11-fevral so'roviga chiqmaydi. 2026-12-23 gacha bot kirish sanasini ko'rsatardi.
+          if (exactDay) { const day = o.depDate || o.checkIn || o.searchDate; if (day && (day < date || day > (st.dateTo && st.when === 'range' ? st.dateTo : date))) return; }
           // Uchish vaqti: operator chiptasi bo'lsa — undan, aks holda tur qatorining o'zidan (06.12.2026 10:25)
           const dep = o.ticket && o.ticket.dep != null ? o.ticket.dep : (typeof o.dep === 'number' ? o.dep : null);
           out.push(compact({ adults: paxOf(st), kids: st.kids, oid: o.opId, co: st.country, cid: cityIdOf(o.city), c: o.city, h: o.hotel, s: o.stars, d: o.checkIn, dd: o.depDate, n: o.nights, m: o.meal !== 'RO' ? o.meal : null, mr: o.mealRaw,
@@ -380,7 +384,7 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
   async function sendList(c, total) {
     const m = markupOf(c), n = nm(c), v = c.st.ver;
     const buttons = c.st.results.map((o, i) => [btn(
-      (i + 1) + '. ' + o.h.slice(0, 26) + (o.s ? ' ' + o.s + '★' : '') + ' · ' + o.d.slice(8, 10) + '.' + o.d.slice(5, 7) + ' · $' + P.clientPrice(o.p, m) + (o.ok ? '' : ' ⏳'),
+      (i + 1) + '. ' + o.h.slice(0, 26) + (o.s ? ' ' + o.s + '★' : '') + ' · ' + (o.dd || o.d).slice(8, 10) + '.' + (o.dd || o.d).slice(5, 7) + ' · $' + P.clientPrice(o.p, m) + (o.ok ? '' : ' ⏳'),
       'o:' + v + ':' + i)]);
     buttons.push([btn(tx(c, 'top5'), 'top:' + v)], [btn(tx(c, 'again'), 'again')]);
     const text = tx(c, 'found', { c: n.country(c.st.country), from: n.fromForm(c.st.from || c.from_city), n: c.st.nights, k: total, m, p: paxOf(c.st) })
@@ -569,7 +573,8 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
     const c = chatOf({ id: w.chat_id }, null);
     q.watchSet.run(w.price, now(), w.id);
     if (!allowed(c) || !planOk(c)) return null;
-    const params = { country: o.co, date: o.d, nights: String(o.n), adults: String(o.kids ? o.adults - o.kids.split(',').length : o.adults), from: o.fr, window: '0' };
+    // Uchish kuni bo'yicha qidiriladi (kirish kuni emas): tungi reysda / Asialuxe'da kirish uchishdan keyingi kun
+    const params = { country: o.co, date: o.dd || o.d, nights: String(o.n), adults: String(o.kids ? o.adults - o.kids.split(',').length : o.adults), from: o.fr, window: '0' };
     if (o.kids) params.children = o.kids;
     const data = await runBackground(() => live.search('tours', params));   // fon ishi: operator limitining faqat bir qismi
     const op = (data.operators || []).find(x => x.id === o.oid);
