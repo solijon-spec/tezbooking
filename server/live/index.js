@@ -38,7 +38,7 @@ const { runBackground } = require('./bg');
 // 4: mehmonxona nomi butun so'z bo'yicha (Wyndham Grand ≠ Wyndham Garden Grandworld), Asialuxe oraliqning har kuni,
 //    chipta faqat so'ralgan tunli paketga (2026-12-22). 3-avlod natijalarida Asialuxe boshqa mehmonxona paketini bergan —
 //    deploy'dan keyin ular bazadan 1–6 soat davomida yangi/eski deb berilib, "Asialuxe'da yo'q paket" ko'rinib turardi.
-const DATA_V = 8;   // 8: Asialuxe tunlari reysdan (tungi reys: paket 7, mehmonxona 6) (2026-12-23)
+const DATA_V = 9;   // 9: Asialuxe ulanishli (Olmaota orqali) paketlar yana ko'rsatiladi (2026-12-23)
 const INCOMPLETE_FRESH_MS = 10 * 60000;
 const currentGen = (g) => !!g && g.v === DATA_V;
 

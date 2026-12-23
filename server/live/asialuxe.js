@@ -300,17 +300,12 @@ async function search(op, q, { fetchImpl = safeFetch } = {}) {
         skipped = rest.map(c => String(c.code).toUpperCase());
       }
     }
-    // Charter yo'nalishli shahar: faqat charter (to'g'ridan-to'g'ri) reysli paketlar. Charter reys yo'q kunda Asialuxe API
-    // ulanishli/muntazam reys bilan paket tuzib beradi, Asialuxe kabineti esa u kunga paket ko'rsatmaydi (2026-12-22: Vyetnam
-    // 11-fevral — kabinetda paket yo'q, TezBooking'da 100+ "11 fev, 13:10" Fukok paketi). Charter'siz kurortlarda o'zgarmaydi.
-    let notCharter = 0;
-    const own = (city, jj, qd) => {
-      const list = parseHotels(op, jj, qd, city.name);
-      if (!city.charter) return list;
-      const kept = list.filter(o => !o.gds);
-      notCharter += list.length - kept.length;
-      return kept;
-    };
+    // Charter yo'nalishli shaharda charter reys yo'q kunda Asialuxe muntazam/ulanishli reys bilan paket tuzadi va o'z kabinetidagi
+    // "Туры" bo'limida ham shuni sotadi (2026-12-23 tekshiruvi: Fukok 11-fevral, Air Astana Olmaota orqali). Shuning uchun
+    // bunday paketlar ko'rsatiladi — GDS belgisi va "Olmaota orqali" yozuvi bilan (foydalanuvchi tanlovi, 2026-12-23).
+    // Charter kuni esa narx charter (to'g'ridan-to'g'ri) reys bilan hisoblanadi (listCity: directOnly).
+    const notCharter = 0;
+    const own = (city, jj, qd) => parseHotels(op, jj, qd, city.name);
     // Bitta shahar, bitta kun (qd.date), sahifa pageNo
     const runCity = async (city, qd, pageNo) => {
       try {

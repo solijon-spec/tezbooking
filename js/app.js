@@ -252,9 +252,11 @@
       // GDS (muntazam reys) paketda reys bron paytida tanlanadi — sana va vaqt yo'q; kartada tur sanasi shunday deb yoziladi
       // (2026-12-22: FUN&SUN Nha Trang GDS paketlari sanasiz "uchish" bo'lib chiqardi)
       // "6+1" GDS paketda jo'nash kuni kirishdan bir kun oldin (server depDate ni shunday beradi, depDerived) — o'sha kun yoziladi
-      dep: isHotels() ? '' : o.gds && depOf(o) == null && (o.depDate || o.checkIn || o.searchDate)
+      dep: (isHotels() ? '' : o.gds && depOf(o) == null && (o.depDate || o.checkIn || o.searchDate)
         ? t('dep_line_gds', { from: depFrom(state.from), d: fmtDay(o.depDate || o.checkIn || o.searchDate) })
-        : depLabel(state.from, o.depDate, o.depDate ? depOf(o) : null)
+        : depLabel(state.from, o.depDate, o.depDate ? depOf(o) : null))
+        // Ulanishli reys: qayerda o'tishi ("1 ta o'tish · ALA") — Asialuxe Olmaota orqali paketlari (2026-12-23)
+        + (!isHotels() && o.via ? ' · ' + t('stop_via', { c: o.via }) : '')
     };
   }
   const myList = () => ALL_IDS.filter(id => state.my.indexOf(id) >= 0);
