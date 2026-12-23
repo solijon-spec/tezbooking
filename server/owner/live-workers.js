@@ -91,6 +91,7 @@ const SEAT_AVAILABILITY = { ok: 'available', few: 'few_left', none: 'sold_out' }
 const soldOut = (o) => o.avail === 'stop' || o.seats === 'none';
 // Paket jo'naydigan kun: reys sanasi, bo'lmasa (GDS) mehmonxonaga kirish sanasi — saytdagi P.dayOf bilan bir xil
 const departureDay = (o) => (o && (o.depDate || o.checkIn)) || null;
+const stayNights = (o) => (Number.isInteger(o.hotelNights) && o.hotelNights > 0 && o.hotelNights < o.nights ? o.hotelNights : o.nights);
 
 // Jonli taklif (samo.js) -> agent taklifi (normalize.js kutadigan ko'rinish)
 function toAgentOffer(o, parameters, sourceUrl) {
@@ -107,7 +108,8 @@ function toAgentOffer(o, parameters, sourceUrl) {
     roomType: o.room || undefined,
     mealPlan: o.meal,
     checkIn: o.checkIn,
-    checkOut: o.checkIn && o.nights ? addDays(o.checkIn, o.nights) : undefined,
+    // Chiqish: mehmonxona tunlari bo'yicha. "6+1" (tungi reys) paketda mehmonxona 6 tun — kirish + 7 emas, + 6 (sayt bilan bir xil)
+    checkOut: o.checkIn && (stayNights(o)) ? addDays(o.checkIn, stayNights(o)) : undefined,
     nights: o.nights,
     adults: parameters.adults,
     children: (parameters.childrenAges || []).length,

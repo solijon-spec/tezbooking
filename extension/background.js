@@ -83,7 +83,9 @@ function blockReason(body) {
   const pats = [
     ['logon_key', 'name="logon_key"'], ['samo_logon', 'samo_action=logon'], ['loginform', 'id="loginform"'],
     ['cf_challenge', 'cf-challenge'], ['just_a_moment', 'just a moment...'],
-    ['hcaptcha', 'hcaptcha'], ['recaptcha', 'g-recaptcha'], ['recaptcha2', 'recaptcha'], ['captcha', 'captcha']
+    ['hcaptcha', 'hcaptcha'], ['recaptcha', 'g-recaptcha'], ['recaptcha2', 'recaptcha']
+    // Yalang'och "captcha" so'zi olib tashlandi (2026-12-23): operator sahifasidagi skript/yorliq nomida uchrasa, kirilgan
+    // kabinet ham "qayta kiring" deb belgilanardi. Server tahlilchisi (agent-bridge.js) bilan bir xil belgilar.
   ];
   for (const [name, pat] of pats) if (s.includes(pat)) return name;
   return null;
