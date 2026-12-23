@@ -1,7 +1,6 @@
 'use strict';
-// 2026-12-22: Asialuxe charter yo'nalishida (Toshkent → Fukok) charter reysi yo'q kunda API ulanishli muntazam reys bilan
-// "dinamik" paket tuzib berardi — Asialuxe kabinetida u kunga Vyetnam paketi yo'q. Charter yo'nalishda endi faqat charter
-// (to'g'ridan-to'g'ri) reysli paketlar; charter'siz kurortda (masalan Istanbul) muntazam reysli paketlar avvalgidek qoladi.
+// Asialuxe charter yo'nalishi (Toshkent → Fukok): charter kuni narx charter (to'g'ridan-to'g'ri) reys bilan; charter reysi yo'q kunda
+// Asialuxe ulanishli reys bilan paket beradi va o'z kabinetida ham sotadi — u GDS va "orqali" belgisi bilan ko'rsatiladi (2026-12-23).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -41,17 +40,17 @@ const op = () => ({ id: 'asialuxe' + Math.random(), name: 'Asialuxe', creds: { l
 const q = (date, city) => ({ country: 'vn', from: 'tas', date, nights: 7, adults: 2, childAges: [], city });
 
 for (const [date, flights, expect] of [
-  ['2027-02-11', [connecting('C1', 1200, '2027-02-11')], 0],                                   // charter yo'q kun: faqat ulanishli — paket yo'q
+  ['2027-02-11', [connecting('C1', 1200, '2027-02-11')], 1],                                   // charter yo'q kun: ulanishli reysli paket ko'rsatiladi (GDS)
   ['2027-02-10', [connecting('C2', 900, '2027-02-10'), direct('D1', 1100, '2027-02-10')], 1],  // charter kuni: arzonroq ulanishli emas, charter
   ['2027-02-13', [direct('D2', 1150, '2027-02-13')], 1]
 ]) {
-  test(`Asialuxe Fukok ${date}: charter yo'nalishda faqat charter reysli paket (${expect})`, async () => {
+  test(`Asialuxe Fukok ${date}: charter kuni charter reys, boshqa kun ulanishli reysli paket ko'rsatiladi (${expect})`, async () => {
     const al = load();
     const f = fakeAsialuxe({ charterArrive: [['VN', 'PQC']], flights: { PQC: flights } });
     const res = await al.search(op(), q(date, 'Phu Quoc'), { fetchImpl: f.fetchImpl });
     assert.equal(res.offers.length, expect);
-    res.offers.forEach(o => { assert.equal(o.depDate, date); assert.equal(o.gds, false); });
-    if (!expect) assert.equal(res.stats.drop.flight, 1);
+    res.offers.forEach(o => { assert.equal(o.depDate, date); assert.equal(o.gds, date === '2027-02-11'); });
+    if (date === '2027-02-11') { assert.equal(res.offers[0].via, 'DXB'); assert.equal((res.stats.drop || {}).flight, undefined); }
   });
 }
 
