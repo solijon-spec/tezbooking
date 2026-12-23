@@ -24,7 +24,13 @@ const { cityMatcher } = require('../../js/cities.js');
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Safari/537.36 TezBooking/1.0';
 // Bitta operator qidiruvi (barcha sahifalari bilan). FS Travel'ning 1000 qatorli sahifasi sekin tarmoqda 25 s dan oshardi.
 const TIMEOUT = Number(process.env.LIVE_TIMEOUT_MS) || 40000;
-const safeFetch = createSafeFetch({ timeoutMs: TIMEOUT });
+// Sekin SAMO operatorlari (op.timeoutMs): 2026-12-23 auditida Centrum, Selfie, Prestige har safar 40 s da ABORT_ERR berdi —
+// operator sayti javobni 40 s dan kech beradi va TezBooking'da ular hech qachon paket ko'rsatmasdi. Ishchi (live-workers)
+// 120 s kutadi, shuning uchun bunday operatorga ko'proq vaqt beriladi; qolganlar 40 s da qoladi.
+// Operator id bo'yicha (agentlik op obyekti katalogdan qayta quriladi — qo'shimcha maydonlar tushib qolishi mumkin).
+const SLOW_OPS = { centrum: 90000, selfie: 90000, prestige: 90000 };
+const limitOf = (op) => Math.min(110000, Math.max(TIMEOUT, Number(op && (op.timeoutMs || SLOW_OPS[op.id])) || 0));
+const safeFetch = createSafeFetch({ timeoutMs: Math.max(TIMEOUT, 90000) });
 
 // TezBooking davlat kodlari -> SAMO'dagi ruscha nomlar
 // Inglizcha nomlar — zaxira: sahifa inglizcha ochilsa (FlyKhiva sahifasi LANG berilmasa "Tashkent", "TURKEY" deb chiqadi,
@@ -692,7 +698,7 @@ async function probe(op, from = 'tas') {
 
 async function search(op, q) {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), TIMEOUT);
+  const timer = setTimeout(() => ctl.abort(), limitOf(op));
   const started = Date.now();
   // phase — xato qaysi bosqichda bo'ldi: meta (sahifa ochish, shahar/davlat ro'yxati) yoki search (narx sahifalari)
   let phase = 'meta';
@@ -793,7 +799,7 @@ async function searchState(op, q, town, st, ctl, started, metaMs = 0) {
       if (towns) { qs.set('TOWNS', towns.join(',')); qs.set('TOWNS_ANY', '0'); }
       return qs.toString();
     };
-    const deadline = started + TIMEOUT - 12000;
+    const deadline = started + limitOf(op) - 12000;
     const page = Math.max(1, q.page || 1);
     // Jo'nash oralig'i (q.dateTo): SAMO filtri mehmonxonaga KIRISH sanasi (CHECKIN), jo'nash emas — tunda uchadigan reysda
     // kirish ertasi kuni bo'ladi. Shuning uchun kirish [date .. dateTo+1] so'raladi va paket jo'nash sanasi (reys sanasi;
@@ -916,7 +922,7 @@ async function searchState(op, q, town, st, ctl, started, metaMs = 0) {
 // q = { country, date, nights, adults, childAges, window }
 async function searchHotels(op, q) {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), TIMEOUT);
+  const timer = setTimeout(() => ctl.abort(), limitOf(op));
   const started = Date.now();
   try {
     let s;
@@ -939,7 +945,7 @@ async function searchHotels(op, q) {
       ages.forEach((a, i) => qs.set('AGES' + (i + 1), String(a)));
       return qs.toString();
     };
-    const deadline = started + TIMEOUT - 12000;
+    const deadline = started + limitOf(op) - 12000;
     // Oldin butun oyna (±window) bitta so'rovda, 1-sahifa edi: sahifa oldingi kunlar bilan to'lsa, tanlangan kun ham
     // qisman yoki umuman kelmasdi. Endi tanlangan kun alohida (2 sahifagacha), qo'shni kunlar — turlar qidiruvidagidek.
     const dayOk = q.date >= tm;
@@ -1011,7 +1017,7 @@ function seatsCode(status, text) {
 }
 async function searchFlights(op, q) {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), TIMEOUT);
+  const timer = setTimeout(() => ctl.abort(), limitOf(op));
   try {
     let s;
     try { s = await session(op, ctl.signal, 'tickets'); }
@@ -1069,7 +1075,8 @@ async function searchFlights(op, q) {
   } finally { clearTimeout(timer); }
 }
 
-module.exports = { paxMatches,
+module.exports = {
+  _limitOf: limitOf, paxMatches,
   search, searchHotels, statesFor, withLang, probe, searchFlights, parseRows, derivedDep, parseTowns, townKeys, mealCode, seatsCode, seatsOf, COUNTRY_RU, FROM_RU, GDS_RE,
   logon, authCookie, authStatus, resetAuth, mergeCookies, isVerificationChallenge, setBudget, supplierRejection, splitRange,
   // Diagnostika (operatorning o'z ro'yxatlari: jo'nash shaharlari, davlatlar)
