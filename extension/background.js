@@ -15,6 +15,7 @@
 
 const DEFAULTS = { pollErrorBackoffMs: 5000 };
 let running = false;
+let failStreak = 0;
 
 // ---------- Faoliyat jurnali (popup'da ko'rsatish + tashxis) ----------
 let activity = [];
@@ -173,10 +174,16 @@ async function loop() {
       try { data = await api(state.base, '/api/agent/jobs', { token: state.token }); }
       catch (e) {
         if (/server 401/.test(e.message)) { logAct('token yaroqsiz — uzildi'); await setState({ token: '' }); break; }   // token yaroqsiz
-        logAct('server xato: ' + String(e.message).slice(0, 40));
-        await new Promise(r => setTimeout(r, DEFAULTS.pollErrorBackoffMs));            // server yetib bo'lmadi — biroz kutamiz
+        // Qaysi manzilga ulanib bo'lmagani ham yoziladi: "Failed to fetch" — tarmoq/HTTPS darajasidagi xato (server o'chiq,
+        // qayta ishga tushyapti, manzil xato yoki sertifikat). Ketma-ket xatoda kutish 5 s dan 60 s gacha oshadi.
+        failStreak += 1;
+        let host = state.base; try { host = new URL(state.base).host; } catch (x) {}
+        const net = /failed to fetch|networkerror|load failed/i.test(e.message);
+        logAct('server xato (' + host + '): ' + (net ? 'serverga ulanib bo\'lmadi' : String(e.message).slice(0, 40)) + (failStreak > 1 ? ' ×' + failStreak : ''));
+        await new Promise(r => setTimeout(r, Math.min(60000, DEFAULTS.pollErrorBackoffMs * Math.min(12, failStreak))));
         continue;
       }
+      if (failStreak) { logAct('server bilan aloqa tiklandi'); failStreak = 0; }
       const jobs = (data && data.jobs) || [];
       if (jobs.length) logAct('== ' + jobs.length + ' ta vazifa keldi ==');
       // Vazifalarni BIR VAQTDA (parallel) bajaramiz: har operator oynasi birdan ochiladi, ketma-ket emas.
