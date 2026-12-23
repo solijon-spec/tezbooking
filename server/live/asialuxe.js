@@ -138,6 +138,25 @@ function daysBetween(a, b) {
   const d = Math.round((y - x) / 86400000);
   return Number.isFinite(d) && d > 0 && d < 60 ? d : 0;
 }
+function plusDays(iso, n) {
+  const t = Date.parse(String(iso || '').slice(0, 10) + 'T00:00:00Z');
+  return Number.isFinite(t) ? new Date(t + n * 86400000).toISOString().slice(0, 10) : null;
+}
+// Mehmonxonaga kirish sanasi. Operator yozsa — o'sha. Aks holda reysdan: oxirgi borish segmentining qo'nish sanasi
+// (arrival_date); u ham bo'lmasa — jo'nash kuni, tungi reysda (mehmonxona tunlari safar tunlaridan kam) ertasi kun.
+// 2026-12-23 auditi: Asialuxe javobida check_in yo'q, barcha paketlarda "kirish -" chiqar, agent esa chiqish sanasini
+// hisoblay olmasdi. Qidiruv sanasi kirish deb olinmaydi — faqat reys ma'lumotidan.
+function checkInOf(room, h, first, last, tripNights, hotelNights) {
+  const given = String(room.check_in || h.check_in || h.checkin || '').slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(given)) return given;
+  const landed = String((last && (last.arrival_date || last.arrivalDate)) || '').slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(landed)) return landed;
+  // Reysdan hisob faqat safar va mehmonxona tunlari ikkalasi ma'lum bo'lsa: qaytish segmenti yo'q paketda (23:40 da uchib
+  // ertasi kuni qo'nadigan Langkavi kabi) qo'nish kuni noma'lum — kirish o'ylab topilmaydi.
+  if (!first || !/^\d{4}-\d{2}-\d{2}/.test(String(first.departure_date || '')) || !(tripNights > 0) || !(hotelNights > 0)) return null;
+  const lag = tripNights - hotelNights;
+  return lag >= 0 && lag <= 2 ? plusDays(first.departure_date, lag) : null;
+}
 
 // ---------- Natijalar ----------
 // cityName — qidirilgan shahar (Стамбул, Дубай): Asialuxe mehmonxona joyini tuman bilan yozadi (SULTANAHMET, FATIH),
@@ -176,9 +195,9 @@ function parseHotels(op, j, q, cityName) {
       ...(outbound.length > 1 ? { stops: outbound.length - 1, via: outbound.slice(0, -1).map(s => String(s.arrival || '')).filter(Boolean).join(',') } : {}),
       dep: first ? minutesOf(first.departure_time) : null, depDate: first ? first.departure_date || null : null,
       fromCode: first ? String(first.departure || '') : '', toCode: last ? String(last.arrival || '') : '',
-      // Mehmonxonaga kirish sanasi: operator yozsa — o'sha; aks holda NOMA'LUM (qidiruv sanasi kirish deb o'ylab topilmaydi).
+      // Mehmonxonaga kirish sanasi: operator yozsa — o'sha; aks holda reysdan (checkInOf). Qidiruv sanasi kirish deb olinmaydi.
       // searchDate — so'ralgan begin_date (date_mode: fixed): sana tasmasi va bron so'rovi uchun, kartada jo'nash deb yozilmaydi.
-      checkIn: String(room.check_in || h.check_in || h.checkin || '').slice(0, 10) || null, searchDate: q.date,
+      checkIn: checkInOf(room, h, first, last, tripNights, hn), searchDate: q.date,
       // Tarkib: narx so'ralgan xona tarkibi (rooms: adult + child_age) uchun
       ...(q.adults ? { pax: q.adults + '+' + (q.childAges || []).slice(0, 4).length } : {}),
       nights: tripNights || hn || q.nights,

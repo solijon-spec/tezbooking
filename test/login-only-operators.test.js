@@ -100,8 +100,8 @@ test('Asialuxe: paket qatorlari — USD, reys vaqti, ovqat, shahar', () => {
   assert.deepEqual({ ...offers[0] }, {
     opId: 'asialuxe', hotelKey: '8731', hotel: 'SAN MARINO HOTEL DEIRA', stars: 2, city: 'Дубай, DEIRA, DUBAI', tour: 'Дубай', gds: false,
     dep: 7 * 60 + 10, depDate: '2026-12-10', fromCode: 'TAS', toCode: 'DXB',
-    // Mehmonxonaga kirish sanasi javobda yo'q — qidiruv sanasi kirish deb o'ylab topilmaydi; so'ralgan sana alohida (searchDate)
-    checkIn: null, searchDate: '2026-12-10', nights: 7,
+    // Mehmonxonaga kirish sanasi javobda yo'q — reysdan: kunduzgi reys, safar 7 tun = mehmonxona 7 tun -> jo'nash kuni kiradi
+    checkIn: '2026-12-10', searchDate: '2026-12-10', nights: 7,
     meal: 'RO', mealRaw: 'RO', room: 'Standard Room King/Twin', roomKey: '1524', mealKey: '7', offerId: 'F1',
     price: 1200, avail: 'req', seats: 'ok'                          // joy holati javobda yo'q — "joy bor" deb o'ylab topilmaydi
   });
