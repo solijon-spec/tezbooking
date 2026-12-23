@@ -714,6 +714,7 @@
     if (/^auth/.test(o.error || '')) return 'auth';
     if (o.error === 'rejected') return 'rejected';
     if (o.error === 'source_blocked') return 'blocked';
+    if (o.error === 'needs_extension') return 'ext';     // faqat UZ tarmog'idan ochiladigan operator (kengaytma kerak)
     return 'error';
   }
   function liveStatus(dests, q) {
@@ -726,7 +727,7 @@
     // busy — TezBooking'ning o'z so'rov limiti (CAPTCHA'dan keyin operatorga so'rov kamaytirilgan) yoki navbat to'la:
     // operator "javob bermadi" emas, unga so'rov umuman yuborilmagan
     // queue — navbatda vaqt tugadi: operatorga so'rov hali yuborilmagan edi (boshqalar band), operator aybi emas
-    const rank = { ok: 9, stale: 8, empty: 7, noroute: 6, pending: 5, timeout: 1, queue: 1, auth: 1, manual: 1, rejected: 1, blocked: 1, busy: 1, error: 0 };
+    const rank = { ok: 9, stale: 8, empty: 7, noroute: 6, pending: 5, timeout: 1, queue: 1, auth: 1, manual: 1, rejected: 1, blocked: 1, ext: 1, busy: 1, error: 0 };
     const kindOf = liveKindOf;
     const per = {};
     const partialIds = {};
@@ -766,7 +767,7 @@
     const report = ids.length ? {
       total: ids.length, ok: count('ok'), stale: count('stale'), empty: count('empty'), noroute: count('noroute'),
       err: count('error'), failedNames: namesOf('error'),
-      byErr: ['timeout', 'queue', 'auth', 'manual', 'limit', 'rejected', 'blocked', 'busy'].map(k => ({ k, names: namesOf(k) })).filter(x => x.names.length),
+      byErr: ['timeout', 'queue', 'auth', 'manual', 'limit', 'rejected', 'blocked', 'ext', 'busy'].map(k => ({ k, names: namesOf(k) })).filter(x => x.names.length),
       // Qisman natija (sahifalarning bir qismi kelmadi, oraliqning bir qismi so'raldi, operatorda yana sahifalar bor) —
       // "hammasi" deb ko'rsatilmaydi
       partialNames: Object.keys(partialIds).filter(id => per[id] !== 'error').map(id => (D.OPS.find(o => o.id === id) || { name: id }).name),

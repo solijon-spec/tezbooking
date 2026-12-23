@@ -38,7 +38,7 @@ const { runBackground } = require('./bg');
 // 4: mehmonxona nomi butun so'z bo'yicha (Wyndham Grand ≠ Wyndham Garden Grandworld), Asialuxe oraliqning har kuni,
 //    chipta faqat so'ralgan tunli paketga (2026-12-22). 3-avlod natijalarida Asialuxe boshqa mehmonxona paketini bergan —
 //    deploy'dan keyin ular bazadan 1–6 soat davomida yangi/eski deb berilib, "Asialuxe'da yo'q paket" ko'rinib turardi.
-const DATA_V = 10;  // 10: Asialuxe mehmonxonaga kirish sanasi reysdan (2026-12-23); 9: ulanishli paketlar
+const DATA_V = 11;  // 11: UZ-only operatorlar (Prestige, Selfie, Centrum) holati 'kengaytma kerak' (2026-12-23); 10: Asialuxe kirish sanasi
 const INCOMPLETE_FRESH_MS = 10 * 60000;
 const currentGen = (g) => !!g && g.v === DATA_V;
 
@@ -162,6 +162,8 @@ function safeFailure(error) {
   if (error && (error.name === 'AbortError' || error.code === 'ETIMEDOUT')) return { status: 'error', error: 'timeout' };
   if (error && error.code === 'LIVE_VERIFICATION_REQUIRED') return { status: 'error', error: 'verification_required' };
   if (error && /^LIVE_UNSAFE_/.test(error.code || '')) return { status: 'error', error: 'source_blocked' };
+  // Operator sayti serverdan ochilmaydi (faqat O'zbekiston tarmog'i) — firma kengaytmasi kerak (server/live/samo.js UZ_ONLY)
+  if (error && error.code === 'LIVE_SERVER_UNREACHABLE') return { status: 'error', error: 'needs_extension' };
   // Login kerak (qidiruv faqat kabinet orqali, kirish yo'q) va login rad etildi — alohida
   if (error && error.code === 'LIVE_AUTH_REQUIRED') return { status: 'error', error: 'auth_required' };
   if (error && /^LIVE_AUTH_/.test(error.code || '')) return { status: 'error', error: 'auth_failed' };
@@ -548,7 +550,7 @@ function createLive({
       const failure = safeFailure(error);
       if (failure.error === 'verification_required') captchaUntil.set(operator.id, now() + pauseFor(operator.id));
       // Faqat operatorning o'zi javob bermasa hisoblanadi (har ulagichning o'z vaqt chegarasi bor); navbatda kutish hisoblanmaydi
-      if (failure.error === 'timeout' || failure.error === 'upstream_unavailable') noAnswer(dk);
+      if (failure.error === 'timeout' || failure.error === 'upstream_unavailable' || failure.error === 'needs_extension') noAnswer(dk);
       result = { id: operator.id, ...failure, count: 0, ms: now() - started, offers: [] };
       // Aniq sabab (faqat kodlar, xabar matni/URL yo'q): qaysi bosqichda (meta — sahifa/ro'yxatlar, search — narx sahifalari),
       // operator HTTP holati va xato kodi (ECONNRESET, UND_ERR_SOCKET ...)
@@ -681,6 +683,7 @@ function createLive({
     if (s.error === 'rejected') return 'rejected';
     // Manba bloklandi: operator sayti boshqa manzilga/tizimga yo'naltiradi (2026-12-10: Aqua SAMO'dan ko'chdi) — "javob bermadi" emas
     if (s.error === 'source_blocked') return 'blocked';
+    if (s.error === 'needs_extension') return 'ext';
     if (s.error === 'busy' || s.error === 'throttled') return 'busy';
     return 'no_answer';
   }

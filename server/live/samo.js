@@ -28,8 +28,31 @@ const TIMEOUT = Number(process.env.LIVE_TIMEOUT_MS) || 40000;
 // operator sayti javobni 40 s dan kech beradi va TezBooking'da ular hech qachon paket ko'rsatmasdi. Ishchi (live-workers)
 // 120 s kutadi, shuning uchun bunday operatorga ko'proq vaqt beriladi; qolganlar 40 s da qoladi.
 // Operator id bo'yicha (agentlik op obyekti katalogdan qayta quriladi — qo'shimcha maydonlar tushib qolishi mumkin).
-const SLOW_OPS = { centrum: 90000, selfie: 90000, prestige: 90000 };
-const limitOf = (op) => Math.min(110000, Math.max(TIMEOUT, Number(op && (op.timeoutMs || SLOW_OPS[op.id])) || 0));
+// Malva: 2026-12-23 qayta auditida birinchi urinish 40 s da uzildi, ikkinchisi 27.5 s (1-sahifa 24 s) — chegaraga juda yaqin.
+const SLOW_OPS = { centrum: 90000, selfie: 90000, prestige: 90000, malva: 60000 };
+// Faqat O'zbekiston tarmog'idan ochiladigan operatorlar. Prestige, Selfie va Centrum bitta UZ xostingida (93.184.162–163.x).
+// 2026-12-23: 90 s berilgandan keyin ham serverdan (Contabo, DE) har safar ABORT_ERR; xorijiy bulut brauzeridan ham
+// uchala sayt "connection timeout" (ulanishning o'zi yo'q), Kazunion esa o'sha brauzerda ochildi. Demak sayt sekin emas —
+// xorijiy IP'ga yopiq. Ular faqat firmaning kengaytmasi orqali ishlaydi (op.transport, firma kompyuteri O'zbekistonda).
+// Kengaytmasiz 90 s kutish foydasiz: 15 s da aniq sabab bilan tugaydi. LIVE_DIRECT_UZ=1 — server UZ tarmog'ida bo'lsa.
+const UZ_ONLY = new Set(['centrum', 'selfie', 'prestige']);
+const UZ_PROBE_MS = 15000;
+const unreachable = (op) => !!(op && UZ_ONLY.has(op.id) && !op.transport && process.env.LIVE_DIRECT_UZ !== '1');
+const limitOf = (op) => unreachable(op) ? UZ_PROBE_MS
+  : Math.min(110000, Math.max(TIMEOUT, Number(op && (op.timeoutMs || SLOW_OPS[op.id])) || 0));
+// Kengaytmasiz UZ operatori vaqtida javob bermasa — oddiy "uzildi" emas, sababi aniq xato
+function uzOnly(fn) {
+  return async function (op, q) {
+    try { return await fn(op, q); }
+    catch (error) {
+      if (unreachable(op) && error && (error.name === 'AbortError' || /ABORT|TIMEDOUT|ECONN|EHOST|ENETUNREACH/.test(String(error.code || '')))) {
+        throw Object.assign(new Error('operator sayti faqat O\'zbekiston tarmog\'idan ochiladi — kengaytma (firma kompyuteri) orqali qidiriladi'),
+          { code: 'LIVE_SERVER_UNREACHABLE', phase: error.phase, phaseMs: error.phaseMs });
+      }
+      throw error;
+    }
+  };
+}
 const safeFetch = createSafeFetch({ timeoutMs: Math.max(TIMEOUT, 90000) });
 
 // TezBooking davlat kodlari -> SAMO'dagi ruscha nomlar
@@ -1076,8 +1099,8 @@ async function searchFlights(op, q) {
 }
 
 module.exports = {
-  _limitOf: limitOf, paxMatches,
-  search, searchHotels, statesFor, withLang, probe, searchFlights, parseRows, derivedDep, parseTowns, townKeys, mealCode, seatsCode, seatsOf, COUNTRY_RU, FROM_RU, GDS_RE,
+  _limitOf: limitOf, _uzOnly: uzOnly, paxMatches, UZ_ONLY,
+  search: uzOnly(search), searchHotels: uzOnly(searchHotels), statesFor, withLang, probe, searchFlights: uzOnly(searchFlights), parseRows, derivedDep, parseTowns, townKeys, mealCode, seatsCode, seatsOf, COUNTRY_RU, FROM_RU, GDS_RE,
   logon, authCookie, authStatus, resetAuth, mergeCookies, isVerificationChallenge, setBudget, supplierRejection, splitRange,
   // Diagnostika (operatorning o'z ro'yxatlari: jo'nash shaharlari, davlatlar)
   departure, states
