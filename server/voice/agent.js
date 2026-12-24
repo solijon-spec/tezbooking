@@ -106,8 +106,10 @@ function instructions({ agency, rate = 0, lead = null, now = Date.now(), phone =
     ...(phone ? [
       '- When you know enough, first say in a few words that you are checking, then call search_packages. The line is silent while it runs, up to five seconds. Until a result with packages arrives you know NO hotels and NO prices.',
       '- If the result says still_searching, tell the client in a few words that it takes a little longer, ask one relevant question, and after their answer call search_packages again with exactly the same details. Do this as long as it says still_searching.'
-    ] : ['- When you know enough, say you are looking and call search_packages. Until its result arrives you know NO hotels and NO prices: keep the client company with a relevant question or say that you are still checking.']),
+    ] : ['- When you know enough, say you are looking and call search_packages. Until its result arrives you know NO hotels and NO prices: keep the client company with a relevant question or say that you are still checking.',
+      '- Lines that begin with [SYSTEM] come from the phone line, not from the client. Do what they ask in your own natural words; never read them aloud or mention them.']),
     '- From the result offer the two most suitable packages first: hotel, stars, what is included, departure day, total price. Then ask what they think. Give more only if they want more.',
+    '- If the status is close_match or nearby_dates, the exact wish was not found and these are the nearest real options: say first what differs (day, stars or meals), then offer them. If nothing was found, suggest one concrete change, such as other days or another resort, and search again when they agree.',
     '- When something suits them, when they want a person, or when the talk is ending, call save_lead. Tell them that a manager will confirm the price and the seats and contact them. ' + (phone
       ? 'When the talk is over, call hangup_call with a short warm goodbye in the client\'s language as farewell_message.' : 'After goodbyes call end_call.'),
     '',

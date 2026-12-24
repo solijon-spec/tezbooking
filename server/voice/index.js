@@ -11,7 +11,9 @@
  *   GET  config    { ready, models, voices, agencies, callsLeft }
  *   POST session   { agencyId?, model?, voice?, leadId? | leadText?+leadSource? }  -> { callId, url, setup, maxMs }
  *   POST search    { callId, args }   search_packages funksiyasi  -> { result, prices, operators }
+ *                  quick: true — 5 soniyada bori qaytadi, still_searching bo'lsa qayta so'raladi
  *   POST lead      { callId, args }   save_lead funksiyasi        -> { result }
+ *   POST end       { callId }         suhbat tugadi: natija yozilmagan bo'lsa, so'rov menejerga yozib qo'yiladi  -> { saved }
  *                  { source, name?, phone?, contact?, text }      tashqaridan yangi lead -> { id, parsed, missing }
  *   GET  leads     ?status=new        oxirgi leadlar; &format=csv — telefon dasturiga yuklanadigan qo'ng'iroq ro'yxati
  *
@@ -19,12 +21,13 @@
  *   POST call      call_id, phone, campaign_id              -> { instructions, greeting }   suhbat boshida, 1 marta
  *   POST search    call_id, phone + search_packages maydonlari  -> { result }
  *   POST lead      call_id, phone + save_lead maydonlari        -> { result }
+ *   POST end       call_id                                       -> { saved }
  *   U Gemini bilan o'zi gaplashadi, shuning uchun bu yerdan Google kaliti so'ramaydi.
  */
 'use strict';
 
 const crypto = require('crypto');
-const { buildSetup, instructions, greeting, MODELS, VOICES, VOICE_NOTES } = require('./agent');
+const { buildSetup, instructions, greeting, MODELS, VOICES, VOICE_NOTES, COUNTRIES } = require('./agent');
 const { searchPackages } = require('./packages');
 const { parseNaturalLanguage } = require('../../js/agent-parser.js');
 
@@ -33,7 +36,7 @@ const SOURCES = ['telegram', 'instagram', 'site', 'phone'];
 const STATUSES = ['manager_call', 'send_offer', 'call_later', 'not_interested', 'do_not_call'];
 const MAX_CALL_MS = 10 * 60000;          // 3.8 Live ulanishi taxminan 10 daqiqa yashaydi; undan uzun suhbat kerak bo'lsa — sessionResumption
 const MAX_SEARCHES = 25;                 // bitta qo'ng'iroqda (operator saytlariga ortiqcha so'rov ketmasin)
-const PHONE_WAIT_MS = 5000;              // AVA qidiruv javobini kutayotganda agent jim turadi: qisqa kutib, qolganini qayta so'rashda beramiz
+const SHORT_WAIT_MS = 5000;              // quick va AVA: bori shu vaqtda qaytadi, qolgani qayta so'ralganda (AVA javob kutayotganda agent jim turadi)
 const text = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const phoneOf = (v) => { const d = String(v || '').replace(/[^\d+]/g, '').slice(0, 20); return d.replace(/\D/g, '').length >= 7 ? d : ''; };
 const digits = (v) => String(v || '').replace(/\D/g, '');
@@ -179,20 +182,21 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
   }
 
   async function search(body, call) {
-    // Telefonda bitta qidiruv bir necha marta so'raladi — u bitta hisoblanadi (operatorga ham qayta so'rov ketmaydi)
+    const short = call.ava || body.quick === true;
+    // Qisqa kutishda bitta qidiruv bir necha marta so'raladi — u bitta hisoblanadi (operatorga ham qayta so'rov ketmaydi)
     const asked = JSON.stringify(body.args || {});
-    if (!call.ava || call.asked !== asked) call.searches++;
+    if (!short || call.asked !== asked) call.searches++;
     call.asked = asked;
     if (call.searches > MAX_SEARCHES) return [200, { result: { status: 'limit', packages: [], note: 'Bu suhbatda qidiruvlar juda ko\'p. Leadni saqla, menejer davom ettiradi.' }, prices: [], operators: [] }];
     let r;
-    try { r = await searchFor(call, body.args, call.ava ? PHONE_WAIT_MS : searchWaitMs); }
+    try { r = await searchFor(call, body.args, short ? SHORT_WAIT_MS : searchWaitMs); }
     catch (e) {
       log.error('[voice] qidiruv xatosi:', e.message);
       return [200, { result: { status: 'unavailable', packages: [], note: "Qidiruv hozir ishlamadi. Paket yoki narx aytma: menejer qo'ng'iroq qilishini ayt va leadni saqla." }, prices: [], operators: [] }];
     }
     if (r.criteria) call.criteria = r.criteria;
     r.offers.forEach(o => call.offers.set(o.id, o));
-    if (call.ava && r.operators.some(o => o.status === 'pending')) {
+    if (short && r.operators.some(o => o.status === 'pending')) {
       if (r.result.status === 'still_searching') r.result.note = "Operatorlar hali javob bermadi. Mijozga ozgina kutishini ayt, unga bitta savol ber va javobidan keyin xuddi shu ma'lumotlar bilan search_packages'ni qayta chaqir. Paket yoki narx aytma.";
       else r.result.note += " Qidiruv davom etyapti: birozdan keyin xuddi shu ma'lumotlar bilan qayta chaqirsang, to'liqroq ro'yxat keladi.";
     }
@@ -204,12 +208,23 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
     const a = body.args && typeof body.args === 'object' ? body.args : {};
     const summary = text(a.summary, 1500);
     if (!summary || !STATUSES.includes(a.next_step)) return [200, { result: { saved: false, note: 'summary va next_step kerak' } }];
+    call.saved = true;
     if (!call.leadId) call.leadId = newLead({ agencyId: call.agencyId, source: call.source, phone: call.phone });
     const liked = (Array.isArray(a.package_ids) ? a.package_ids : []).map(id => call.offers.get(String(id))).filter(Boolean);
     const offers = (liked.length ? liked.map(o => Object.assign({ liked: true }, o)) : [...call.offers.values()].slice(-4));
     q.save.run(call.agencyId, a.next_step, text(a.name, 80), phoneOf(a.phone), summary, text(a.callback, 120),
       call.criteria ? JSON.stringify(call.criteria) : null, JSON.stringify(offers), now(), call.leadId);
     return [200, { result: { saved: true } }];
+  }
+
+  // Mijoz go'shakni birdan qo'ysa yoki aloqa uzilsa, model save_lead ga ulgurmaydi. Nima so'ragani ma'lum bo'lsa — yo'qolmaydi
+  function endCall(call) {
+    const c = call.criteria;
+    if (call.saved || !c) return [200, { saved: false }];
+    const wish = [COUNTRIES[c.country] || c.country, c.date + (c.dateTo ? ' – ' + c.dateTo : ''), c.nights + ' kecha', c.adults + ' katta' + (c.childAges.length ? ', bolalar: ' + c.childAges.join(', ') + ' yosh' : ''),
+      c.budget ? 'byudjet $' + c.budget : ''].filter(Boolean).join(', ');
+    saveLead({ args: { next_step: 'manager_call', summary: 'Suhbat xulosasiz uzilib qoldi. Mijoz so\'ragani: ' + wish + '. Menejer qayta bog\'lansin.' } }, call);
+    return [200, { saved: true }];
   }
 
   function intake(body) {
@@ -240,7 +255,7 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
     return crypto.timingSafeEqual(h(m[1]), h(workerToken));
   }
 
-  const ROUTES = { config: 'GET', leads: 'GET', session: 'POST', call: 'POST', search: 'POST', lead: 'POST' };
+  const ROUTES = { config: 'GET', leads: 'GET', session: 'POST', call: 'POST', search: 'POST', lead: 'POST', end: 'POST' };
   const handles = (pathname) => /^\/api\/(admin\/)?voice(\/|$)/.test(pathname);
   async function handle(req, res, pathname, url) {
     const [, admin, route] = pathname.match(/^\/api\/(admin\/)?voice\/([a-z]+)$/) || [];
@@ -271,12 +286,14 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
     if (route === 'lead' && body.callId === undefined) return sendJson(res, ...intake(body));
     const call = calls.get(String(body.callId || ''));
     if (!call) return sendJson(res, 404, { error: 'call_not_found' });
+    if (route === 'end') return sendJson(res, ...endCall(call));
     return sendJson(res, ...(route === 'search' ? await search(body, call) : saveLead(body, call)));
   }
 
   // AVA so'rovi. Javobda faqat result: u to'g'ridan-to'g'ri modelga boradi, operator nomlari unda bo'lmasligi kerak
   async function phone(res, route, form) {
     if (route === 'call') return sendJson(res, ...phoneCall(form));
+    if (route === 'end') { const call = calls.get('ava:' + form.callId); return sendJson(res, ...(call ? endCall(call) : [200, { saved: false }])); }
     if ((route !== 'search' && route !== 'lead') || !form.callId) return sendJson(res, 400, { error: 'bad_request' });
     // Server suhbat o'rtasida qayta ishga tushgan bo'lsa ham mijoz javobsiz qolmaydi: suhbat shu yerdan davom etadi
     const call = calls.get('ava:' + form.callId) || (openPhoneCall(form, null) || {}).call;

@@ -4,7 +4,7 @@
  */
 (function () {
   'use strict';
-  const { VoiceLive, resample, unknownPrices } = window.TB_VOICE;
+  const { VoiceLive, Silence, resample, unknownPrices } = window.TB_VOICE;
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const money = (n) => '$' + String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
@@ -25,7 +25,7 @@
   const STEPS = { new: 'yangi', manager_call: "menejer qo'ng'iroq qiladi", send_offer: 'taklif yuborish', call_later: "keyinroq qo'ng'iroq", not_interested: 'qiziqmadi', do_not_call: "qo'ng'iroq qilinmasin" };
 
   async function api(path, body) {
-    const res = await fetch('/api/admin/voice/' + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await fetch('/api/admin/voice/' + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: path === 'end' });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw Object.assign(new Error(data.error || 'server'), { status: res.status, detail: data.detail });
     return data;
@@ -86,6 +86,7 @@
     };
     return {
       ctx, quality,
+      speaking: () => speaking,
       play(int16) { speaking = true; node.port.postMessage(int16, [int16.buffer]); },
       end() { node.port.postMessage('end'); },
       stop() {
@@ -106,12 +107,12 @@
 
   // ---------- Qo'ng'iroq ----------
   async function start() {
-    $('error').hidden = true; $('talk').textContent = ''; bubble = null;
+    $('error').hidden = $('copy').hidden = true; $('talk').textContent = ''; bubble = null;
     $('found').replaceChildren(el('p', 'muted small', "Agent hali qidirmadi."));
     $('start').disabled = true;
     state('Ulanmoqda', 'Mikrofonga ruxsat so\'ralsa, ruxsat bering.');
     const phone = $('phone').checked;
-    const c = call = { known: [], live: null, ctx: null, speaker: null, stream: null, timer: null };
+    const c = call = { known: [], searching: 0, quiet: null, live: null, ctx: null, speaker: null, stream: null, timer: null };
     showQuality({ breaks: 0, gap: 0, cuts: 0 });
     try {
       c.ctx = new AudioContext();
@@ -129,7 +130,7 @@
         onAudio: (pcm) => speaker.play(pcm),
         onAudioEnd: () => speaker.end(),
         onInterrupted: () => speaker.stop(),
-        onText: ({ who, text }) => say(who, text),
+        onText: ({ who, text }) => { if (who === 'client') c.quiet.heard(); say(who, text); },
         onTurnEnd: closeBubble,
         onTool: (name, args) => tool(c, name, args),
         // Xayrlashuv oxirigacha eshitilsin, keyin aloqa uziladi
@@ -140,6 +141,7 @@
           stop('Aloqa uzildi');
         }
       });
+      c.quiet = new Silence((text) => c.live.sendText(text));
       c.live.connect();
       if (c.stream) {
         await c.ctx.audioWorklet.addModule('js/voice-mic.js?v=20261224b');
@@ -151,6 +153,7 @@
           let peak = 0;
           for (const v of data) peak = Math.max(peak, Math.abs(v));
           $('level').value = peak;
+          if (peak > 0.1) c.quiet.quiet = 0;           // gapiryapti, matni hali kelmagan
           c.live.sendAudio(resample(data, c.ctx.sampleRate, rate), rate);
         };
         new MediaStreamAudioSourceNode(c.ctx, { mediaStream: c.stream }).connect(mic);
@@ -159,7 +162,8 @@
       c.timer = setInterval(() => {
         const sec = Math.floor((Date.now() - t0) / 1000);
         $('start').textContent = 'Tugatish · ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
-        if (sec * 1000 > s.maxMs) stop('Suhbat vaqti tugadi');
+        if (sec * 1000 > s.maxMs) return stop('Suhbat vaqti tugadi');
+        if (c.live.ready && c.quiet.tick(500, { speaking: speaker.speaking(), searching: c.searching > 0 })) stop('Javob bo\'lmadi, agent suhbatni tugatdi');
       }, 500);
       $('start').textContent = 'Tugatish · 0:00';
       $('start').classList.add('is-on');
@@ -176,6 +180,8 @@
     closeBubble();
     call = null;
     clearInterval(c.timer);
+    if (c.id) api('end', { callId: c.id }).then(r => { if (r.saved) loadLeads(); }).catch(() => {});   // uzilib qolgan suhbat ham yozilsin
+    $('copy').hidden = !$('talk').children.length;
     if (c.live) c.live.close();
     if (c.stream) c.stream.getTracks().forEach(t => t.stop());
     if (c.ctx) c.ctx.close();
@@ -191,7 +197,11 @@
     if (name === 'search_packages') {
       note('Paket qidirilmoqda');
       if (Number(args.budget_usd)) c.known.push(Number(args.budget_usd));
-      const r = await api('search', { callId: c.id, args });
+      // Qisqa bo'laklarda so'raladi: birinchi paketlar kelishi bilan agentga boradi, sekin operatorlar kutib turilmaydi
+      let r;
+      c.searching++;
+      try { for (let i = 0; i < 9 && call === c; i++) { r = await api('search', { callId: c.id, args, quick: true }); if (r.result.status !== 'still_searching') break; } }
+      finally { c.searching--; }
       c.known.push(...r.prices);
       showFound(args, r);
       return r.result;
@@ -260,12 +270,20 @@
   }
 
   $('start').addEventListener('click', () => (call ? stop('Suhbat tugadi') : start()));
+  $('copy').addEventListener('click', async () => {
+    const who = { client: 'Mijoz: ', agent: 'Agent: ', note: '— ' };
+    const lines = [...$('talk').children].map(li => (who[li.className] || '') + li.textContent);
+    await navigator.clipboard.writeText([...lines, '', $('quality').textContent, $('voice').value + ', ' + $('model').value].join('\n'));
+    $('copy').textContent = 'Nusxalandi';
+    setTimeout(() => { $('copy').textContent = 'Suhbat matnini nusxalash'; }, 2000);
+  });
   $('gate-retry').addEventListener('click', () => refresh());
   $('type').addEventListener('submit', (e) => {
     e.preventDefault();
     const text = $('say').value.trim();
     if (!text || !call || !call.live) return;
     closeBubble(); say('client', text); closeBubble();
+    call.quiet.heard();
     call.live.sendText(text);
     $('say').value = '';
   });

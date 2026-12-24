@@ -3,7 +3,7 @@
 // Gemini Live protokoli (js/voice-live.js): soxta WebSocket bilan — Google'ga so'rov ketmaydi
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { VoiceLive, resample, toBase64, fromBase64, unknownPrices } = require('../js/voice-live.js');
+const { VoiceLive, Silence, resample, toBase64, fromBase64, unknownPrices } = require('../js/voice-live.js');
 
 function connect(opts = {}) {
   const sent = [], events = [];
@@ -96,4 +96,22 @@ test('voice live: a dollar price the search did not return is flagged', () => {
   assert.deepEqual(unknownPrices('Hozir 1,500 dollarga bor, 7 kecha 2 kishi', [1980]), [1500]);
   assert.deepEqual(unknownPrices('$1980.00', [1980]), []);
   assert.deepEqual(unknownPrices('5 yulduz, 12 yanvar, 24 000 000 so\'m', [1980]), []);
+});
+
+test('voice silence: the agent opens the talk, breaks a long search, checks on a silent client and finally hangs up', () => {
+  const said = [];
+  const q = new Silence((t) => said.push(t));
+  const wait = (sec, state = {}) => { let end = false; for (let i = 0; i < sec * 2; i++) end = q.tick(500, state) || end; return end; };
+  wait(3); assert.equal(said.length, 0);
+  wait(1); assert.match(said[0], /Greet/);
+  wait(20, { speaking: true }); assert.equal(said.length, 1, 'agent gapirayotganda ishora yo\'q');
+  wait(6, { searching: true }); assert.match(said[1], /still running/);
+  q.heard();
+  wait(8.5); assert.equal(said.length, 2);
+  wait(1); assert.match(said[2], /hear you/);
+  q.heard();
+  assert.equal(wait(27), false);
+  assert.deepEqual(said.slice(3).map(t => /hear you/.test(t) ? 'ask' : 'bye'), ['ask', 'ask', 'bye']);
+  assert.equal(wait(9), true);
+  assert.ok(said.every(t => t.startsWith('[SYSTEM] ')));
 });

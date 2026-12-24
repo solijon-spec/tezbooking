@@ -7,16 +7,16 @@ leadni yozadi. Mahkamlangan versiya: **v8.0.3** (2026-12-21).
 > Holati: TezBooking tomoni tayyor va sun'iy so'rovlar bilan sinalgan. AVA'ning o'zi, jonli ovoz va haqiqiy qo'ng'iroq hali sinalmagan.
 
 ```
-mijoz telefoni ── GSM ── SIM shlyuz ── ofis tarmog'i ── kompyuter (FreePBX + AVA) ──┬── Google Gemini (ovoz)
-                                                                                    └── https://tezbooking.uz/api/voice (paket, lead)
+mijoz telefoni ── operator (rasmiy SIP raqam) ── internet ── kompyuter (FreePBX + AVA) ──┬── Google Gemini (ovoz)
+                                                                                         └── https://tezbooking.uz/api/voice (paket, lead)
 ```
 
 ## Qayerda ishlaydi
 
-**Shlyuz yonidagi alohida kompyuterda**, Germaniyadagi TezBooking serverida emas:
+**O'zbekistondagi alohida kompyuterda**, Germaniyadagi TezBooking serverida emas:
 
-- Shlyuz va AVA bitta ofis tarmog'ida bo'ladi, routerda port ochilmaydi. Kompyuter faqat tashqariga ulanadi (HTTPS).
-- AVA serverda bo'lsa, shlyuzning SIP va ovoz oqimi internetdan Germaniyaga borishi kerak: VPN kerak, SIP portlarini esa doim botlar qidiradi.
+- SIP raqam operatorga login va parol bilan ulanadi: kompyuter o'zi tashqariga chiqadi. Operator boshqacha talab qilmasa, routerda port ochilmaydi.
+- Mahalliy operatorlar SIP'ni ko'pincha faqat O'zbekiston ichidan qabul qiladi, SIP portlarini esa doim botlar qidiradi.
 - AVA'ga kamida 2 yadro va 4 GB xotira kerak. TezBooking serveriga bunday yuk qo'shilmaydi.
 
 Kompyuter: x86_64 (Intel yoki AMD), kamida 2 yadro, 4 GB (yaxshisi 8 GB) xotira, 60 GB disk, kabel bilan internet, doim yoqilgan. Eski ofis
@@ -25,7 +25,7 @@ kompyuteri ham bo'ladi, lekin disk tozalanib Debian 12 o'rnatiladi.
 ## Tartib
 
 Avval https://tezbooking.uz/voice da agent bilan brauzerda gaplashing: AVA'da ovoz ham, aql ham xuddi shu. O'zbekchasi yoqmasa, quyidagilar kerak emas.
-Shlyuzni 4-qadamdan keyin oling: undan oldin AVA'ni telefondagi bepul SIP ilova bilan sinab bo'ladi.
+Raqamni 4-qadamdan keyin oling: undan oldin AVA'ni telefondagi bepul SIP ilova bilan sinab bo'ladi.
 
 ### 1. TezBooking serveri
 
@@ -91,21 +91,26 @@ exten => s,1,NoOp(TezBooking ovozli agenti)
 
 FreePBX: **Admin → Custom Destinations** ga `from-ai-agent,s,1`, uni bo'sh ichki raqamga (Misc Application) bog'lang, **Apply Config**.
 
-### 4. Shlyuzsiz sinov
+### 4. Raqamsiz sinov
 
 FreePBX'da ichki raqam oching, telefoningizdagi SIP ilovani (masalan, Linphone) shu Wi-Fi orqali ulang va agentning raqamini tering. Tekshiring:
 o'zi salomlashadimi, gapini bo'lsa to'xtaydimi, qidiruvda 5 soniyadan uzoq jim qolmaydimi, xayrlashgach go'shakni qo'yadimi, lead `/voice` sahifasida chiqadimi.
 
-### 5. SIM shlyuz
+### 5. Rasmiy SIP raqam
 
-Shlyuz FreePBX'ga shu tarmoq ichida SIP trunk bo'lib ulanadi. Kiruvchi yo'nalish — `from-ai-agent,s,1`, chiquvchi yo'nalish — shu trunk.
-Avval faqat o'z raqamingizga qo'ng'iroq qilib ko'ring. Mobil operatorning avtomatik qo'ng'iroqlar haqidagi shartini ham tekshiring: SIM bloklanishi mumkin.
+SIM shlyuz ishlatmang: Mobiuz ommaviy ofertasi raqamni GSM shlyuzda ishlatishni taqiqlaydi, Beeline va Uztelecom oldindan yozma rozilik so'raydi (2026-12-24).
+Biznes uchun SIP raqam oling (masalan, Sarkor) va shartnomadan oldin so'rang: AI agent qo'ng'iroq qilishiga ruxsat bormi, bir vaqtda nechta liniya, mobil raqamlarga daqiqa narxi.
+
+Raqam FreePBX'ga SIP trunk bo'lib ulanadi. Kiruvchi yo'nalish — `from-ai-agent,s,1`, chiquvchi yo'nalish — shu trunk. Avval faqat o'z raqamingizga qo'ng'iroq qilib ko'ring.
 
 ### 6. Leadlarga qo'ng'iroq qilish
 
 1. `/voice` sahifasida **Qo'ng'iroq ro'yxatini yuklab olish (CSV)**. Unda faqat raqami bor, hali terilmagan va "qo'ng'iroq qilmang" demagan mijozlar.
-2. AVA'da **Call Scheduling**: kampaniya oching (kunduzgi soatlar, bir vaqtda 1 ta qo'ng'iroq), **Setup Guide** dagi dialplan'ni qo'shing, CSV'ni yuklang, **Start**.
+2. AVA'da **Call Scheduling**: kampaniya oching (faqat 09:00–18:00, bir vaqtda 1 ta qo'ng'iroq), **Setup Guide** dagi dialplan'ni qo'shing, CSV'ni yuklang, **Start**.
 3. Agent mijozni telefon raqamidan taniydi va xabarini biladi. Natija o'sha leadga yoziladi.
+
+Faqat o'zi yozgan yoki raqam qoldirgan odamga qo'ng'iroq qiling va xabarini saqlang: PQ-265 bo'yicha 2026-yil 1-noyabrdan reklama qo'ng'iroqlari 18:00 dan
+09:00 gacha taqiqlangan, 2027-yil 17-martdan mobil reklama uchun yozma yoki elektron rozilik kerak.
 
 Hozircha ro'yxat qo'lda ko'chiriladi. AVA'ning terish bo'limi yangi va v8.0.3 da qayta sinalmagan: birinchi ro'yxat 2-3 ta o'z raqamingizdan bo'lsin.
 
@@ -117,6 +122,7 @@ Hozircha ro'yxat qo'lda ko'chiriladi. AVA'ning terish bo'limi yangi va v8.0.3 da
 | `search_packages` (suhbat ichida) | `POST /api/voice/search` | 12 s, biz 5 s da javob beramiz |
 | `save_lead` | `POST /api/voice/lead` | 8 s |
 | `hangup_call` | AVA'ning o'zi | |
+| `tezbooking_end` (qo'ng'iroq tugagach) | `POST /api/voice/end`: xulosa yozilmay uzilgan suhbat menejerga lead bo'lib qoladi | 5 s |
 
 - **Qidiruv 5 soniyalik bo'laklarda.** AVA javob kelguncha agentni jim turg'izadi, qidiruv esa 15 soniyadan oshishi mumkin. Shuning uchun server 5 soniyada
   bori bilan javob beradi, agent mijoz bilan gaplashib turib qayta so'raydi. Operatorga ikkinchi so'rov ketmaydi.

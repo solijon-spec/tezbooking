@@ -50,6 +50,31 @@
     return out;
   }
 
+  // Jimlik nazorati: Gemini o'zi gap boshlamaydi, faqat eshitganiga javob beradi. Qidiruv cho'zilsa yoki mijoz jim qolsa, unga shu
+  // yerdan ishora boradi (ko'rsatmada: [SYSTEM] — mijozning gapi emas). Javob bo'lmasa, uchinchi ishorada xayrlashadi.
+  const NUDGE = {
+    open: '[SYSTEM] The line is open and the client is waiting. Greet them first.',
+    searching: '[SYSTEM] The search is still running. Break the silence in a few words, or ask one relevant question. Name no hotel or price.',
+    silent: '[SYSTEM] The client has said nothing for a while. Ask briefly and kindly whether they can hear you or need a moment.',
+    bye: '[SYSTEM] The client is still silent. Save the lead if anything is known about their trip, say a short goodbye and call end_call.'
+  };
+  class Silence {
+    constructor(send) { this.send = send; this.quiet = 0; this.asked = 0; this.open = false; }
+    heard() { this.quiet = 0; this.asked = 0; this.open = true; }        // mijoz gapirdi
+    // Har ms millisekundda chaqiriladi. true — hech kim yo'q, go'shakni qo'yish kerak
+    tick(ms, { speaking, searching }) {
+      if (speaking) { this.quiet = 0; this.open = true; return false; }
+      this.quiet += ms;
+      if (this.quiet < (!this.open ? 4000 : searching ? 6000 : 9000)) return false;
+      this.quiet = 0;
+      if (!this.open) { this.open = true; this.send(NUDGE.open); return false; }
+      if (searching) { this.send(NUDGE.searching); return false; }
+      if (++this.asked > 3) return true;
+      this.send(this.asked < 3 ? NUDGE.silent : NUDGE.bye);
+      return false;
+    }
+  }
+
   class VoiceLive {
     constructor(opts) {
       this.o = opts;
@@ -111,5 +136,5 @@
     }
   }
 
-  return { VoiceLive, resample, toBase64, fromBase64, unknownPrices };
+  return { VoiceLive, Silence, resample, toBase64, fromBase64, unknownPrices };
 });

@@ -68,8 +68,11 @@ test('ava config: the phone agent has the same functions as the browser agent, a
   assert.deepEqual(agent.in_call_http_tools, Object.keys(AVA.in_call_tools));
   assert.deepEqual(agent.pre_call_tools, ['tezbooking_call']);
   assert.ok(agent.tools.includes('hangup_call'));
+  assert.deepEqual(agent.post_call_tools, ['tezbooking_end']);
+  // AVA'da bular ko'rsatilmasa, jim qolgan mijozga inglizcha gapiradi
+  assert.ok(agent.no_input.check_in_message && agent.no_input.final_message);
   Object.keys(AVA.tools.tezbooking_call.output_variables).forEach(v => assert.ok((agent.prompt + agent.greeting).includes('{' + v + '}')));
-  for (const tool of [AVA.tools.tezbooking_call, ...Object.values(AVA.in_call_tools)]) assert.equal(tool.headers.Authorization, 'Bearer ${TEZBOOKING_VOICE_TOKEN}');
+  for (const tool of [AVA.tools.tezbooking_call, AVA.tools.tezbooking_end, ...Object.values(AVA.in_call_tools)]) assert.equal(tool.headers.Authorization, 'Bearer ${TEZBOOKING_VOICE_TOKEN}');
 });
 
 test('ava: an inbound call gets its instructions without a Gemini key; a wrong token gets nothing', async t => {
@@ -150,6 +153,17 @@ test('ava lead: an inbound caller is saved with the caller number and the packag
   assert.equal(lead.phone, '+998901234567');
   assert.equal(lead.summary, 'Dubay, 2 kishi & 7 kecha = yoqdi');
   assert.deepEqual(lead.offers.map(o => [o.id, o.liked]), [[id, true]]);
+});
+
+test('ava: hanging up without a summary keeps the request; hanging up on an unknown call saves nothing', async t => {
+  const s = setup(t);
+  await s.open();
+  await s.tool('search_packages', { country: 'ae', date: '2027-01-10', nights: 7, adults: 2 });
+  const end = (id) => { const { payload_template, ...tool } = AVA.tools.tezbooking_end; const req = render(Object.assign({ body_template: payload_template }, tool), { call_id: id }); const res = {}; return s.api.handle(req, res, req.url.pathname, req.url).then(() => res); };
+  assert.deepEqual((await end('nope')).body, { saved: false });
+  assert.deepEqual((await end('1766570400.12')).body, { saved: true });
+  const [lead] = await s.leads();
+  assert.deepEqual([lead.status, lead.phone], ['manager_call', '+998901234567']);
 });
 
 test('ava: a call goes on after our server restarts in the middle of it', async t => {

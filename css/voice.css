@@ -18,6 +18,7 @@
 .vo-talk li.client { align-self: flex-end; background: var(--navy); color: #fff; }
 .vo-talk li.note { align-self: center; max-width: 100%; background: none; padding: 0; color: var(--muted); font-size: 13px; }
 .vo-talk .vo-flag { display: block; margin-top: 6px; font-size: 13px; font-weight: 700; color: #8C1D18; }
+.vo-copy { align-self: flex-start; }
 .vo-type { display: flex; gap: 8px; }
 .vo-type[hidden] { display: none; }
 .vo-side { display: flex; flex-direction: column; gap: 16px; }
