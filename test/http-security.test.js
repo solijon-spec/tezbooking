@@ -158,7 +158,7 @@ test('http: internal files, secrets and permissions over the real server', async
     const panel = await fetch(s.admin + '/');
     assert.match(panel.headers.get('permissions-policy'), /microphone=\(\)/);
     assert.ok(!panel.headers.get('content-security-policy').includes('generativelanguage'));
-    for (const f of ['/js/voice.js', '/js/voice-live.js', '/js/voice-mic.js', '/css/voice.css']) assert.equal((await get(s.admin + f)).status, 200, f);
+    for (const f of ['/js/voice.js', '/js/voice-live.js', '/js/voice-mic.js', '/js/voice-out.js', '/css/voice.css']) assert.equal((await get(s.admin + f)).status, 200, f);
 
     assert.equal((await get(s.admin + '/api/admin/voice/config')).status, 401);
     assert.equal((await get(s.admin + '/api/admin/voice/config', agencyCookie)).status, 401, 'firma cookie bilan ham');

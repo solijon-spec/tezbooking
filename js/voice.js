@@ -68,29 +68,40 @@
   const note = (text) => { closeBubble(); $('talk').append(el('li', 'note', text)); };
 
   // ---------- Ovoz chiqarish ----------
-  function player(ctx, phone) {
-    let out = ctx.destination, next = 0;
-    const playing = new Set();
+  // Alohida 24 kHz kontekst: Gemini ovozi shu tezlikda keladi, karnay tezligiga brauzerning o'zi sifatli o'tkazadi.
+  async function player(phone, onQuality) {
+    const ctx = new AudioContext({ sampleRate: 24000, latencyHint: 'balanced' });
+    await ctx.audioWorklet.addModule('js/voice-out.js?v=20261224b');
+    const node = new AudioWorkletNode(ctx, 'voice-out', { numberOfInputs: 0, outputChannelCount: [1] });
     if (phone) {                          // telefon eshittiradigan oraliq: 300–3400 Hz
-      const hp = new BiquadFilterNode(ctx, { type: 'highpass', frequency: 300 }), lp = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 3400 });
-      hp.connect(lp).connect(ctx.destination);
-      out = hp;
-    }
-    return {
-      play(int16) {
-        const buf = ctx.createBuffer(1, int16.length, 24000), ch = buf.getChannelData(0);
-        for (let i = 0; i < int16.length; i++) ch[i] = int16[i] / 32768;
-        const src = new AudioBufferSourceNode(ctx, { buffer: buf });
-        src.connect(out);
-        next = Math.max(next, ctx.currentTime + 0.04);
-        src.start(next);
-        next += buf.duration;
-        playing.add(src);
-        src.onended = () => playing.delete(src);
-      },
-      stop() { playing.forEach(s => s.stop()); playing.clear(); next = 0; },
-      left: () => Math.max(0, next - ctx.currentTime)
+      node.connect(new BiquadFilterNode(ctx, { type: 'highpass', frequency: 300 }))
+        .connect(new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 3400 })).connect(ctx.destination);
+    } else node.connect(ctx.destination);
+    let speaking = false, done = null;
+    const quality = { breaks: 0, gap: 0, cuts: 0 };
+    node.port.onmessage = ({ data }) => {
+      if (data !== 'idle') { Object.assign(quality, data); return onQuality(quality); }
+      speaking = false;
+      if (done) done();
     };
+    return {
+      ctx, quality,
+      play(int16) { speaking = true; node.port.postMessage(int16, [int16.buffer]); },
+      end() { node.port.postMessage('end'); },
+      stop() {
+        if (speaking) { quality.cuts++; onQuality(quality); }
+        node.port.postMessage('clear');
+      },
+      // Boshlangan gap oxirigacha eshitilgach (yoki 30 soniyadan keyin) chaqiradi
+      whenDone(cb) { if (speaking) { done = cb; setTimeout(cb, 30000); } else cb(); }
+    };
+  }
+  // Uzilish sababi ko'rinib tursin: internet kechikdimi yoki mikrofon agentning o'zini eshitib, gapini bo'ldimi
+  function showQuality(q) {
+    $('quality').textContent = [
+      q.breaks ? 'Internetdan ovoz kechikdi: ' + q.breaks + ' marta, jami ' + q.gap.toFixed(1) + ' soniya.' : "Internet sababli uzilish yo'q.",
+      q.cuts ? 'Agentning gapi bo\'lindi: ' + q.cuts + " marta. Siz gapirmagan paytda bo'linsa, naushnik taqing: mikrofon agentning ovozini eshityapti." : ''
+    ].filter(Boolean).join(' ');
   }
 
   // ---------- Qo'ng'iroq ----------
@@ -100,9 +111,11 @@
     $('start').disabled = true;
     state('Ulanmoqda', 'Mikrofonga ruxsat so\'ralsa, ruxsat bering.');
     const phone = $('phone').checked;
-    const c = call = { known: [], live: null, ctx: null, stream: null, timer: null, lateClose: null };
+    const c = call = { known: [], live: null, ctx: null, speaker: null, stream: null, timer: null };
+    showQuality({ breaks: 0, gap: 0, cuts: 0 });
     try {
       c.ctx = new AudioContext();
+      const speaker = c.speaker = await player(phone, showQuality);
       try {
         c.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       } catch (e) { if (e.name !== 'NotFoundError') throw e; showError(e); }      // mikrofonsiz — yozib gaplashsa bo'ladi
@@ -110,17 +123,17 @@
         leadText: $('lead').value.trim(), leadSource: $('lead-source').value });
       if (call !== c) return;
       c.id = s.callId;
-      const speaker = player(c.ctx, phone);
       c.live = new VoiceLive({
         url: s.url, setup: s.setup,
         onReady: () => { state('Gaplashing', phone ? 'Ovoz telefondagidek toraytirilgan.' : 'Agent gapirayotganda ham gapini bo\'lsangiz bo\'ladi.'); $('type').hidden = false; },
         onAudio: (pcm) => speaker.play(pcm),
+        onAudioEnd: () => speaker.end(),
         onInterrupted: () => speaker.stop(),
         onText: ({ who, text }) => say(who, text),
         onTurnEnd: closeBubble,
         onTool: (name, args) => tool(c, name, args),
         // Xayrlashuv oxirigacha eshitilsin, keyin aloqa uziladi
-        onEndCall: () => { c.lateClose = setTimeout(() => stop('Agent suhbatni tugatdi'), speaker.left() * 1000 + 1500); },
+        onEndCall: () => setTimeout(() => speaker.whenDone(() => setTimeout(() => { if (call === c) stop('Agent suhbatni tugatdi'); }, 300)), 1200),
         onClose: ({ code, reason }) => {
           if (call !== c) return;
           if (code !== 1000) showError(Object.assign(new Error('dropped'), { detail: [code, reason].filter(Boolean).join(' ').slice(0, 160) }));
@@ -129,7 +142,7 @@
       });
       c.live.connect();
       if (c.stream) {
-        await c.ctx.audioWorklet.addModule('js/voice-mic.js');
+        await c.ctx.audioWorklet.addModule('js/voice-mic.js?v=20261224b');
         if (call !== c) return;
         const mic = new AudioWorkletNode(c.ctx, 'mic-tap', { numberOfOutputs: 0 });
         const rate = phone ? 8000 : 16000;
@@ -162,10 +175,11 @@
     if (!c) return;
     closeBubble();
     call = null;
-    clearInterval(c.timer); clearTimeout(c.lateClose);
+    clearInterval(c.timer);
     if (c.live) c.live.close();
     if (c.stream) c.stream.getTracks().forEach(t => t.stop());
     if (c.ctx) c.ctx.close();
+    if (c.speaker) c.speaker.ctx.close();
     $('start').textContent = 'Gaplashishni boshlash';
     $('start').classList.remove('is-on');
     $('settings').inert = false; $('type').hidden = true; $('level').value = 0;
@@ -238,7 +252,7 @@
       filled = true;
       options($('agency'), c.agencies, a => a.name + ' (+' + a.markup + '%)', a => a.id);
       if (c.defaultAgency) $('agency').value = c.defaultAgency;
-      options($('voice'), c.voices, v => v);
+      options($('voice'), c.voices, v => v + (c.voiceNotes[v] ? ' (' + c.voiceNotes[v] + ')' : ''), v => v);
       options($('model'), c.models, m => m + (m === 'gemini-3.8-live' ? " (o'zbek tili rasmiy)" : ''));
     }
     $('quota').textContent = 'Bugun yana ' + c.callsLeft + ' ta suhbat qilish mumkin.';

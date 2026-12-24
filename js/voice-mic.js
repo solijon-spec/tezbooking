@@ -1,6 +1,7 @@
-/* Mikrofon ovozini bo'laklab sahifaga uzatadi (AudioWorklet). 2048 namuna — 48 kHz da taxminan 43 ms. */
+/* Mikrofon ovozini 40 ms lik bo'laklarda sahifaga uzatadi (AudioWorklet). 40 ms 44.1 va 48 kHz da ham 16 kHz ga qoldiqsiz bo'linadi:
+ * bo'laklar orasida namuna yo'qolmaydi. */
 class MicTap extends AudioWorkletProcessor {
-  constructor() { super(); this.buf = new Float32Array(2048); this.n = 0; }
+  constructor() { super(); this.buf = new Float32Array(Math.round(sampleRate / 25)); this.n = 0; }
   process(inputs) {
     const ch = inputs[0] && inputs[0][0];
     if (ch) for (let i = 0; i < ch.length; i++) {

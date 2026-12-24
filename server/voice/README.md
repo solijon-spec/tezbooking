@@ -9,6 +9,7 @@ paketlarni topib taklif qiladi va natijani menejer uchun yozib qo'yadi. Ssenariy
 | `packages.js` | Jonli qidiruv -> mijozga aytiladigan 4 tagacha variant (faqat mijoz narxi; netto va operator agentga berilmaydi) |
 | `index.js` | API: bir martalik kalit, qidiruv, lead |
 | `../../js/voice-live.js` | Gemini Live protokoli — brauzerda ham, Node'da ham ishlaydi |
+| `../../js/voice-out.js` | Agent ovozini uzluksiz chiqarish: kech kelgan bo'laklar uchun zaxira, uzilishlar hisobi |
 | `../../voice.html`, `js/voice.js` | Telefonsiz sinov sahifasi: `/voice` |
 
 ## Ishga tushirish
@@ -24,6 +25,9 @@ paketlarni topib taklif qiladi va natijani menejer uchun yozib qo'yadi. Ssenariy
 
 Nginx'ni o'zgartirish shart emas: ovoz brauzerdan Google'ga to'g'ridan-to'g'ri ketadi, sahifa API'si esa ochiq turgan `/api/admin/` ichida.
 Bepul kalitda suhbatlar Google'ga o'z mahsulotini yaxshilash uchun boradi — haqiqiy mijozlardan oldin AI Studio'da pullik tarifga o'ting.
+
+Suhbat tepasidagi qator uzilish sababini ko'rsatadi: "Internetdan ovoz kechikdi" — aloqa sekin; "Agentning gapi bo'lindi" — mijoz gapirgan
+yoki mikrofon karnaydan agentning o'zini eshitgan (naushnik bilan solishtiring).
 
 ## Telefon ulash: AVA
 

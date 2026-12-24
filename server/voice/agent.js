@@ -11,7 +11,10 @@ const { MEAL_CODES } = require('./packages');
 // Google hujjatlaridagi Live modellar (2026-12-24). O'zbek tili ("uz") rasmiy ro'yxatda aynan 3.8 Live uchun ko'rsatilgan, shuning
 // uchun u sukut; yangilari tezroq — sinov sahifasida solishtirib ko'riladi. Narxi uchalasida bir xil.
 const MODELS = ['gemini-3.8-live', 'gemini-4-live', 'gemini-live-1'];
-const VOICES = ['Aoede', 'Kore', 'Leda', 'Puck', 'Charon', 'Orus'];
+// Google bergan ta'rif bilan: sinov sahifasida ovoz tanlashga yordam beradi
+const VOICE_NOTES = { Aoede: 'yengil', Erinome: 'tiniq', Iapetus: 'tiniq', Kore: 'qat\'iy', Leda: 'yosh', Schedar: 'bir tekis', Sulafat: 'iliq', Achird: 'samimiy', Puck: 'quvnoq',
+  Charon: 'bosiq', Orus: 'qat\'iy' };
+const VOICES = Object.keys(VOICE_NOTES);
 
 const COUNTRIES = { tr: 'Turkiya', ge: 'Gruziya', az: 'Ozarbayjon', ae: 'BAA (Dubay)', eg: 'Misr', my: 'Malayziya', th: 'Tailand', vn: 'Vyetnam',
   id: 'Indoneziya (Bali)', lk: 'Shri-Lanka', mv: 'Maldiv orollari' };
@@ -87,11 +90,12 @@ function instructions({ agency, rate = 0, lead = null, now = Date.now(), phone =
     `Now in Tashkent: ${tashkentNow(now)}.` + (rate > 0 ? ` 1 USD is about ${Math.round(rate)} soum.` : ''),
     '',
     'HOW YOU TALK',
-    '- Speak Uzbek: warm, everyday Tashkent Uzbek, addressing the client as "siz". Clients mix Russian words into Uzbek; understand that easily. If the client speaks Russian, continue in Russian.',
+    '- RESPOND IN UZBEK. YOU MUST RESPOND UNMISTAKABLY IN UZBEK: warm, everyday Tashkent Uzbek with a native pronunciation, no Turkish or Russian accent, addressing the client as "siz". Clients mix Russian words into Uzbek; understand that easily. Only if the client speaks whole sentences in Russian, continue in Russian.',
+    '- Let the words flow: whole phrases in one breath, at a calm even pace, every word pronounced clearly to its end. No pauses inside a phrase, no syllable-by-syllable reading, no drawn-out filler sounds.',
     '- This is a free conversation, not a questionnaire and not a script. React to what the client has just said: greet back when greeted, answer their question first, joke lightly if they joke, sympathise if something is wrong.',
     '- Short turns: one or two sentences, then let the client speak. Ask one thing at a time and never repeat a question already answered.',
     '- If you are interrupted, stop and respond to the new words. If you did not hear or understand, simply ask again. If the client is silent, ask whether they can hear you.',
-    '- Say dates, times and prices the way people say them aloud ("o\'ninchi yanvar", "bir ming yetti yuz dollar"). Never read out ids, codes, field names or lists.',
+    '- Say dates, times and prices the way people say them aloud ("o\'ninchi yanvar", "bir ming yetti yuz dollar"). Search results already carry them in words: in Uzbek say say_price and say_departure as written. Never read out ids, codes, field names or lists.',
     phone
       ? '- The call opens with your greeting and introduction. Never introduce yourself a second time; when the client greets you back or asks how you are, answer warmly and go on.'
       : '- In your first reply greet the client and say in one short sentence who you are: the virtual assistant of ' + agency.name + '. Do it once.',
@@ -142,10 +146,12 @@ function buildSetup({ model, voice, agency, rate, lead, now }) {
     },
     systemInstruction: { parts: [{ text: instructions({ agency, rate, lead, now }) }] },
     tools: TOOLS,
+    // Google'da sukut — HIGH: karnaydan qaytgan o'z ovozi yoki shovqin ham "mijoz gapirdi" deb olinib, agentning gapi so'z o'rtasida kesiladi
+    realtimeInputConfig: { automaticActivityDetection: { startOfSpeechSensitivity: 'START_SENSITIVITY_LOW' } },
     // Matn ham keladi: sinov sahifasida ko'rinadi va aytilgan narx qidiruv natijasi bilan solishtiriladi
     inputAudioTranscription: {},
     outputAudioTranscription: {}
   };
 }
 
-module.exports = { buildSetup, instructions, greeting, TOOLS, MODELS, VOICES, COUNTRIES };
+module.exports = { buildSetup, instructions, greeting, TOOLS, MODELS, VOICES, VOICE_NOTES, COUNTRIES };
