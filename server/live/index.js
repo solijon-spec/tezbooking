@@ -602,6 +602,14 @@ function createLive({
     const results = new Array(list.length).fill(null);
     let finished = 0;
     const all = Promise.all(list.map((op, i) => capped(op).then(r => { results[i] = r; finished++; return r; })));
+    const pendingOf = (op) => ({ id: op.id, status: 'pending', count: 0, ms: now() - started, offers: [] });
+    // Shu lahzagacha kelgan natijalar (searchWithin): javob berib bo'lgan operatorlar + qolganlari "pending"
+    if (opts.live) {
+      opts.live.snapshot = () => {
+        const cur = results.map((r, i) => r || pendingOf(list[i]));
+        return { searchId, offers: [].concat(...cur.map(r => r.offers)), operators: cur.map(({ detail, offers, ...rest }) => opView(rest)), at: now() };
+      };
+    }
     if (opts.progressive && list.length > 1) {
       await new Promise(resolve => {
         let timer = null;
@@ -610,7 +618,6 @@ function createLive({
         all.then(() => { clearTimeout(timer); resolve(); }, () => { clearTimeout(timer); resolve(); });
       });
     } else await all;
-    const pendingOf = (op) => ({ id: op.id, status: 'pending', count: 0, ms: now() - started, offers: [] });
     const scopeKey = !scope || scope.key === 'pub' ? 'pub' : 'agency';
     const logged = results.map((r, i) => opView(r || pendingOf(list[i])));
     // Sayt javobida xato tafsiloti (bosqich, HTTP holati, kod) yo'q — faqat jurnal va owner panelda
@@ -763,21 +770,22 @@ function createLive({
       cachedSearch(kind, query, forceFresh, PUBLIC, { progressive: true }),
       own ? cachedSearch(kind, query, ownFresh, own, { progressive: true }) : null
     ]);
-    let data = pub.data, entry = pub.entry;
-    if (mine) {
-      // Firma o'z logini bilan ulagan operator: umumiy (ochiq) natijasi o'rniga firmaning kabinet natijasi
-      const ownIds = new Set(mine.entry.ops.map(op => op.id));
-      data = {
-        searchId: [pub.data.searchId, mine.data.searchId].filter(Boolean).join('+'),
-        offers: pub.data.offers.filter(o => !ownIds.has(o.opId)).concat(mine.data.offers),
-        operators: pub.data.operators.filter(s => !ownIds.has(s.id)).concat(mine.data.operators.map(s => Object.assign({}, s, { own: true }))),
-        at: Math.min(pub.data.at, mine.data.at),
-        aged: pub.data.aged || mine.data.aged || undefined     // sayt ~1 daqiqada qayta so'raydi (fondagi yangi natija)
-      };
-      entry = { fromCache: pub.entry.fromCache && mine.entry.fromCache };
-    }
+    const data = mine ? mergeOwn(pub, mine) : pub.data;
+    const entry = mine ? { fromCache: pub.entry.fromCache && mine.entry.fromCache } : pub.entry;
     // age — natija operatorlardan necha ms oldin olingan (brauzer soati server soatidan farq qilsa ham to'g'ri hisoblash uchun)
     return sendJson(res, 200, Object.assign({ cached: !!entry.fromCache && now() - data.at > 1000, age: Math.max(0, now() - data.at) }, data));
+  }
+
+  // Firma o'z logini bilan ulagan operator: umumiy (ochiq) natijasi o'rniga firmaning kabinet natijasi
+  function mergeOwn(pub, mine) {
+    const ownIds = new Set(mine.entry.ops.map(op => op.id));
+    return {
+      searchId: [pub.data.searchId, mine.data.searchId].filter(Boolean).join('+'),
+      offers: pub.data.offers.filter(o => !ownIds.has(o.opId)).concat(mine.data.offers),
+      operators: pub.data.operators.filter(s => !ownIds.has(s.id)).concat(mine.data.operators.map(s => Object.assign({}, s, { own: true }))),
+      at: Math.min(pub.data.at, mine.data.at),
+      aged: pub.data.aged || mine.data.aged || undefined     // sayt ~1 daqiqada qayta so'raydi (fondagi yangi natija)
+    };
   }
 
   const cacheKey = (scope, kind, query) => scope.key + '|' + kind + JSON.stringify(query);
@@ -789,8 +797,9 @@ function createLive({
     const key = cacheKey(scope, kind, query);
     const startSearch = () => {
       const ops = scope.ops();
-      const promise = searchAll(kind, query, ops, scope, { progressive: !!opts.progressive, explicit: forceFresh });
-      return { ops, promise };
+      const live = {};
+      const promise = searchAll(kind, query, ops, scope, { progressive: !!opts.progressive, explicit: forceFresh, live });
+      return { ops, promise, live };
     };
     let entry = cache.get(key);
     if (forceFresh) {
@@ -799,7 +808,7 @@ function createLive({
         return { entry, data: await full(await entry.freshPromise) };
       }
       const s = startSearch();
-      entry = { at: now(), usedAt: now(), kind, query, scope, ops: s.ops, refreshing: true, promise: s.promise };
+      entry = { at: now(), usedAt: now(), kind, query, scope, ops: s.ops, live: s.live, refreshing: true, promise: s.promise };
       entry.freshPromise = entry.promise;
       cache.set(key, entry);
       if (cache.size > MAX_CACHE) cache.delete(cache.keys().next().value);
@@ -827,7 +836,7 @@ function createLive({
     if (entry) entry.fromCache = !!entry.data;
     if (!entry) {
       const s = startSearch();
-      entry = { at: now(), kind, query, scope, ops: s.ops, promise: s.promise };
+      entry = { at: now(), kind, query, scope, ops: s.ops, live: s.live, promise: s.promise };
       cache.set(key, entry);
       if (cache.size > MAX_CACHE) cache.delete(cache.keys().next().value);
       entry.promise.then(data => {
@@ -1032,6 +1041,30 @@ function createLive({
     return (await cachedSearch(kind, queryOf(kind, params), !!opts.fresh)).data;
   }
 
+  // Ovozli agent (server/voice): umumiy + firmaning o'z operatorlari, lekin ko'pi bilan waitMs kutiladi — telefondagi mijoz
+  // sekin operatorni kutib o'tirmasin. Ulgurmagan operatorlar operators ro'yxatida "pending"; ularning natijasi keshga tushadi,
+  // shuning uchun xuddi shu so'rov qayta berilsa — to'liqroq javob chiqadi (operatorga ikkinchi so'rov ketmaydi).
+  async function searchWithin(kind, params, { agency = null, waitMs = 15000 } = {}) {
+    const query = queryOf(kind, params);
+    const own = agencyScope(agency);
+    if (AGENT_ONLY && !own) return { searchId: '', offers: [], operators: [], at: now() };
+    const scopes = [AGENT_ONLY ? null : PUBLIC, own];
+    const all = Promise.all(scopes.map(scope => scope && cachedSearch(kind, query, false, scope, { progressive: true })
+      .then(r => r.data && r.data.settled)));
+    let timer;
+    const late = new Promise(resolve => { timer = setTimeout(resolve, waitMs); });
+    await Promise.race([all, late]).finally(() => clearTimeout(timer));
+    all.catch(() => {});                                   // kech kelgan xato (muddat tugagandan keyin) jarayonni yiqitmasin
+    const [pub, mine] = scopes.map(scope => {
+      const entry = scope && cache.get(cacheKey(scope, kind, query));
+      if (!entry) return null;
+      const waiting = !entry.data || entry.data.operators.some(o => o.status === 'pending');
+      return { entry, data: waiting && entry.live && entry.live.snapshot ? entry.live.snapshot() : entry.data };
+    });
+    if (!pub && !mine) throw new Error('search failed');
+    return pub && mine ? mergeOwn(pub, mine) : (pub || mine).data;
+  }
+
   // Agent topshirig'i har safar operatorning joriy narxini so'raydi; faqat bir vaqtdagi bir xil so'rovlar birlashtiriladi.
   const oneCache = new Map();
   async function searchOne(kind, operatorId, params) {
@@ -1156,7 +1189,7 @@ function createLive({
   }
 
   return {
-    handle, search, searchOne, testOne, checkQuery, authStatus, OPERATORS: enabledOperators, allOperators, stats: () => limiter.stats(), verifyOffer,
+    handle, search, searchWithin, searchOne, testOne, checkQuery, authStatus, OPERATORS: enabledOperators, allOperators, stats: () => limiter.stats(), verifyOffer,
     refreshTick, refreshMs, forgetAgency, searchLog,
     // Owner panel → Operatorlar: operator × yo'nalish matritsasi (faqat haqiqiy qidiruvlardan)
     coverageMatrix: () => (coverage ? coverage.matrix(allOperators().map(op => ({ id: op.id, name: op.name }))) : null),

@@ -64,6 +64,11 @@ Narxlar faqat haqiqiy (server/live, 10 daqiqa kesh — sayt bilan umumiy). Opera
 tur chiqarmaydi. `npm run demo` yoki `TELEGRAM_DEMO=1` da namunaviy narxlar ishlatiladi va postning boshida **DEMO** deb yoziladi.
 Bot long polling bilan ishlaydi — serverga tashqaridan webhook manzil ochish shart emas.
 
+## Ovozli AI agent
+
+`server/voice/` — mijoz bilan o'zbekcha erkin gaplashib, TezBooking'dan paket topadigan agent (Gemini Live). Telefonsiz sinash:
+`.env` ga `GEMINI_API_KEY` yozing va owner panelga kirib, **/voice** sahifasini oching. Telefon va leadlarni ulash — `server/voice/README.md`.
+
 ## Xavfsizlik qalqoni (server/security.js)
 
 Har bir so'rov eng avval qalqondan o'tadi (sayt va admin porti):

@@ -253,7 +253,27 @@ const MIGRATIONS = [
      agency_id   TEXT NOT NULL,
      created_at  INTEGER NOT NULL
    );
-   CREATE INDEX IF NOT EXISTS agent_tokens_agency ON agent_tokens(agency_id);`
+   CREATE INDEX IF NOT EXISTS agent_tokens_agency ON agent_tokens(agency_id);`,
+
+  // 13: ovozli agent leadlari (server/voice, 2026-12-24): kelgan xabar (Telegram, Instagram, ...), suhbat xulosasi va tanlangan
+  //     paketlar (offers — netto va operator bilan, faqat menejer uchun). Bitta qo'ng'iroq — bitta qator.
+  `CREATE TABLE IF NOT EXISTS voice_leads (
+     id          TEXT PRIMARY KEY,
+     agency_id   TEXT REFERENCES agencies(id),
+     source      TEXT NOT NULL,                      -- phone | telegram | instagram | site | test
+     status      TEXT NOT NULL DEFAULT 'new',        -- new | manager_call | send_offer | call_later | not_interested | do_not_call
+     name        TEXT NOT NULL DEFAULT '',
+     phone       TEXT NOT NULL DEFAULT '',
+     contact     TEXT NOT NULL DEFAULT '',           -- Telegram/Instagram nomi
+     text        TEXT NOT NULL DEFAULT '',           -- mijozning o'z xabari
+     summary     TEXT NOT NULL DEFAULT '',
+     callback    TEXT NOT NULL DEFAULT '',
+     request     TEXT,                               -- oxirgi qidiruv mezoni (JSON)
+     offers      TEXT,                               -- mijozga yoqqan (yo'q bo'lsa — taklif qilingan) paketlar (JSON)
+     created_at  INTEGER NOT NULL,
+     updated_at  INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS voice_leads_at ON voice_leads(created_at);`
 ];
 
 const PRODUCTS = ['tour', 'hotel', 'flight'];

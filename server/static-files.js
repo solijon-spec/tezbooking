@@ -9,7 +9,7 @@
  *   - css/, js/, images/ ichidagi fayllar — faqat sayt fayli kengaytmalari bilan (ASSET_EXT).
  */
 
-const PAGES = new Set(['index.html', 'admin.html', 'kabinet.html', 'landing.html', 'owner.html', 'owner-demo.html']);
+const PAGES = new Set(['index.html', 'admin.html', 'kabinet.html', 'landing.html', 'owner.html', 'owner-demo.html', 'voice.html']);
 const DIRS = new Set(['css', 'js', 'images']);
 const ASSET_EXT = /\.(css|js|png|jpe?g|svg|webp|gif|ico|woff2?)$/i;
 

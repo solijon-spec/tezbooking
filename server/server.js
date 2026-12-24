@@ -469,7 +469,29 @@ const agentApi = require('./agent-api').createAgentApi({ bridge: agentBridge, ac
     return [...origins];
   } });
 
+// Ovozli AI agent (Gemini Live): /voice sinov sahifasi va telefon ko'prigi uchun API (server/voice)
+const voiceApi = require('./voice').createVoiceApi({
+  db, live, accounts, shield, clientIp, sendJson, readBody,
+  agencyContext: (id) => (operatorLinks ? operatorLinks.agencyContext(id) : null),
+  rate: () => fx.info().rate, adminAuthed: (req) => adminApi.authed(req)
+});
+const runVoice = (req, res, pathname, url) => voiceApi.handle(req, res, pathname, url).catch(e => {
+  console.error('[voice] xato:', e.message);
+  sendJson(res, 500, { error: 'server' });
+});
+const VOICE_PAGE = /^\/voice(\.html)?$/;
+function serveVoicePage(req, res) {
+  shield.headers(res, 'admin');
+  // Faqat shu sahifada: mikrofon va Google'ning ovozli xizmatiga ulanish
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(), payment=(), usb=()');
+  res.setHeader('Content-Security-Policy', String(res.getHeader('Content-Security-Policy')).replace("connect-src 'self'", "connect-src 'self' wss://generativelanguage.googleapis.com"));
+  res.setHeader('X-Robots-Tag', 'noindex');
+  req.url = '/voice.html';
+  return serveStatic(req, res);
+}
+
 const runAdmin = (req, res, pathname, url) => {
+  if (voiceApi.handles(pathname)) return runVoice(req, res, pathname, url);
   if (pathname === '/api/admin/agents' || pathname.startsWith('/api/admin/agents/')) {
     if (!adminApi.enabled) return sendJson(res, 503, { error: 'admin_disabled' });
     return adminAgentsApi.handle(req, res, pathname, url).catch(e => {
@@ -500,7 +522,7 @@ function sameOrigin(origin, req) {
 }
 const guardOpts = { checkOrigin: true, allowedOrigin: sameOrigin };
 
-const ADMIN_FILES = /^\/(css\/(styles|admin)\.css|js\/(admin|data|demo-seed|demo-api|theme|agent-parser)\.js|images\/[\w.-]+\.(png|jpg|svg))$/;
+const ADMIN_FILES = /^\/(css\/(styles|admin|voice)\.css|js\/(admin|voice|voice-live|voice-mic|data|demo-seed|demo-api|theme|agent-parser)\.js|images\/[\w.-]+\.(png|jpg|svg))$/;
 const adminServer = ADMIN_SEPARATE && http.createServer((req, res) => {
   if (shield.guard(req, res, clientIp(req), guardOpts)) return;
   shield.headers(res, 'admin');
@@ -511,7 +533,8 @@ const adminServer = ADMIN_SEPARATE && http.createServer((req, res) => {
   if (pathname.startsWith('/api/admin/')) return runAdmin(req, res, pathname, url);
   if (pathname === '/api/events') return runBookings(req, res, pathname, url);   // jonli yangilanish
   if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method' });
-  if (pathname === '/' || pathname === '/admin.html') { req.url = '/admin.html'; return serveStatic(req, res); }
+  if (pathname === '/' || pathname === '/owner' || pathname === '/admin.html') { req.url = '/admin.html'; return serveStatic(req, res); }
+  if (VOICE_PAGE.test(pathname)) return serveVoicePage(req, res);
   if (ADMIN_FILES.test(pathname)) return serveStatic(req, res);
   return sendJson(res, 404, { error: 'not_found' });
 });
@@ -570,6 +593,13 @@ const server = http.createServer((req, res) => {
     if (pathname.startsWith('/api/admin/')) return runAdmin(req, res, pathname, url);
     if (pathname !== '/js/admin.js') { req.url = '/admin.html'; return serveStatic(req, res); }
   }
+  // Ovozli agent: sinov sahifasi (owner panel bilan bitta portda) va telefon ko'prigi API'si (token bilan)
+  if (VOICE_PAGE.test(pathname)) {
+    if (ADMIN_SEPARATE) return sendJson(res, 404, { error: 'not_found' });
+    if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method' });
+    return serveVoicePage(req, res);
+  }
+  if (voiceApi.handles(pathname)) return runVoice(req, res, pathname, url);
   if (pathname.startsWith('/api/live/')) {
     // Kirgan va tarifi faol firma: ulagan operatorlari uning o'z kabineti orqali qidiriladi (natija faqat unga)
     const gate = pathname === '/api/live/status' ? null : accounts.priceGate(req);

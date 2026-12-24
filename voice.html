@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Ovozli agent sinovi — TezBooking</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Manrope:wght@700;800&amp;display=swap" rel="stylesheet">
+  <link rel="icon" href="images/favicon-32.png?v=20261120a" sizes="32x32" type="image/png">
+  <link rel="stylesheet" href="css/styles.css?v=20261211a">
+  <script src="js/theme.js?v=20261120a"></script>
+  <link rel="stylesheet" href="css/voice.css?v=20261224a">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container vo-top">
+      <h1 class="h2">Ovozli agent sinovi</h1>
+      <a class="btn btn-ghost btn-sm" href="/owner" id="to-owner">Owner panel</a>
+    </div>
+  </header>
+
+  <main class="container vo-main">
+    <section class="card vo-gate" id="gate" hidden>
+      <h2 class="h2" id="gate-title"></h2>
+      <p id="gate-text"></p>
+      <div class="btn-row"><a class="btn btn-dark" href="/owner" id="gate-link">Owner panelga kirish</a>
+        <button type="button" class="btn" id="gate-retry">Qayta tekshirish</button></div>
+    </section>
+
+    <div class="vo-grid" id="app" hidden>
+      <section class="card vo-call" aria-label="Suhbat">
+        <div class="vo-line">
+          <button type="button" class="btn btn-accent vo-start" id="start">Gaplashishni boshlash</button>
+          <div class="vo-state">
+            <strong id="state" role="status">Tayyor</strong>
+            <span class="hint" id="state-sub">Boshlang va telefonni ko'targandek salom bering.</span>
+          </div>
+          <meter class="vo-level" id="level" min="0" max="1" value="0" aria-label="Mikrofon balandligi"></meter>
+        </div>
+        <p class="vo-error" id="error" role="alert" hidden></p>
+        <ol class="vo-talk" id="talk" aria-label="Suhbat matni"></ol>
+        <form class="vo-type" id="type" hidden>
+          <label class="sr-only" for="say">Yozib gapirish</label>
+          <input class="input" id="say" autocomplete="off" placeholder="Mikrofon o'rniga yozish ham mumkin">
+          <button class="btn" type="submit">Yuborish</button>
+        </form>
+      </section>
+
+      <aside class="vo-side">
+        <section class="card vo-box" id="settings">
+          <h2 class="h2">Sozlash</h2>
+          <label class="field"><span class="label">Qaysi firma nomidan</span><select class="input" id="agency"></select></label>
+          <label class="field"><span class="label">Ovoz</span><select class="input" id="voice"></select></label>
+          <label class="field"><span class="label">Model</span><select class="input" id="model"></select></label>
+          <label class="check"><input type="checkbox" id="phone"> Telefon sifatida (8 kHz)</label>
+          <label class="field"><span class="label">Mijozning xabari, ixtiyoriy</span>
+            <textarea class="input vo-lead" id="lead" rows="3" maxlength="1000" placeholder="Salom, 10 yanvarga Dubayga 2 kishi, 7 kecha qancha bo'ladi?"></textarea></label>
+          <label class="field" id="lead-source-row"><span class="label">Xabar qayerdan kelgan</span>
+            <select class="input" id="lead-source"><option value="instagram">Instagram</option><option value="telegram">Telegram</option></select></label>
+          <p class="hint" id="quota"></p>
+          <p class="hint">Bepul Gemini kalitida suhbatlarni Google o'z mahsulotini yaxshilash uchun ishlatadi: haqiqiy mijoz ismi va raqamini aytmang.</p>
+        </section>
+        <section class="card vo-box" aria-live="polite">
+          <h2 class="h2">Qidiruv natijasi</h2>
+          <div id="found"><p class="muted small">Agent paket qidirsa, shu yerda ko'rinadi. Aytgan narxini shu bilan solishtiring.</p></div>
+        </section>
+        <section class="card vo-box">
+          <h2 class="h2">Yozilgan leadlar</h2>
+          <div id="leads"></div>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <noscript>Bu sahifa uchun JavaScript yoqilgan bo'lishi kerak.</noscript>
+  <script src="js/voice-live.js?v=20261224a"></script>
+  <script src="js/voice.js?v=20261224a"></script>
+</body>
+</html>

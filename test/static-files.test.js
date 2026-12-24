@@ -23,7 +23,7 @@ test('static: only site pages and css/js/images assets are public', () => {
 
 test('static: every asset referenced by the site pages is allowed', () => {
   const root = path.join(__dirname, '..');
-  for (const page of ['index.html', 'kabinet.html', 'landing.html', 'admin.html', 'owner.html']) {
+  for (const page of ['index.html', 'kabinet.html', 'landing.html', 'admin.html', 'owner.html', 'voice.html']) {
     const html = fs.readFileSync(path.join(root, page), 'utf8');
     const refs = [...html.matchAll(/(?:href|src)="([^"#:]+?)(?:\?[^"]*)?"/g)].map(m => m[1])
       .filter(r => /\.(css|js|png|jpe?g|svg|webp|ico)$/i.test(r));
