@@ -5,7 +5,7 @@ paketlarni topib taklif qiladi va natijani menejer uchun yozib qo'yadi. Ssenariy
 
 | Fayl | Vazifasi |
 |---|---|
-| `agent.js` | Agentning ko'rsatmasi, funksiyalari (`search_packages`, `save_lead`, `end_call`), modellar va ovozlar |
+| `agent.js` | Agentning ko'rsatmasi, funksiyalari (`search_packages`, `save_lead`, `end_call`), modellar va ovozlar; telefon uchun varianti ham shu yerda |
 | `packages.js` | Jonli qidiruv -> mijozga aytiladigan 4 tagacha variant (faqat mijoz narxi; netto va operator agentga berilmaydi) |
 | `index.js` | API: bir martalik kalit, qidiruv, lead |
 | `../../js/voice-live.js` | Gemini Live protokoli — brauzerda ham, Node'da ham ishlaydi |
@@ -25,30 +25,12 @@ paketlarni topib taklif qiladi va natijani menejer uchun yozib qo'yadi. Ssenariy
 Nginx'ni o'zgartirish shart emas: ovoz brauzerdan Google'ga to'g'ridan-to'g'ri ketadi, sahifa API'si esa ochiq turgan `/api/admin/` ichida.
 Bepul kalitda suhbatlar Google'ga o'z mahsulotini yaxshilash uchun boradi — haqiqiy mijozlardan oldin AI Studio'da pullik tarifga o'ting.
 
-## Telefon ulash (hali qilinmagan)
+## Telefon ulash: AVA
 
-Kerak bo'ladi: SIM kartali GSM shlyuz yoki +998 SIP raqam; serverda SIP qabul qiladigan dastur (LiveKit SIP: `livekit-server`, `livekit-sip`,
-Redis va ochiq UDP portlar); u bilan shu API orasida kichik ko'prik. Ko'prik shu serverda ishlaydi va `VOICE_AGENT_TOKEN` bilan
-`http://127.0.0.1:3000/api/voice/` ga murojaat qiladi (nginx bu yo'lga tashqaridan POST'ni o'tkazmaydi). Gemini kaliti unga kerak emas.
+Telefon qismi uchun tayyor ochiq dastur — AVA (Asterisk). Uning sozlamasi va o'rnatish yo'riqnomasi: [`deploy/ava/README.md`](../../deploy/ava/README.md).
+AVA Gemini bilan o'zi gaplashadi, bu API'dan esa ko'rsatma (`call`), paket (`search`) va lead yozishni (`lead`) oladi, `VOICE_AGENT_TOKEN` bilan.
 
-```js
-const { VoiceLive } = require('../../js/voice-live.js');
-const post = (path, body) => fetch('http://127.0.0.1:3000/api/voice/' + path, { method: 'POST',
-  headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + process.env.VOICE_AGENT_TOKEN }, body: JSON.stringify(body) }).then(r => r.json());
-
-async function talk(leadId, phone) {              // phone — SIP tomoni: 8 kHz PCM16 beradi, 24 kHz PCM16 oladi
-  const s = await post('session', { leadId });    // { error: 'do_not_call' } — bu raqamga qo'ng'iroq qilinmaydi
-  if (s.error) return s;
-  const live = new VoiceLive({ url: s.url, setup: s.setup,
-    onAudio: pcm => phone.play(pcm), onInterrupted: () => phone.clear(), onEndCall: () => phone.hangUpWhenPlayed(), onClose: () => phone.hangUp(),
-    onTool: (name, args) => post(name === 'search_packages' ? 'search' : 'lead', { callId: s.callId, args }).then(r => r.result) });
-  live.connect();
-  phone.onAudio(pcm => live.sendAudio(pcm, 8000));
-  phone.onHangUp(() => live.close());
-}
-```
-
-Bitta suhbat ko'pi bilan 10 daqiqa. Uzunroq kerak bo'lsa, `sessionResumption` qo'shiladi.
+Bitta suhbat ko'pi bilan 10 daqiqa (Gemini ulanishi). Brauzerdagi sinov ham shu chegarada to'xtaydi.
 
 ## Lead qabul qilish (hali ulanmagan)
 

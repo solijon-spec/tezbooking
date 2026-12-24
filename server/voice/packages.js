@@ -19,6 +19,8 @@ const MEAL_CODES = Object.keys(MEALS);
 const hhmm = (m) => String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
 const int = (v, min, max, fallback) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= min && n <= max ? n : fallback; };
 const text = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+// Yoshlar massiv yoki matn bo'lib keladi: telefon dasturi (AVA) massiv yubora olmaydi, "5,9" yuboradi. Raqamsiz matn — xato
+const ages = (v) => (Array.isArray(v) ? v : !String(v || '').trim() ? [] : String(v).match(/\d+/g) || [NaN]);
 
 // Modelning argumentlari -> tekshirilgan mezon. Xato bo'lsa { error, ask } — model shuni mijozdan so'raydi.
 function cleanArgs(args) {
@@ -29,7 +31,7 @@ function cleanArgs(args) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { error: 'no_date', ask: "Jo'nash sanasini aniqlashtir (kun va oy)." };
   const adults = int(a.adults, 1, 8, null);
   if (!adults) return { error: 'no_adults', ask: 'Nechta katta odam borishini so\'ra (8 tagacha).' };
-  const childAges = (Array.isArray(a.children_ages) ? a.children_ages : []).map(x => int(x, 0, 17, null));
+  const childAges = ages(a.children_ages).map(x => int(x, 0, 17, null));
   if (childAges.length > 4 || childAges.includes(null)) return { error: 'bad_children', ask: "Bolalar yoshini aniqlashtir (0–17, 4 tagacha bola)." };
   const nights = int(a.nights, 1, 30, null);
   if (!nights) return { error: 'no_nights', ask: 'Necha kecha qolishini so\'ra.' };

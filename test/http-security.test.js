@@ -174,6 +174,19 @@ test('http: internal files, secrets and permissions over the real server', async
     assert.equal((await worker('x'.repeat(40))).status, 401);
     assert.equal((await worker(FAKE.VOICE_AGENT_TOKEN)).status, 201);
     assert.match((await get(s.admin + '/api/admin/voice/leads', cookie)).text, /Dubayga 2 kishi/);
+
+    // Telefon dasturi (AVA) forma yuboradi; admin yo'lida forma qabul qilinmaydi (boshqa saytdagi forma sessiyadan foydalanmasin)
+    const form = (url, headers) => fetch(url, { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/x-www-form-urlencoded' }, headers), body: 'call_id=1.2&caller_number=%2B998901234567&campaign_id=' });
+    assert.equal((await form(s.base + '/api/voice/call', { Authorization: 'Bearer ' + 'x'.repeat(40) })).status, 401);
+    const opened = await form(s.base + '/api/voice/call', { Authorization: 'Bearer ' + FAKE.VOICE_AGENT_TOKEN });
+    assert.equal(opened.status, 200);
+    const openedText = await opened.text();
+    assert.match(JSON.parse(openedText).instructions, /hangup_call/);
+    noSecrets(openedText, 'ava call');
+    assert.equal((await form(s.admin + '/api/admin/voice/call', { Cookie: cookie })).status, 400);
+    const csv = await get(s.admin + '/api/admin/voice/leads?format=csv', cookie);
+    assert.match(csv.text, /^name,phone_number,agent/);
+    assert.equal((await get(s.admin + '/api/admin/voice/leads?format=csv')).status, 401);
   });
 
   await t.test('owner API is closed without its own session', async () => {
