@@ -10,6 +10,8 @@
 .vo-start.is-on { background: #B3261E; box-shadow: none; }
 .vo-state { display: flex; flex-direction: column; flex: 1 1 200px; }
 .vo-level { width: 120px; height: 12px; }
+.vo-quality { margin: 0; }
+.vo-quality:empty { display: none; }
 .vo-error { margin: 0; padding: 12px 14px; border-radius: 10px; background: #FDECEA; color: #8C1D18; font-weight: 600; }
 .vo-talk { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; flex: 1 1 auto; }
 .vo-talk li { max-width: 78%; padding: 10px 14px; border-radius: 14px; background: var(--bg); overflow-wrap: anywhere; }

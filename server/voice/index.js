@@ -24,7 +24,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const { buildSetup, instructions, greeting, MODELS, VOICES } = require('./agent');
+const { buildSetup, instructions, greeting, MODELS, VOICES, VOICE_NOTES } = require('./agent');
 const { searchPackages } = require('./packages');
 const { parseNaturalLanguage } = require('../../js/agent-parser.js');
 
@@ -229,7 +229,7 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
   }
 
   function config() {
-    return { ready: !!key(), models, voices: VOICES, callsLeft: Math.max(0, dailyMax - today().n), dailyMax, worker: workerOn,
+    return { ready: !!key(), models, voices: VOICES, voiceNotes: VOICE_NOTES, callsLeft: Math.max(0, dailyMax - today().n), dailyMax, worker: workerOn,
       agencies: activeAgencies().map(a => ({ id: a.id, name: a.name, markup: a.markup })), defaultAgency: (agencyFor() || {}).id || null };
   }
 

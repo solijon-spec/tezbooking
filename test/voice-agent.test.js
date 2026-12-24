@@ -8,8 +8,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { createAccounts } = require('../server/accounts');
 const { createVoiceApi } = require('../server/voice');
-const { cleanArgs, toOptions } = require('../server/voice/packages');
-const { TOOLS } = require('../server/voice/agent');
+const { cleanArgs, toOptions, inWords, dayInWords } = require('../server/voice/packages');
+const { TOOLS, VOICES } = require('../server/voice/agent');
 const { createLive } = require('../server/live');
 
 const NOW = Date.parse('2026-12-24T10:00:00Z');
@@ -120,6 +120,22 @@ test('voice search: missing details become a question for the client, not a sear
   assert.equal((await ask(Object.assign({}, ASK, { date: '2026-01-10' }))).error, 'bad_query');
   assert.equal((await ask(Object.assign({}, ASK, { children_ages: [30] }))).error, 'bad_children');
   assert.equal(searches.length, 0);
+});
+
+test('voice: prices and dates reach the model in Uzbek words, so it does not stumble over digits', () => {
+  assert.deepEqual([7, 10, 48, 100, 1100, 1985, 2000, 12340].map(inWords), ['yetti', "o'n", 'qirq sakkiz', 'bir yuz', 'bir ming bir yuz', "bir ming to'qqiz yuz sakson besh", 'ikki ming', "o'n ikki ming uch yuz qirq"]);
+  assert.deepEqual(['2027-01-10', '2027-02-02', '2027-03-20', '2027-12-31', '', null].map(dayInWords), ["o'ninchi yanvar", 'ikkinchi fevral', 'yigirmanchi mart', "o'ttiz birinchi dekabr", null, null]);
+  const { packages: [p] } = toOptions({ offers: [offer()], operators: [ok('kompas')] }, cleanArgs(ASK).criteria, { markup: 10, nextId: () => 'p1' }).result;
+  assert.deepEqual([p.say_price, p.say_departure], ['bir ming bir yuz dollar', "o'ninchi yanvar"]);
+});
+
+test('voice: noise or echo is less likely to cut the agent off; every offered voice has a description', async t => {
+  const { call } = setup(t);
+  const { setup: s } = (await call('admin', 'POST', 'session', {})).body;
+  assert.equal(s.realtimeInputConfig.automaticActivityDetection.startOfSpeechSensitivity, 'START_SENSITIVITY_LOW');
+  const c = (await call('admin', 'GET', 'config')).body;
+  assert.deepEqual(c.voices, VOICES);
+  assert.ok(c.voices.every(v => c.voiceNotes[v]) && c.voices[0] === 'Aoede');
 });
 
 test('voice options: silent operators are told honestly; other days, sold-out rows and over-budget packages are not passed off', () => {

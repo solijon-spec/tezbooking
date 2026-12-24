@@ -16,6 +16,20 @@ const { countryCode } = require('../../js/agent-parser.js');
 const MAX_OPTIONS = 4;
 const MEALS = { RO: 'ovqatsiz', BB: 'nonushta', HB: 'nonushta va kechki ovqat', FB: 'uch mahal ovqat', AI: "hammasi ichida (all inclusive)", UAI: 'ultra all inclusive' };
 const MEAL_CODES = Object.keys(MEALS);
+// Raqam va sana so'z bilan: model raqamni o'zi o'qiganda o'zbekchada adashishi va duduqlanishi mumkin
+const ONES = ['', 'bir', 'ikki', 'uch', "to'rt", 'besh', 'olti', 'yetti', 'sakkiz', "to'qqiz"];
+const TENS = ['', "o'n", 'yigirma', "o'ttiz", 'qirq', 'ellik', 'oltmish', 'yetmish', 'sakson', "to'qson"];
+const MONTHS = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
+function inWords(n) {
+  if (n >= 1000) return [inWords(Math.floor(n / 1000)), 'ming', inWords(n % 1000)].filter(Boolean).join(' ');
+  return [n >= 100 && ONES[Math.floor(n / 100)] + ' yuz', TENS[Math.floor(n / 10) % 10], ONES[n % 10]].filter(Boolean).join(' ');
+}
+function dayInWords(date) {
+  const [, m, d] = String(date || '').match(/^\d{4}-(\d{2})-(\d{2})/) || [];
+  if (!MONTHS[m - 1]) return null;
+  const w = inWords(Number(d));
+  return w + (/[aeiou]$/.test(w) ? 'nchi ' : 'inchi ') + MONTHS[m - 1];
+}
 const hhmm = (m) => String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
 const int = (v, min, max, fallback) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= min && n <= max ? n : fallback; };
 const text = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
@@ -109,7 +123,7 @@ function toOptions(data, c, { markup, rate = 0, nextId }) {
       departure: c.kind === 'hotels' ? null : [o.depDate || o.checkIn, typeof o.dep === 'number' ? hhmm(o.dep) : 'vaqti bronda aniqlanadi'].filter(Boolean).join(' '),
       check_in: o.checkIn || null, nights: split ? split.total + ' kecha (mehmonxonada ' + split.hotel + ')' : (o.nights || c.nights) + ' kecha',
       meal: MEALS[o.meal] || o.mealRaw || 'nomaʼlum', room: o.room || null,
-      price_total_usd: o.client, price_for: c.adults + ' katta' + (c.childAges.length ? ' + ' + c.childAges.length + ' bola' : '') + ', hammasi uchun jami',
+      price_total_usd: o.client, say_price: inWords(Math.round(o.client)) + ' dollar', say_departure: dayInWords(o.depDate || o.checkIn), price_for: c.adults + ' katta' + (c.childAges.length ? ' + ' + c.childAges.length + ' bola' : '') + ', hammasi uchun jami',
       seats: o.sure ? 'joy bor' : "so'rov bo'yicha: joyni operator tasdiqlaydi",
       flight: c.kind === 'hotels' ? (o.withFlight ? 'narxga aviachipta ham kirgan' : 'narx faqat mehmonxona uchun') : 'narxga aviachipta kirgan'
     };
@@ -141,4 +155,4 @@ async function searchPackages({ live, agencyContext, args, markup, rate, nextId,
   return Object.assign(toOptions(data, criteria, { markup, rate, nextId }), { criteria });
 }
 
-module.exports = { searchPackages, toOptions, cleanArgs, MEAL_CODES, MAX_OPTIONS };
+module.exports = { inWords, dayInWords, searchPackages, toOptions, cleanArgs, MEAL_CODES, MAX_OPTIONS };

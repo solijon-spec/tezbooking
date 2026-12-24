@@ -38,6 +38,18 @@ test('voice live: setup goes first, audio only after setupComplete, binary frame
   assert.deepEqual([...events[1][1]], [7, 8]);
 });
 
+test('voice live: the player is told when the whole reply has arrived, so a short reply is not held back', () => {
+  let ends = 0;
+  const { recv } = connect({ onAudioEnd: () => ends++ });
+  recv({ setupComplete: {} });
+  recv({ serverContent: { generationComplete: true } });
+  assert.equal(ends, 1);
+  recv({ serverContent: { interrupted: true } });
+  assert.equal(ends, 1);
+  recv({ serverContent: { turnComplete: true } });
+  assert.equal(ends, 2);
+});
+
 test('voice live: tool result returns with the call id; a cancelled call is not answered; a failed search never yields packages', async () => {
   let release;
   const { sent, recv } = connect({ onTool: (name, args) => {

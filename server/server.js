@@ -522,7 +522,7 @@ function sameOrigin(origin, req) {
 }
 const guardOpts = { checkOrigin: true, allowedOrigin: sameOrigin };
 
-const ADMIN_FILES = /^\/(css\/(styles|admin|voice)\.css|js\/(admin|voice|voice-live|voice-mic|data|demo-seed|demo-api|theme|agent-parser)\.js|images\/[\w.-]+\.(png|jpg|svg))$/;
+const ADMIN_FILES = /^\/(css\/(styles|admin|voice)\.css|js\/(admin|voice|voice-live|voice-mic|voice-out|data|demo-seed|demo-api|theme|agent-parser)\.js|images\/[\w.-]+\.(png|jpg|svg))$/;
 const adminServer = ADMIN_SEPARATE && http.createServer((req, res) => {
   if (shield.guard(req, res, clientIp(req), guardOpts)) return;
   shield.headers(res, 'admin');

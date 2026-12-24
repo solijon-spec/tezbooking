@@ -3,7 +3,7 @@
  * Mikrofon/karnay yoki telefon haqida hech narsa bilmaydi: ovoz PCM16 bo'lib kiradi va chiqadi. Shuning uchun telefon ko'prigi ham
  * aynan shu klassdan foydalanadi (server/voice/README.md).
  *
- *   const live = new VoiceLive({ url, setup, onReady, onAudio(Int16Array 24 kHz), onInterrupted(), onText({ who, text }), onTurnEnd(),
+ *   const live = new VoiceLive({ url, setup, onReady, onAudio(Int16Array 24 kHz), onAudioEnd(), onInterrupted(), onText({ who, text }), onTurnEnd(),
  *                                onTool(name, args) -> Promise<natija>, onEndCall(), onClose({ code, reason }) });
  *   live.connect();  live.sendAudio(int16, 16000);  live.sendText('...');  live.close();
  */
@@ -88,6 +88,7 @@
         });
         if (c.inputTranscription && c.inputTranscription.text) this.fire('onText', { who: 'client', text: c.inputTranscription.text });
         if (c.outputTranscription && c.outputTranscription.text) this.fire('onText', { who: 'agent', text: c.outputTranscription.text });
+        if (c.generationComplete || c.turnComplete) this.fire('onAudioEnd');       // gapning ovozi to'liq keldi
         if (c.turnComplete || c.interrupted) { this.spoke = false; this.fire('onTurnEnd'); }
       }
       if (msg.toolCall) (msg.toolCall.functionCalls || []).forEach(f => this.runTool(f));
