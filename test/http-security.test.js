@@ -16,6 +16,8 @@ const FAKE = {
   ANTHROPIC_API_KEY: 'sk-ant-api03-FAKEFAKEFAKE-test-only-0000000000',
   AGENT_LLM_API_KEY: 'sk-ant-api03-FAKEAGENT-test-only-111111111',
   ADMIN_PASSWORD: 'Fake-Admin-Pass-2026-test',
+  GEMINI_API_KEY: 'fake-gemini-key-test-only-222222',
+  VOICE_AGENT_TOKEN: 'fake-voice-worker-token-0123456789abcdef',
   OPERATOR_KOMPAS_LOGIN: 'fake-kompas-login-zz',
   OPERATOR_KOMPAS_PASSWORD: 'Fake-Kompas-Pw-zz-987',
   OPERATOR_SECRET_KEY_DECOY: 'decoy-operator-secret-0f0f0f0f0f'
@@ -144,6 +146,34 @@ test('http: internal files, secrets and permissions over the real server', async
     noSecrets(list.text, 'admin agencies');
     assert.ok(!/pass_hash|"secret"/.test(list.text), 'parol xeshi yoki shifrlangan parol javobda yo\'q');
     noSecrets((await get(s.admin + '/api/admin/operators', ok.cookie)).text, 'admin operators');
+  });
+
+  await t.test('voice agent: page and API open only next to the owner panel; microphone and Google only on that page', async () => {
+    assert.equal((await get(s.base + '/voice')).status, 404, 'admin alohida portda — sayt portida yopiq');
+    const page = await fetch(s.admin + '/voice');
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('permissions-policy'), /microphone=\(self\)/);
+    assert.match(page.headers.get('content-security-policy'), /connect-src 'self' wss:\/\/generativelanguage\.googleapis\.com;/);
+    noSecrets(await page.text(), 'voice');
+    const panel = await fetch(s.admin + '/');
+    assert.match(panel.headers.get('permissions-policy'), /microphone=\(\)/);
+    assert.ok(!panel.headers.get('content-security-policy').includes('generativelanguage'));
+    for (const f of ['/js/voice.js', '/js/voice-live.js', '/js/voice-mic.js', '/css/voice.css']) assert.equal((await get(s.admin + f)).status, 200, f);
+
+    assert.equal((await get(s.admin + '/api/admin/voice/config')).status, 401);
+    assert.equal((await get(s.admin + '/api/admin/voice/config', agencyCookie)).status, 401, 'firma cookie bilan ham');
+    assert.equal((await get(s.base + '/api/admin/voice/config')).status, 404, 'sayt portida yopiq');
+    const { cookie } = await post(s.admin + '/api/admin/login', { password: FAKE.ADMIN_PASSWORD });
+    const cfg = await get(s.admin + '/api/admin/voice/config', cookie);
+    assert.equal(cfg.status, 200, cfg.text);
+    assert.equal(JSON.parse(cfg.text).ready, true);
+    noSecrets(cfg.text, 'voice config');
+
+    const worker = (token) => fetch(s.base + '/api/voice/lead', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ source: 'telegram', text: 'Salom, Dubayga 2 kishi' }) });
+    assert.equal((await worker('x'.repeat(40))).status, 401);
+    assert.equal((await worker(FAKE.VOICE_AGENT_TOKEN)).status, 201);
+    assert.match((await get(s.admin + '/api/admin/voice/leads', cookie)).text, /Dubayga 2 kishi/);
   });
 
   await t.test('owner API is closed without its own session', async () => {

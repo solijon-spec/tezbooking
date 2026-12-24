@@ -229,6 +229,7 @@
     <span class="tbx-live" id="live"><i></i><span>Ulanmoqda…</span></span>
     <div class="tbx-top-right">
       <button type="button" class="theme-btn" id="theme-btn"></button>
+      <a class="btn btn-ghost btn-sm" href="/voice">Ovozli agent</a>
       <a class="btn btn-ghost btn-sm" href="${esc(siteUrl)}" target="_blank" rel="noopener">Saytga o'tish</a>
       <button type="button" class="btn btn-ghost btn-sm" id="logout">Chiqish</button>
     </div>

@@ -1,0 +1,37 @@
+/* TezBooking — ovozli agent sinovi (voice.html). Ranglar, tugmalar va kartalar css/styles.css dan. */
+.vo-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; padding-bottom: 12px; }
+.vo-main { padding-top: 24px; padding-bottom: 48px; }
+.vo-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 20px; align-items: start; }
+.vo-grid[hidden] { display: none; }
+.vo-gate { max-width: 560px; padding: 24px; }
+.vo-call { padding: 20px; display: flex; flex-direction: column; gap: 16px; min-height: 60vh; }
+.vo-line { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.vo-start { min-height: 52px; padding: 0 22px; font-size: 16px; }
+.vo-start.is-on { background: #B3261E; box-shadow: none; }
+.vo-state { display: flex; flex-direction: column; flex: 1 1 200px; }
+.vo-level { width: 120px; height: 12px; }
+.vo-error { margin: 0; padding: 12px 14px; border-radius: 10px; background: #FDECEA; color: #8C1D18; font-weight: 600; }
+.vo-talk { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; flex: 1 1 auto; }
+.vo-talk li { max-width: 78%; padding: 10px 14px; border-radius: 14px; background: var(--bg); overflow-wrap: anywhere; }
+.vo-talk li.client { align-self: flex-end; background: var(--navy); color: #fff; }
+.vo-talk li.note { align-self: center; max-width: 100%; background: none; padding: 0; color: var(--muted); font-size: 13px; }
+.vo-talk .vo-flag { display: block; margin-top: 6px; font-size: 13px; font-weight: 700; color: #8C1D18; }
+.vo-type { display: flex; gap: 8px; }
+.vo-type[hidden] { display: none; }
+.vo-side { display: flex; flex-direction: column; gap: 16px; }
+.vo-box { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.vo-box p { margin: 0; }
+.vo-box .field { flex: none; }
+.vo-lead { height: auto; padding: 10px 12px; resize: vertical; font-family: inherit; }
+.vo-list { list-style: none; margin: 0; padding: 0; }
+.vo-list li { padding: 10px 0; border-top: 1px solid var(--line); }
+.vo-list li:first-child { border-top: 0; padding-top: 0; }
+.vo-list b { font-variant-numeric: tabular-nums; }
+[data-theme="dark"] .vo-error { background: #3A1614; color: #FFB4AB; }
+[data-theme="dark"] .vo-talk .vo-flag { color: #FFB4AB; }
+[data-theme="dark"] .vo-talk li.client { background: #1D4FA8; }
+@media (max-width: 900px) {
+  .vo-grid { grid-template-columns: minmax(0, 1fr); }
+  .vo-call { min-height: 0; }
+  .vo-talk li { max-width: 92%; }
+}
