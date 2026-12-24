@@ -1,0 +1,235 @@
+# TezBooking ovozli agenti uchun AVA v8.0.3 sozlamasi: config/ai-agent.local.yaml ga ko'chiriladi (yo'riqnoma: deploy/ava/README.md).
+# Kalit va token bu yerda yo'q: ular AVA'ning .env faylidan olinadi (GOOGLE_API_KEY, TEZBOOKING_URL, TEZBOOKING_VOICE_TOKEN).
+# Suhbat ko'rsatmasi ham bu yerda emas: uni har qo'ng'iroqda TezBooking beradi (server/voice/agent.js).
+# JSON ko'rinishidagi YAML: test/voice-ava.test.js uni agent funksiyalari bilan solishtiradi.
+{
+  "default_provider": "google_live",
+  "providers": {
+    "google_live": {
+      "enabled": true,
+      "llm_model": "gemini-3.8-live",
+      "tts_voice_name": "Aoede",
+      "llm_temperature": 1,
+      "llm_top_p": 0.95,
+      "llm_top_k": 40,
+      "greeting": "Assalomu alaykum!"
+    }
+  },
+  "tools": {
+    "hangup_call": {
+      "enabled": true,
+      "farewell_message": "Rahmat, sog' bo'ling!"
+    },
+    "tezbooking_call": {
+      "kind": "generic_http_lookup",
+      "phase": "pre_call",
+      "enabled": true,
+      "timeout_ms": 4000,
+      "url": "${TEZBOOKING_URL}/api/voice/call",
+      "method": "POST",
+      "headers": {
+        "Authorization": "Bearer ${TEZBOOKING_VOICE_TOKEN}",
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body_template": "call_id={call_id}&caller_number={caller_number}&campaign_id={campaign_id}",
+      "output_variables": {
+        "tb_instructions": "instructions",
+        "tb_greeting": "greeting"
+      },
+      "response_body_max_chars": 0
+    }
+  },
+  "in_call_tools": {
+    "search_packages": {
+      "kind": "in_call_http_lookup",
+      "enabled": true,
+      "description": "Searches live prices of tour operators in TezBooking and returns up to 4 real packages with the final client price. Answers within five seconds; if the status is still_searching, call it again a little later with exactly the same details. Call it as soon as country, date, nights and adults are known, and again whenever the client changes anything.",
+      "timeout_ms": 12000,
+      "url": "${TEZBOOKING_URL}/api/voice/search",
+      "method": "POST",
+      "headers": {
+        "Authorization": "Bearer ${TEZBOOKING_VOICE_TOKEN}",
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body_template": "call_id={call_id}&caller_number={caller_number}&kind={kind}&country={country}&city={city}&date={date}&date_to={date_to}&nights={nights}&adults={adults}&children_ages={children_ages}&budget_usd={budget_usd}&hotel={hotel}&min_stars={min_stars}&meal={meal}",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "\"tour\" = flight + hotel package (default). \"hotel\" = the client only needs a hotel.",
+          "required": false,
+          "enum": [
+            "tour",
+            "hotel"
+          ]
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "Country code: tr=Turkiya, ge=Gruziya, az=Ozarbayjon, ae=BAA (Dubay), eg=Misr, my=Malayziya, th=Tailand, vn=Vyetnam, id=Indoneziya (Bali), lk=Shri-Lanka, mv=Maldiv orollari",
+          "required": true,
+          "enum": [
+            "tr",
+            "ge",
+            "az",
+            "ae",
+            "eg",
+            "my",
+            "th",
+            "vn",
+            "id",
+            "lk",
+            "mv"
+          ]
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Resort or city in Latin letters, only if the client named one, e.g. \"Antalya\", \"Dubai\", \"Phuket\"",
+          "required": false
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Departure date (hotel: check-in date), YYYY-MM-DD",
+          "required": true
+        },
+        {
+          "name": "date_to",
+          "type": "string",
+          "description": "Last acceptable departure date, YYYY-MM-DD, only if the client is flexible; at most 13 days after date",
+          "required": false
+        },
+        {
+          "name": "nights",
+          "type": "integer",
+          "description": "Number of nights, 1-30",
+          "required": true
+        },
+        {
+          "name": "adults",
+          "type": "integer",
+          "description": "Number of adults, 1-8",
+          "required": true
+        },
+        {
+          "name": "children_ages",
+          "type": "string",
+          "description": "Ages of all children, separated by commas, e.g. '5,9'; a baby under one year is 0. Leave out if there are no children",
+          "required": false
+        },
+        {
+          "name": "budget_usd",
+          "type": "integer",
+          "description": "Total budget of the whole party in US dollars, only if the client gave one. Convert from soum yourself using the given rate.",
+          "required": false
+        },
+        {
+          "name": "hotel",
+          "type": "string",
+          "description": "Hotel name, only if the client asked for a particular hotel",
+          "required": false
+        },
+        {
+          "name": "min_stars",
+          "type": "integer",
+          "description": "Minimum hotel stars 1-5, only if the client asked",
+          "required": false
+        },
+        {
+          "name": "meal",
+          "type": "string",
+          "description": "Meal plan, only if the client asked",
+          "required": false,
+          "enum": [
+            "RO",
+            "BB",
+            "HB",
+            "FB",
+            "AI",
+            "UAI"
+          ]
+        }
+      ],
+      "return_raw_json": true,
+      "error_message": "The search did not work just now. Name no hotel and no price. Say that a manager will check and call back, and save the lead."
+    },
+    "save_lead": {
+      "kind": "in_call_http_lookup",
+      "enabled": true,
+      "description": "Saves the result of the conversation for the human manager. Call it when the client has chosen a package, wants a manager or a callback, is not interested, or the conversation is ending. Calling it again updates the same record.",
+      "timeout_ms": 8000,
+      "url": "${TEZBOOKING_URL}/api/voice/lead",
+      "method": "POST",
+      "headers": {
+        "Authorization": "Bearer ${TEZBOOKING_VOICE_TOKEN}",
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body_template": "call_id={call_id}&caller_number={caller_number}&summary={summary}&next_step={next_step}&name={name}&phone={phone}&callback={callback}&package_ids={package_ids}",
+      "parameters": [
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "2-4 sentences in Uzbek: what the client wants, what was offered, how they reacted, what the manager must do",
+          "required": true
+        },
+        {
+          "name": "next_step",
+          "type": "string",
+          "description": "What happens next",
+          "required": true,
+          "enum": [
+            "manager_call",
+            "send_offer",
+            "call_later",
+            "not_interested",
+            "do_not_call"
+          ]
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Client name, if they said it",
+          "required": false
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Phone number, only if the client dictated one",
+          "required": false
+        },
+        {
+          "name": "callback",
+          "type": "string",
+          "description": "When to call back, in the client's words, if they said it",
+          "required": false
+        },
+        {
+          "name": "package_ids",
+          "type": "string",
+          "description": "ids of the packages the client liked, separated by commas, e.g. 'p1,p3'",
+          "required": false
+        }
+      ],
+      "return_raw_json": true,
+      "error_message": "The record was not saved. Do not say that it was; try once more before the call ends."
+    }
+  },
+  "contexts": {
+    "tezbooking": {
+      "provider": "google_live",
+      "greeting": "{tb_greeting}",
+      "prompt": "{tb_instructions}\n\nIf nothing is written above this line, the agency's system cannot be reached. Then speak Uzbek, apologise in one sentence, say that a manager will call back, and call hangup_call. Never name a hotel or a price that search_packages has not returned.",
+      "tools": [
+        "hangup_call"
+      ],
+      "pre_call_tools": [
+        "tezbooking_call"
+      ],
+      "in_call_http_tools": [
+        "search_packages",
+        "save_lead"
+      ]
+    }
+  }
+}

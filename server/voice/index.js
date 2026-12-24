@@ -13,12 +13,18 @@
  *   POST search    { callId, args }   search_packages funksiyasi  -> { result, prices, operators }
  *   POST lead      { callId, args }   save_lead funksiyasi        -> { result }
  *                  { source, name?, phone?, contact?, text }      tashqaridan yangi lead -> { id, parsed, missing }
- *   GET  leads     ?status=new        oxirgi leadlar
+ *   GET  leads     ?status=new        oxirgi leadlar; &format=csv — telefon dasturiga yuklanadigan qo'ng'iroq ro'yxati
+ *
+ * AVA (Asterisk telefon dasturi, deploy/ava) — faqat /api/voice/*, so'rovlari oddiy forma (application/x-www-form-urlencoded):
+ *   POST call      call_id, phone, campaign_id              -> { instructions, greeting }   suhbat boshida, 1 marta
+ *   POST search    call_id, phone + search_packages maydonlari  -> { result }
+ *   POST lead      call_id, phone + save_lead maydonlari        -> { result }
+ *   U Gemini bilan o'zi gaplashadi, shuning uchun bu yerdan Google kaliti so'ramaydi.
  */
 'use strict';
 
 const crypto = require('crypto');
-const { buildSetup, MODELS, VOICES } = require('./agent');
+const { buildSetup, instructions, greeting, MODELS, VOICES } = require('./agent');
 const { searchPackages } = require('./packages');
 const { parseNaturalLanguage } = require('../../js/agent-parser.js');
 
@@ -27,9 +33,22 @@ const SOURCES = ['telegram', 'instagram', 'site', 'phone'];
 const STATUSES = ['manager_call', 'send_offer', 'call_later', 'not_interested', 'do_not_call'];
 const MAX_CALL_MS = 10 * 60000;          // 3.8 Live ulanishi taxminan 10 daqiqa yashaydi; undan uzun suhbat kerak bo'lsa — sessionResumption
 const MAX_SEARCHES = 25;                 // bitta qo'ng'iroqda (operator saytlariga ortiqcha so'rov ketmasin)
+const PHONE_WAIT_MS = 5000;              // AVA qidiruv javobini kutayotganda agent jim turadi: qisqa kutib, qolganini qayta so'rashda beramiz
 const text = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const phoneOf = (v) => { const d = String(v || '').replace(/[^\d+]/g, '').slice(0, 20); return d.replace(/\D/g, '').length >= 7 ? d : ''; };
 const digits = (v) => String(v || '').replace(/\D/g, '');
+const last9 = (v) => digits(v).slice(-9);
+// "90 123 45 67" -> "+998901234567"
+const dialable = (v) => { const d = digits(v); return d.length === 9 ? '+998' + d : d.length >= 11 && d.length <= 15 ? '+' + d : ''; };
+
+// AVA formasi: mijoz aytmagan maydon "{city}" ko'rinishida (to'ldirilmagan shablon) keladi — u yo'q deb olinadi
+function formBody(raw) {
+  const args = {};
+  new URLSearchParams(raw).forEach((v, k) => { if (v.trim() && !/^(\{[\w.-]+\}|null|none|undefined)$/i.test(v.trim())) args[k] = v; });
+  const { call_id: callId = '', caller_number: caller = '', campaign_id: campaign = '', ...rest } = args;
+  if (rest.package_ids) rest.package_ids = rest.package_ids.split(/[\s,;]+/);
+  return { callId, caller, campaign, args: rest };
+}
 
 function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate = () => 0, adminAuthed, shield = null, clientIp = () => '',
   sendJson, readBody, env = process.env, fetchImpl = globalThis.fetch, now = Date.now, log = console }) {
@@ -54,6 +73,7 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
     blocked: db.raw.prepare("SELECT phone FROM voice_leads WHERE status = 'do_not_call' AND phone <> ''"),
     insert: db.raw.prepare(`INSERT INTO voice_leads (id, agency_id, source, name, phone, contact, text, created_at, updated_at)
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    withPhone: db.raw.prepare("SELECT * FROM voice_leads WHERE phone <> '' ORDER BY status = 'new' DESC, created_at DESC"),
     save: db.raw.prepare(`UPDATE voice_leads SET agency_id = ?, status = ?, name = COALESCE(NULLIF(?, ''), name), phone = COALESCE(NULLIF(?, ''), phone),
                           summary = ?, callback = ?, request = ?, offers = ?, updated_at = ? WHERE id = ?`)
   };
@@ -62,7 +82,7 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
     summary: r.summary, callback: r.callback, request: parse(r.request), offers: parse(r.offers) || [], createdAt: r.created_at, updatedAt: r.updated_at });
   const newLead = (l) => { const id = crypto.randomUUID(); q.insert.run(id, l.agencyId || null, l.source, l.name || '', l.phone || '', l.contact || '', l.text || '', now(), now()); return id; };
   // Oxirgi 9 raqam bo'yicha: "+998 90 123 45 67" va "901234567" — bitta odam
-  const isBlocked = (phone) => { const p = digits(phone).slice(-9); return p.length === 9 && q.blocked.all().some(r => digits(r.phone).slice(-9) === p); };
+  const isBlocked = (phone) => { const p = last9(phone); return p.length === 9 && q.blocked.all().some(r => last9(r.phone) === p); };
 
   const activeAgencies = () => accounts.listAgencies().filter(a => a.status === 'active');
   function agencyFor(id) {
@@ -118,9 +138,36 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
       setup, model, voice, agency: { id: agency.id, name: agency.name }, maxMs: MAX_CALL_MS }];
   }
 
-  const searchFor = (call, args) => {
+  // AVA suhbatni o'zi boshlaydi: biz unga ko'rsatma beramiz va uning call_id'si bo'yicha qidiruv/leadni shu suhbatga bog'laymiz
+  function openPhoneCall({ callId, caller }, lead) {
+    const agency = agencyFor(lead && lead.agency_id);
+    if (!agency) return null;
+    const call = { at: now(), agencyId: agency.id, leadId: lead ? lead.id : null, source: 'phone', phone: phoneOf(caller), ava: true, offers: new Map(), lastOffer: 0, searches: 0, criteria: null };
+    calls.set('ava:' + callId, call);
+    return { call, agency };
+  }
+  function phoneCall(body) {
+    if (!body.callId) return [400, { error: 'bad_request' }];
+    const outbound = !!body.campaign, p = last9(body.caller);
+    if (outbound && isBlocked(body.caller)) {
+      return [200, { greeting: "Assalomu alaykum! Kechirasiz, raqamingizga adashib qo'ng'iroq qilibmiz. Sog' bo'ling!",
+        instructions: 'This person asked not to be called and was dialled by mistake. After your greeting call hangup_call at once. Offer nothing.' }];
+    }
+    if (today().n >= dailyMax) return [429, { error: 'daily_limit' }];
+    // Kirish qo'ng'irog'ida oldingi xabar o'qilmaydi: raqam boshqa odamda bo'lishi mumkin
+    const row = outbound && p.length === 9 ? q.withPhone.all().find(r => last9(r.phone) === p) : null;
+    const opened = openPhoneCall(body, row);
+    if (!opened) return [400, { error: 'no_agency' }];
+    day.n++;
+    const lead = row && row.text ? { source: row.source, name: row.name, text: row.text } : null;
+    if (lead) warmUp(opened.call, lead.text);
+    const about = { agency: opened.agency, rate: rate(), lead, now: now(), phone: true, outbound };
+    return [200, { greeting: greeting(about), instructions: instructions(about) }];
+  }
+
+  const searchFor = (call, args, waitMs = searchWaitMs) => {
     const agency = accounts.agency(call.agencyId);
-    return searchPackages({ live, agencyContext: agencyContext(call.agencyId), args, markup: accounts.markupOf(agency), rate: rate(), waitMs: searchWaitMs,
+    return searchPackages({ live, agencyContext: agencyContext(call.agencyId), args, markup: accounts.markupOf(agency), rate: rate(), waitMs,
       nextId: () => 'p' + (++call.lastOffer) });
   };
   // Lead matnida hammasi aytilgan bo'lsa — qidiruv oldindan boshlanadi: mijoz go'shakni ko'targuncha natija keshda bo'ladi
@@ -132,15 +179,23 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
   }
 
   async function search(body, call) {
-    if (++call.searches > MAX_SEARCHES) return [200, { result: { status: 'limit', packages: [], note: 'Bu suhbatda qidiruvlar juda ko\'p. Leadni saqla, menejer davom ettiradi.' }, prices: [], operators: [] }];
+    // Telefonda bitta qidiruv bir necha marta so'raladi — u bitta hisoblanadi (operatorga ham qayta so'rov ketmaydi)
+    const asked = JSON.stringify(body.args || {});
+    if (!call.ava || call.asked !== asked) call.searches++;
+    call.asked = asked;
+    if (call.searches > MAX_SEARCHES) return [200, { result: { status: 'limit', packages: [], note: 'Bu suhbatda qidiruvlar juda ko\'p. Leadni saqla, menejer davom ettiradi.' }, prices: [], operators: [] }];
     let r;
-    try { r = await searchFor(call, body.args); }
+    try { r = await searchFor(call, body.args, call.ava ? PHONE_WAIT_MS : searchWaitMs); }
     catch (e) {
       log.error('[voice] qidiruv xatosi:', e.message);
       return [200, { result: { status: 'unavailable', packages: [], note: "Qidiruv hozir ishlamadi. Paket yoki narx aytma: menejer qo'ng'iroq qilishini ayt va leadni saqla." }, prices: [], operators: [] }];
     }
     if (r.criteria) call.criteria = r.criteria;
     r.offers.forEach(o => call.offers.set(o.id, o));
+    if (call.ava && r.operators.some(o => o.status === 'pending')) {
+      if (r.result.status === 'still_searching') r.result.note = "Operatorlar hali javob bermadi. Mijozga ozgina kutishini ayt, unga bitta savol ber va javobidan keyin xuddi shu ma'lumotlar bilan search_packages'ni qayta chaqir. Paket yoki narx aytma.";
+      else r.result.note += " Qidiruv davom etyapti: birozdan keyin xuddi shu ma'lumotlar bilan qayta chaqirsang, to'liqroq ro'yxat keladi.";
+    }
     // prices — suhbat matnida aytilgan narxni tekshirish uchun (js/voice-live.js unknownPrices)
     return [200, { result: r.result, prices: r.offers.map(o => o.client), operators: r.operators }];
   }
@@ -149,7 +204,7 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
     const a = body.args && typeof body.args === 'object' ? body.args : {};
     const summary = text(a.summary, 1500);
     if (!summary || !STATUSES.includes(a.next_step)) return [200, { result: { saved: false, note: 'summary va next_step kerak' } }];
-    if (!call.leadId) call.leadId = newLead({ agencyId: call.agencyId, source: call.source });
+    if (!call.leadId) call.leadId = newLead({ agencyId: call.agencyId, source: call.source, phone: call.phone });
     const liked = (Array.isArray(a.package_ids) ? a.package_ids : []).map(id => call.offers.get(String(id))).filter(Boolean);
     const offers = (liked.length ? liked.map(o => Object.assign({ liked: true }, o)) : [...call.offers.values()].slice(-4));
     q.save.run(call.agencyId, a.next_step, text(a.name, 80), phoneOf(a.phone), summary, text(a.callback, 120),
@@ -165,6 +220,14 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
     return [201, { id: newLead(l), parsed: parameters, missing }];
   }
 
+  // AVA "Call Scheduling" CSV'si: hali terilmagan va "qo'ng'iroq qilmang" demagan mijozlar, har raqam bir marta
+  function callList() {
+    const seen = new Set();
+    const cell = (v) => '"' + String(v).replace(/^[=+@\t\r-]+/, '').replace(/"/g, '""') + '"';      // ism Excel'da formula bo'lib ochilmasin
+    const rows = q.withPhone.all().filter(r => r.status === 'new' && dialable(r.phone) && !seen.has(last9(r.phone)) && seen.add(last9(r.phone)) && !isBlocked(r.phone));
+    return ['name,phone_number,agent,timezone,caller_id,custom_vars', ...rows.map(r => [cell(r.name), dialable(r.phone), 'tezbooking', 'Asia/Tashkent', '', ''].join(','))].join('\r\n') + '\r\n';
+  }
+
   function config() {
     return { ready: !!key(), models, voices: VOICES, callsLeft: Math.max(0, dailyMax - today().n), dailyMax, worker: workerOn,
       agencies: activeAgencies().map(a => ({ id: a.id, name: a.name, markup: a.markup })), defaultAgency: (agencyFor() || {}).id || null };
@@ -177,7 +240,7 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
     return crypto.timingSafeEqual(h(m[1]), h(workerToken));
   }
 
-  const ROUTES = { config: 'GET', leads: 'GET', session: 'POST', search: 'POST', lead: 'POST' };
+  const ROUTES = { config: 'GET', leads: 'GET', session: 'POST', call: 'POST', search: 'POST', lead: 'POST' };
   const handles = (pathname) => /^\/api\/(admin\/)?voice(\/|$)/.test(pathname);
   async function handle(req, res, pathname, url) {
     const [, admin, route] = pathname.match(/^\/api\/(admin\/)?voice\/([a-z]+)$/) || [];
@@ -188,8 +251,18 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
     }
     if (req.method !== ROUTES[route]) return sendJson(res, 405, { error: 'method' });
     if (route === 'config') return sendJson(res, 200, config());
+    if (route === 'leads' && url.searchParams.get('format') === 'csv') {
+      res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="qongiroqlar.csv"', 'Cache-Control': 'no-store' });
+      return res.end(callList());
+    }
     if (route === 'leads') { const s = url.searchParams.get('status') || ''; return sendJson(res, 200, { leads: q.list.all(s, s).map(leadView) }); }
 
+    if (!admin && /^application\/x-www-form-urlencoded/i.test(req.headers['content-type'] || '')) {
+      let form;
+      try { form = formBody(await readBody(req)); } catch (e) { return sendJson(res, e.status || 400, { error: 'bad_request' }); }
+      return phone(res, route, form);
+    }
+    if (route === 'call') return sendJson(res, 400, { error: 'bad_request' });
     if (!/^application\/json/i.test(req.headers['content-type'] || '')) return sendJson(res, 400, { error: 'bad_request' });
     let body;
     try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, e.status || 400, { error: 'bad_request' }); }
@@ -199,6 +272,17 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
     const call = calls.get(String(body.callId || ''));
     if (!call) return sendJson(res, 404, { error: 'call_not_found' });
     return sendJson(res, ...(route === 'search' ? await search(body, call) : saveLead(body, call)));
+  }
+
+  // AVA so'rovi. Javobda faqat result: u to'g'ridan-to'g'ri modelga boradi, operator nomlari unda bo'lmasligi kerak
+  async function phone(res, route, form) {
+    if (route === 'call') return sendJson(res, ...phoneCall(form));
+    if ((route !== 'search' && route !== 'lead') || !form.callId) return sendJson(res, 400, { error: 'bad_request' });
+    // Server suhbat o'rtasida qayta ishga tushgan bo'lsa ham mijoz javobsiz qolmaydi: suhbat shu yerdan davom etadi
+    const call = calls.get('ava:' + form.callId) || (openPhoneCall(form, null) || {}).call;
+    if (!call) return sendJson(res, 400, { error: 'no_agency' });
+    const [status, body] = route === 'search' ? await search(form, call) : saveLead(form, call);
+    return sendJson(res, status, { result: body.result });
   }
 
   return { handles, handle };
