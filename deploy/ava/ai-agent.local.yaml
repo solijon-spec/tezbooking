@@ -37,6 +37,20 @@
         "tb_greeting": "greeting"
       },
       "response_body_max_chars": 0
+    },
+    "tezbooking_end": {
+      "kind": "generic_webhook",
+      "phase": "post_call",
+      "enabled": true,
+      "timeout_ms": 5000,
+      "url": "${TEZBOOKING_URL}/api/voice/end",
+      "method": "POST",
+      "headers": {
+        "Authorization": "Bearer ${TEZBOOKING_VOICE_TOKEN}",
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "payload_template": "call_id={call_id}",
+      "response_body_max_chars": 0
     }
   },
   "in_call_tools": {
@@ -226,6 +240,17 @@
       "pre_call_tools": [
         "tezbooking_call"
       ],
+      "post_call_tools": [
+        "tezbooking_end"
+      ],
+      "no_input": {
+        "outbound_enabled": true,
+        "initial_timeout_sec": 12,
+        "grace_timeout_sec": 10,
+        "max_check_ins": 2,
+        "check_in_message": "Alo, meni eshityapsizmi?",
+        "final_message": "Ovozingiz eshitilmayapti, keyinroq qayta bog'lanamiz. Sog' bo'ling!"
+      },
       "in_call_http_tools": [
         "search_packages",
         "save_lead"

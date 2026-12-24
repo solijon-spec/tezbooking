@@ -14,6 +14,8 @@ const { findCity } = require('../../js/cities.js');
 const { countryCode } = require('../../js/agent-parser.js');
 
 const MAX_OPTIONS = 4;
+const NEAR_DAYS = 3;                      // aynan so'ralgan kunga paket bo'lmasa, shuncha kun oldin va keyin qaraladi
+const shift = (date, days) => new Date(Date.parse(date) + days * 86400000).toISOString().slice(0, 10);
 const MEALS = { RO: 'ovqatsiz', BB: 'nonushta', HB: 'nonushta va kechki ovqat', FB: 'uch mahal ovqat', AI: "hammasi ichida (all inclusive)", UAI: 'ultra all inclusive' };
 const MEAL_CODES = Object.keys(MEALS);
 // Raqam va sana so'z bilan: model raqamni o'zi o'qiganda o'zbekchada adashishi va duduqlanishi mumkin
@@ -102,14 +104,21 @@ function toOptions(data, c, { markup, rate = 0, nextId }) {
   const applied = new Set(data.operators.filter(o => o.cityApplied).map(o => o.id));
   const day = data.offers.filter(o => c.kind === 'hotels' ? !o.checkIn || o.checkIn === c.date : inDepartureRange(o, c.date, c.dateTo));
   const limit = day.length || 1;
+  const waiting = data.operators.filter(o => o.status === 'pending').length;
   // Shaharni operatorning o'zi filtrlagan bo'lsa nom bo'yicha qayta saralanmaydi (selectOffers izohiga qarang)
-  const usable = [true, false].flatMap(cityApplied => selectOffers(day.filter(o => applied.has(o.opId) === cityApplied), params, { limit, cityApplied }).offers)
+  const match = (p) => [true, false].flatMap(cityApplied => selectOffers(day.filter(o => applied.has(o.opId) === cityApplied), p, { limit, cityApplied }).offers)
     .map(o => Object.assign({}, o, { client: clientAmount(o, markup).amount, sure: o.avail === 'ok' || o.avail === 'few' }));
+  let usable = match(params), unmet = '';
+  // Hamma javob berdi, lekin ovqat yoki yulduz sharti hammasini tashladi: "yo'q" deyish o'rniga eng yaqini, farqi bilan
+  if (!usable.length && !waiting) {
+    for (const [drop, name] of [[{ mealPlan: null }, 'ovqat turi'], [{ hotelStars: null }, 'yulduz'], [{ mealPlan: null, hotelStars: null }, 'ovqat turi va yulduz']]) {
+      if (Object.keys(drop).every(k => params[k]) && (usable = match(Object.assign({}, params, drop))).length) { unmet = name; break; }
+    }
+  }
   const inBudget = c.budget ? usable.filter(o => o.client <= c.budget) : usable;
   const over = c.budget && !inBudget.length && usable.length > 0;
   const { hotels, picked } = pickOptions(over ? usable : inBudget);
 
-  const waiting = data.operators.filter(o => o.status === 'pending').length;
   const silent = data.operators.filter(o => o.status === 'error' || o.status === 'busy').length;
   const answered = data.operators.length - waiting - silent;
   const offers = [];
@@ -133,7 +142,8 @@ function toOptions(data, c, { markup, rate = 0, nextId }) {
   });
 
   let status = 'found', note = 'Faqat shu paketlarni va shu narxlarni ayt. Yakuniy narx va joyni menejer bron paytida tasdiqlaydi.';
-  if (over) { status = 'over_budget'; note = "Byudjetga sig'adigan paket yo'q. Eng yaqinlari berildi: farqini ochiq ayt, sana yoki kechani o'zgartirishni taklif qil."; }
+  if (over) { status = 'over_budget'; note = (unmet ? 'Mijoz aytgan ' + unmet + " bo'yicha ham paket yo'q. " : '') + "Byudjetga sig'adigan paket yo'q. Eng yaqinlari berildi: farqini ochiq ayt, sana yoki kechani o'zgartirishni taklif qil."; }
+  else if (unmet) { status = 'close_match'; note = 'Mijoz aytgan ' + unmet + " bo'yicha paket yo'q. Bular qolgan shartlarga mos: farqini avval ochiq ayt. Faqat shu paketlar va narxlarni ayt."; }
   else if (!packages.length && waiting) { status = 'still_searching'; note = "Operatorlar hali javob bermadi. Mijozga hali qidirayotganingni ayt va 10-15 soniyadan keyin xuddi shu parametrlar bilan qayta chaqir. Paket yoki narx aytma."; }
   else if (!packages.length && !answered) { status = 'unavailable'; note = "Hozir operatorlar javob bermayapti. Paket yo'q dema: menejer tekshirib qo'ng'iroq qilishini ayt va leadni saqla."; }
   else if (!packages.length) { status = 'nothing_found'; note = "Bu shartlar bilan paket topilmadi. Boshqa sana (date va date_to bilan bir necha kun), kecha soni yoki shaharni taklif qil."; }
@@ -151,8 +161,18 @@ async function searchPackages({ live, agencyContext, args, markup, rate, nextId,
   catch (e) {
     return { result: { status: 'need_details', error: 'bad_query', note: "Sana o'tib ketgan yoki juda uzoq (365 kun va 14 kunlik oraliqdan oshmasin). Sanani mijozdan aniqlashtir." }, offers: [], operators: [], criteria };
   }
-  const data = await live.searchWithin(criteria.kind, params, { agency: agencyContext, waitMs });
-  return Object.assign(toOptions(data, criteria, { markup, rate, nextId }), { criteria });
+  const find = async (c) => toOptions(await live.searchWithin(c.kind, liveParams(c), { agency: agencyContext, waitMs }), c, { markup, rate, nextId });
+  const exact = await find(criteria);
+  if (exact.result.status !== 'nothing_found' || criteria.kind !== 'tours' || criteria.dateTo) return Object.assign(exact, { criteria });
+  // Aynan shu kunga hech narsa yo'q: agent "boshqa kun qarayinmi?" deb qayta so'ramasin, yaqin kunlar shu yerda qaraladi
+  const near = Object.assign({}, criteria, { date: shift(criteria.date, -NEAR_DAYS), dateTo: shift(criteria.date, NEAR_DAYS) });
+  try { live.checkQuery(near.kind, liveParams(near)); } catch (e) { near.date = criteria.date; }      // boshi o'tib ketgan kunga tushsa
+  const wide = await find(near).catch(() => exact);
+  if (wide.result.packages.length) {
+    wide.result.status = 'nearby_dates';
+    wide.result.note = "Aynan so'ralgan kunga paket yo'q, bular " + NEAR_DAYS + " kungacha yaqin kunlarda: jo'nash kuni boshqaligini avval ochiq ayt. " + wide.result.note;
+  } else if (wide.result.status === 'nothing_found') wide.result.note = 'Yaqin ' + NEAR_DAYS + " kun ham qaraldi. " + wide.result.note;
+  return Object.assign(wide, { criteria });
 }
 
 module.exports = { inWords, dayInWords, searchPackages, toOptions, cleanArgs, MEAL_CODES, MAX_OPTIONS };

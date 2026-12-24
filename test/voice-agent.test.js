@@ -154,6 +154,69 @@ test('voice options: silent operators are told honestly; other days, sold-out ro
   assert.equal(over.packages.length, 1);
 });
 
+test('voice options: an unmet meal or star wish gives the nearest real packages and says what differs, once everyone has answered', () => {
+  let n = 0;
+  const run = (operators, extra) => toOptions({ offers: [offer(), offer({ hotel: 'A4', stars: 4, meal: 'HB', price: 1300 })], operators }, cleanArgs(Object.assign({}, ASK, extra)).criteria, { markup: 0, nextId: () => 'p' + (++n) }).result;
+  const meal = run([ok('kompas')], { meal: 'AI', min_stars: 4 });
+  assert.equal(meal.status, 'close_match');
+  assert.deepEqual(meal.packages.map(p => p.hotel), ['A4'], 'yulduz sharti saqlanadi');
+  assert.match(meal.note, /ovqat turi bo'yicha paket yo'q/);
+  assert.match(run([ok('kompas')], { min_stars: 5 }).note, /yulduz bo'yicha/);
+  assert.equal(run([ok('kompas'), { id: 'pegas', status: 'pending' }], { meal: 'AI' }).status, 'still_searching', 'kutilayotganda shart tashlanmaydi');
+  assert.equal(run([ok('kompas')], { meal: 'HB' }).status, 'found');
+});
+
+test('voice search: nothing on the exact day — the days around it are searched and named as different days', async t => {
+  const data = { offers: [], operators: [ok('kompas')] };
+  const { call, searches } = setup(t, { data });
+  const { body: { callId } } = await call('admin', 'POST', 'session', {});
+  const ask = async (args) => (await call('admin', 'POST', 'search', { callId, args: Object.assign({}, ASK, args) })).body.result;
+  const none = await ask();
+  assert.equal(none.status, 'nothing_found');
+  assert.match(none.note, /Yaqin 3 kun ham qaraldi/);
+  assert.deepEqual(searches.map(s => [s.params.date, s.params.dateTo]), [['2027-01-10', undefined], ['2027-01-07', '2027-01-13']]);
+  data.offers = [offer({ depDate: '2027-01-12', checkIn: '2027-01-12' })];
+  const near = await ask();
+  assert.equal(near.status, 'nearby_dates');
+  assert.equal(near.packages[0].say_departure, "o'n ikkinchi yanvar");
+  assert.match(near.note, /jo'nash kuni boshqaligini/);
+  searches.length = 0;
+  await ask({ date: '2026-12-25' });
+  assert.equal(searches[1].params.date, '2026-12-25', 'o\'tib ketgan kun qidirilmaydi');
+  searches.length = 0;
+  await ask({ date_to: '2027-01-11' });
+  assert.equal(searches.length, 1, 'mijoz oraliqni o\'zi aytgan');
+});
+
+test('voice search: quick mode waits five seconds a time and one question asked again is one search', async t => {
+  const { call, searches } = setup(t, { data: { offers: [], operators: [{ id: 'pegas', status: 'pending' }] } });
+  const { body: { callId } } = await call('admin', 'POST', 'session', {});
+  let r;
+  for (let i = 0; i < 30; i++) r = await call('admin', 'POST', 'search', { callId, args: ASK, quick: true });
+  assert.equal(r.body.result.status, 'still_searching');
+  assert.ok(searches.every(s => s.opts.waitMs === 5000));
+});
+
+test('voice lead: a call cut off before the summary still leaves the request for the manager, once', async t => {
+  const { call } = setup(t);
+  const start = async () => (await call('admin', 'POST', 'session', {})).body.callId;
+  const empty = await start();
+  assert.deepEqual((await call('admin', 'POST', 'end', { callId: empty })).body, { saved: false }, 'hech narsa so\'ralmagan — lead ham yo\'q');
+  const cut = await start();
+  await call('admin', 'POST', 'search', { callId: cut, args: Object.assign({ budget_usd: 1500 }, ASK) });
+  assert.deepEqual((await call('admin', 'POST', 'end', { callId: cut })).body, { saved: true });
+  assert.deepEqual((await call('admin', 'POST', 'end', { callId: cut })).body, { saved: false });
+  const done = await start();
+  await call('admin', 'POST', 'search', { callId: done, args: ASK });
+  await call('admin', 'POST', 'lead', { callId: done, args: { summary: 'Yoqmadi.', next_step: 'not_interested' } });
+  assert.deepEqual((await call('admin', 'POST', 'end', { callId: done })).body, { saved: false });
+  const { leads } = (await call('admin', 'GET', 'leads')).body;
+  assert.deepEqual(leads.map(l => l.status).sort(), ['manager_call', 'not_interested']);
+  const l = leads.find(x => x.status === 'manager_call');
+  assert.match(l.summary, /BAA \(Dubay\), 2027-01-10, 7 kecha, 2 katta, byudjet \$1500/);
+  assert.equal(l.offers[0].client, 1100);
+});
+
 test('voice options: at most 4 hotels — the cheapest of each star level, one row per hotel', () => {
   let n = 0;
   const offers = [offer({ hotel: 'Hostel', stars: 0, price: 700 }), offer({ hotel: 'A3', price: 900 }), offer({ hotel: 'B3', price: 950 }), offer({ hotel: 'A3', price: 880 }),
@@ -172,7 +235,7 @@ test('voice lead: intake is parsed, the call is prepared from it, and the outcom
   assert.equal(inn.status, 201);
   assert.deepEqual([inn.body.parsed.country, inn.body.parsed.date, inn.body.parsed.nights, inn.body.parsed.adults, inn.body.missing.length], ['ae', '2027-01-10', 7, 2, 0]);
   const s = await call('worker', 'POST', 'session', { leadId: inn.body.id });
-  assert.equal(searches.length, 1, 'lead to\'liq — qidiruv oldindan boshlandi');
+  assert.equal(searches[0].params.date, '2027-01-10', 'lead to\'liq — qidiruv oldindan boshlandi');
   const prompt = google[0].body.bidiGenerateContentSetup.systemInstruction.parts[0].text;
   assert.ok(prompt.includes(text) && prompt.includes('Instagram') && prompt.includes('Aziz'));
   const { callId } = s.body;

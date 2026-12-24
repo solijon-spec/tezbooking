@@ -26,6 +26,9 @@ paketlarni topib taklif qiladi va natijani menejer uchun yozib qo'yadi. Ssenariy
 Nginx'ni o'zgartirish shart emas: ovoz brauzerdan Google'ga to'g'ridan-to'g'ri ketadi, sahifa API'si esa ochiq turgan `/api/admin/` ichida.
 Bepul kalitda suhbatlar Google'ga o'z mahsulotini yaxshilash uchun boradi — haqiqiy mijozlardan oldin AI Studio'da pullik tarifga o'ting.
 
+Agent jim qolmaydi: qidiruv cho'zilsa yoki mijoz javob bermasa, sahifa unga ishora beradi (`js/voice-live.js`, `Silence`), uch ishoradan keyin xayrlashadi. Aynan
+so'ralgan kunga paket bo'lmasa, 3 kungacha yaqin kunlar qaraladi. Xulosa yozilmay uzilgan suhbat ham lead bo'lib qoladi (`POST end`).
+
 Suhbat tepasidagi qator uzilish sababini ko'rsatadi: "Internetdan ovoz kechikdi" — aloqa sekin; "Agentning gapi bo'lindi" — mijoz gapirgan
 yoki mikrofon karnaydan agentning o'zini eshitgan (naushnik bilan solishtiring).
 
