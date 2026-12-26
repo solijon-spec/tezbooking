@@ -129,6 +129,8 @@ code { font-size: 13px; background: #E9EDF3; padding: 1px 6px; border-radius: 6p
 .tbx-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
 .tbx-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; }
 .tbx-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+ol.tbx-list { list-style: decimal; padding-left: 22px; }
+:is(ol.tbx-list, .tbx-leads .tbx-list) li { display: list-item; }      /* gaplar: bo'laklari qator bo'ylab yoyilib ketmasin */
 .tbx-list li.is-off b { color: var(--muted); font-weight: 600; }
 .tbx-switch { position: relative; display: inline-flex; width: 44px; height: 26px; cursor: pointer; }
 .tbx-switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
@@ -176,3 +178,15 @@ code { font-size: 13px; background: #E9EDF3; padding: 1px 6px; border-radius: 6p
 .tbx-dot.tbx-muted { background: #CBD5E1; }
 .tbx-code { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; border-radius: 12px; background: #F4F6F9; }
 .tbx-bigcode { font-size: 26px; font-weight: 800; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; user-select: all; }
+
+/* Arizalar (js/kabinet.js viewLeads) */
+.tbx-lead-text { white-space: pre-line; overflow-wrap: anywhere; min-width: 180px; max-width: 420px; }
+.tbx-lead-phone { display: flex; gap: 6px; align-items: center; }
+.tbx-lead-phone .input { width: 170px; }
+@media (max-width: 760px) {
+  .tbx-leads td { display: block; text-align: left; }        /* uzun matnlar: sarlavha tepada, matn ostida */
+  .tbx-leads td::before { display: block; margin-bottom: 4px; }
+  .tbx-lead-text { max-width: none; }
+  .tbx-lead-phone .input { flex: 1 1 auto; min-width: 0; }
+  .tbx-leads td.tbx-actions .btn { width: 100%; }
+}

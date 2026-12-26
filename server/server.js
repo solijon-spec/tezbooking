@@ -385,7 +385,7 @@ if ((process.env.TELEGRAM_BOT_TOKEN || '').trim()) {
       token: process.env.TELEGRAM_BOT_TOKEN.trim(), db, accounts, live, root: ROOT,
       // Demo narxlar faqat npm run demo yoki TELEGRAM_DEMO=1 da (postda "DEMO" deb yoziladi)
       demo: process.env.TELEGRAM_DEMO === '1' || process.env.TEZ_DEMO_AGENTS === '1',
-      open: process.env.TELEGRAM_OPEN === '1', shield,
+      open: process.env.TELEGRAM_OPEN === '1', shield, onChat: (m) => voiceApi.fromChat(m),
       requirePaid: (process.env.PAYWALL || '1').trim() !== '0'
     });
     accounts.setOnPayment(telegramBot.onPayment);
@@ -675,6 +675,7 @@ server.listen(PORT, '127.0.0.1', () => {
     : "manual — admin to'lovni qo'lda tasdiqlaydi"));
   console.log('  Xavfsizlik qalqoni:       ' + ((process.env.SHIELD || 'on').trim() !== 'off' ? 'yoqilgan (admin panel → Xavfsizlik)' : "O'CHIQ (SHIELD=off)"));
   console.log('  Telegram bot:             ' + (telegramBot ? 'ishga tushmoqda…' : "o'chiq (.env → TELEGRAM_BOT_TOKEN)"));
+  console.log('  AI telefon:               ' + (!voiceApi.phone.ready ? "o'chiq (deploy/phone/README.md)" : voiceApi.phone.live ? 'JONLI — haqiqiy raqamlarga' : 'sinov — faqat sinov telefoni jiringlaydi'));
   console.log('  To\'xtatish: Ctrl + C');
   console.log('');
   if (telegramBot) telegramBot.start();

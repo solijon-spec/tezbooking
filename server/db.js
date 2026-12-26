@@ -273,7 +273,14 @@ const MIGRATIONS = [
      created_at  INTEGER NOT NULL,
      updated_at  INTEGER NOT NULL
    );
-   CREATE INDEX IF NOT EXISTS voice_leads_at ON voice_leads(created_at);`
+   CREATE INDEX IF NOT EXISTS voice_leads_at ON voice_leads(created_at);`,
+
+  // 14: arizalar (2026-12-26): qaysi suhbatdan kelgani, mijozning qo'ng'iroqqa roziligi va oxirgi AI qo'ng'iroq
+  `ALTER TABLE voice_leads ADD COLUMN chat_ref   TEXT NOT NULL DEFAULT '';     -- 'tg:<chat id>': shu odamning keyingi xabari shu arizaga qo'shiladi
+   ALTER TABLE voice_leads ADD COLUMN consent_at INTEGER;                      -- firma "mijoz rozi" deb tasdiqlagan vaqt
+   ALTER TABLE voice_leads ADD COLUMN called_at  INTEGER;
+   ALTER TABLE voice_leads ADD COLUMN call_state TEXT NOT NULL DEFAULT '';     -- done | no_answer | failed
+   CREATE INDEX IF NOT EXISTS voice_leads_agency ON voice_leads(agency_id, created_at);`
 ];
 
 const PRODUCTS = ['tour', 'hotel', 'flight'];

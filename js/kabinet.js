@@ -2,8 +2,9 @@
  * TezBooking — tur firma admin paneli (kabinet.html, manzil: /admin).
  *
  * Firma o'z login/paroli bilan kiradi (server/accounts.js → /api/agency/login, cookie tb_agency).
- * Bo'limlar:  Umumiy | Operatorlar | Telegram bot | Sozlamalar
+ * Bo'limlar:  Umumiy | Arizalar | Operatorlar | Telegram bot | Sozlamalar
  *  - Umumiy:      tarif, keyingi to'lovgacha necha kun qoldi, tarif sotib olish/uzaytirish, to'lovlar tarixi
+ *  - Arizalar:    Telegram'dan kelgan va qo'lda qo'shilgan so'rovlar, AI qo'ng'iroq va uning natijasi (server/voice/index.js)
  *  - Operatorlar: firmaning o'z operator kabinetlari (login + parol) — qidiruv shular orqali (server/agency-panel.js)
  *  - Telegram:    botni ulash kodi (/link KOD) va post qo'yish tartibi
  *  - Sozlamalar:  ustama foizi, parolni almashtirish
@@ -14,7 +15,7 @@
 
   const root = document.getElementById('kabinet');
   const DAY = 86400000;
-  const TABS = [['home', 'Umumiy'], ['operators', 'Operatorlar'], ['telegram', 'Telegram bot'], ['settings', 'Sozlamalar']];
+  const TABS = [['home', 'Umumiy'], ['leads', 'Arizalar'], ['operators', 'Operatorlar'], ['telegram', 'Telegram bot'], ['settings', 'Sozlamalar']];
   const LINK_ST = { pending: ['wait', 'Tekshirilmagan'], ok: ['ok', 'Kirildi ✓'], failed: ['off', 'Kirib bo\'lmadi'], manual: ['past', 'Faqat havola'] };
   const LINK_ERR = {
     auth_failed: 'Login yoki parol noto\'g\'ri. Qidiruvda ishlatilmaydi (operator hisobni bloklamasin) — to\'g\'risini kiriting.',
@@ -30,12 +31,19 @@
     rate_limited: 'Juda ko\'p urinish. Birozdan keyin qayta urinib ko\'ring.', bad_operator: 'Operatorni tanlang.',
     bad_password: 'Parolni kiriting.', too_many_checks: 'Tekshirishlar soni ko\'p bo\'ldi — 10 daqiqadan keyin qayta tekshiring.',
     bad_tariff: 'Tarif topilmadi.', pending_review: 'Oldingi to\'lovingiz hali tekshirilmoqda.', bad_image: 'Rasm mos kelmadi. JPG yoki PNG rasm tanlang.', no_change: 'Bu to\'lov allaqachon ko\'rib chiqilgan.', bad_markup: 'Ustama 0 dan 50 gacha bo\'lsin.', bad_old: 'Joriy parol noto\'g\'ri.',
+    bad_phone: 'Telefon raqami noto\'g\'ri. Masalan: +998 90 123 45 67', phone_off: 'AI telefon serverda hali yoqilmagan.', line_busy: 'Liniya band: AI hozir boshqa mijoz bilan gaplashyapti.',
+    closed_hours: 'Mijozlarga faqat 10:00 dan 18:00 gacha qo\'ng\'iroq qilinadi.', do_not_call: 'Bu mijoz qo\'ng\'iroq qilmaslikni so\'ragan.', phone_error: 'Telefon stansiyasi javob bermadi (Asterisk).',
+    no_key: 'Gemini kaliti serverda yo\'q.', bad_key: 'Gemini kaliti ishlamadi.', gemini_quota: 'AI limiti tugadi. Birozdan keyin urinib ko\'ring.', daily_limit: 'Bugungi AI qo\'ng\'iroqlar limiti tugadi.',
     weak: 'Yangi parol kamida 8 belgi, harf va raqamdan iborat bo\'lsin.', operators_disabled: 'Operator ulash hozircha o\'chiq.'
   };
   const PAY_ST = { pending: ['wait', 'Kutilmoqda'], paid: ['ok', 'To\'langan'], cancelled: ['off', 'Bekor qilingan'] };
+  const LEAD_ST = { new: ['wait', 'Yangi'], manager_call: ['ok', 'Menejer bog\'lansin'], send_offer: ['ok', 'Taklif yuborilsin'], call_later: ['wait', 'Keyinroq qo\'ng\'iroq'],
+    not_interested: ['past', 'Qiziqmadi'], do_not_call: ['off', 'Qo\'ng\'iroq qilinmasin'] };
+  const LEAD_SRC = { telegram: 'Telegram', instagram: 'Instagram', site: 'Sayt', phone: 'Telefon' };
+  const CALL_ST = { ringing: 'Jiringlayapti…', talking: 'AI gaplashyapti…', no_answer: 'Javob bermadi', failed: 'Qo\'ng\'iroq uzilib qoldi', done: 'AI gaplashdi' };
   const REASON = { not_received: 'Pul hisobga tushmagan', wrong_amount: 'Summa to\'g\'ri kelmadi', bad_receipt: 'Chek o\'qilmadi' };
 
-  const state = { tab: 'home', me: null, tariffs: [], mode: 'manual', panel: { bot: '' }, ops: null, tgCode: null, note: '', agent: null, agentCode: null };
+  const state = { tab: 'home', me: null, tariffs: [], mode: 'manual', panel: { bot: '' }, ops: null, tgCode: null, note: '', agent: null, agentCode: null, leads: null };
 
   // ---------- Yordamchilar ----------
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -125,13 +133,13 @@
 <div class="tbx-toast" id="toast" role="status" aria-live="polite"></div>`;
     document.getElementById('logout').addEventListener('click', async () => {
       try { await api('/api/agency/logout', {}); } catch (e) { /* baribir chiqamiz */ }
-      state.me = null; showLogin();
+      state.me = null; state.leads = null; showLogin();
     });
   }
   function draw() {
     document.getElementById('tabs').innerHTML = TABS.map(([id, label]) =>
       `<a href="#${id}" ${state.tab === id ? 'aria-current="page"' : ''}>${esc(label)}</a>`).join('');
-    document.getElementById('view').innerHTML = { home: viewHome, operators: viewOperators, telegram: viewTelegram, settings: viewSettings }[state.tab]();
+    document.getElementById('view').innerHTML = { home: viewHome, leads: viewLeads, operators: viewOperators, telegram: viewTelegram, settings: viewSettings }[state.tab]();
   }
 
   // ---- Umumiy: tarif va to'lov ----
@@ -196,6 +204,47 @@ ${payBox((me.pending || [])[0])}
   <h2 id="h-hist" class="h2">To'lovlar</h2>
   ${pays ? `<div class="tbx-scroll"><table class="tbx-table"><thead><tr><th>Sana</th><th>Tarif</th><th class="num">Summa</th><th>Holat</th><th>Davr</th></tr></thead><tbody>${pays}</tbody></table></div>`
     : '<p class="tbx-empty muted">Hali to\'lov yo\'q.</p>'}
+</section>`;
+  }
+
+  // ---- Arizalar ----
+  const phoneText = (p) => p.replace(/^(\+998)(\d{2})(\d{3})(\d{2})(\d{2})$/, '$1 $2 $3 $4 $5');
+  function leadRow(l) {
+    const st = LEAD_ST[l.status] || ['past', l.status], busy = l.callState === 'ringing' || l.callState === 'talking';
+    const offers = l.offers.map(o => `<li><b>${esc(o.hotel)}${o.stars ? ' ' + esc(o.stars) + '★' : ''}</b>, ${esc(o.date)}, ${esc(o.nights)} kecha: mijozga $${grp(o.client)}${o.liked ? ' <span class="tbx-status tbx-s-ok">Tanladi</span>' : ''}</li>`).join('');
+    return `<tr>
+      <td data-th="Mijoz"><b>${esc(l.name || 'Ismsiz')}</b><span class="hint tbx-sub">${esc([LEAD_SRC[l.source] || l.source, l.contact].filter(Boolean).join(' '))}</span><span class="hint tbx-sub">${esc(stamp(l.createdAt))}</span></td>
+      <td data-th="So'rov" class="tbx-lead-text">${esc(l.text || '—')}</td>
+      <td data-th="Telefon"><form class="tbx-lead-phone" data-form="leadPhone" data-id="${esc(l.id)}">
+        <input class="input input-sm" name="phone" type="tel" value="${esc(phoneText(l.phone))}" placeholder="+998 90 123 45 67" aria-label="Telefon raqami" maxlength="20">
+        <button class="btn btn-sm" type="submit">Saqlash</button></form></td>
+      <td data-th="Natija"><span class="tbx-status tbx-s-${st[0]}">${esc(st[1])}</span>${l.callState ? `<span class="hint tbx-sub">${esc(CALL_ST[l.callState] || '')}${busy || !l.calledAt ? '' : ', ' + esc(stamp(l.calledAt))}</span>` : ''}
+        ${l.summary ? `<p class="tbx-lead-text">${esc(l.summary)}</p>` : ''}${l.callback ? `<p class="hint">Qachon: ${esc(l.callback)}</p>` : ''}${offers ? `<ul class="tbx-list">${offers}</ul>` : ''}</td>
+      <td class="tbx-actions"><button type="button" class="btn btn-dark btn-sm" data-do="dial" data-id="${esc(l.id)}"${busy || !l.phone || l.status === 'do_not_call' || !state.leads.phone.ready ? ' disabled' : ''}>AI qo'ng'iroq qilsin</button></td></tr>`;
+  }
+  function viewLeads() {
+    if (!state.leads) return '<section class="card tbx-table-card"><p class="muted">Yuklanmoqda…</p></section>';
+    if (state.leads.error) return `<section class="card tbx-table-card"><p>${state.leads.error === 'subscription_required' ? 'Arizalar faol tarif bilan ochiladi.' : 'Arizalarni yuklab bo\'lmadi.'}</p></section>`;
+    const { leads, phone } = state.leads;
+    return `
+<section class="card tbx-table-card" aria-labelledby="h-leads">
+  <h1 id="h-leads" class="h2">Arizalar</h1>
+  <p class="hint">Telegram akkauntingizga yozilgan tur so'rovlari shu yerga o'zi tushadi (<a href="#telegram">ulash</a>). AI mijozga qo'ng'iroq qilib, mos paketlarni taklif qiladi va natijani yozib qo'yadi.</p>
+  ${!phone.ready ? '<div class="card tbx-notice">AI telefon serverda hali yoqilmagan, qo\'ng\'iroq tugmasi ishlamaydi.</div>'
+    : phone.live ? '' : '<div class="card tbx-notice"><b>Sinov rejimi:</b> qo\'ng\'iroq mijozga ketmaydi, faqat sinov telefoni (MicroSIP) jiringlaydi.</div>'}
+  ${leads.length ? `<div class="tbx-scroll"><table class="tbx-table tbx-leads"><thead><tr><th>Mijoz</th><th>So'rov</th><th>Telefon</th><th>Natija</th><th><span class="sr-only">Amallar</span></th></tr></thead><tbody>${leads.map(leadRow).join('')}</tbody></table></div>`
+    : '<p class="tbx-empty muted">Hali ariza yo\'q.</p>'}
+</section>
+<section class="card tbx-table-card" aria-labelledby="h-lead-add">
+  <h2 id="h-lead-add" class="h2">Ariza qo'shish</h2>
+  <p class="hint">Instagram yoki boshqa joydan kelgan so'rovni shu yerga yozing.</p>
+  <form class="tbx-grid-form" data-form="lead" autocomplete="off">
+    <label><span class="label">Qayerdan</span><select class="input input-sm" name="source"><option value="instagram">Instagram</option><option value="telegram">Telegram</option><option value="phone">Telefon</option><option value="site">Boshqa</option></select></label>
+    <label><span class="label">Mijoz ismi</span><input class="input input-sm" name="name" maxlength="80"></label>
+    <label><span class="label">Telefon</span><input class="input input-sm" name="phone" type="tel" maxlength="20" placeholder="+998 90 123 45 67"></label>
+    <label><span class="label">Mijozning xabari</span><input class="input input-sm" name="text" maxlength="1000" required placeholder="17-yanvarga Turkiya, 2 kishi, 7 kecha"></label>
+    <button class="btn btn-dark" type="submit">Qo'shish</button>
+  </form>
 </section>`;
   }
 
@@ -307,6 +356,15 @@ ${viewAgent()}`;
     <button type="button" class="btn btn-dark" data-do="tgCode"${bot ? '' : ' disabled'}>Ulash kodini olish</button>
     ${code ? `<span class="tbx-cred"><b>/link ${esc(code)}</b> <span class="hint">— shu matnni botga yuboring (10 daqiqa ichida)</span></span>` : ''}
   </div>
+</section>
+<section class="card tbx-table-card" aria-labelledby="h-tg-leads">
+  <h2 id="h-tg-leads" class="h2">Mijozlar yozgan so'rovlar — «Arizalar»ga</h2>
+  <ol class="tbx-list">
+    <li>Avval botni yuqoridagi kod bilan firmangizga ulang.</li>
+    <li>Mijozlar yozadigan Telegram akkauntda: <b>Sozlamalar → Chat Automation</b> (ba'zi ilovalarda <b>Telegram Business → Chatbots</b>) → ${bot ? `<code>@${esc(bot)}</code>` : 'TezBooking boti'}ni qo'shing.</li>
+    <li>Qaysi suhbatlar: yangi suhbatlarni qo'shib, <b>kontaktlaringizni chiqarib tashlang</b>. Bot raqam yozmagan mijozdan uni so'rashi uchun «xabarga javob berish» ruxsatini yoqing.</li>
+  </ol>
+  <p class="hint">Faqat tur so'rovlari saqlanadi, boshqa yozishmalar saqlanmaydi.</p>
 </section>`;
   }
 
@@ -358,6 +416,13 @@ ${viewAgent()}`;
       if (r) { if (what === 'check') toast(checkText(r.connection)); await loadOps(); draw(); }
       else { btn.disabled = false; if (what === 'check') btn.textContent = 'Tekshirish'; }
     }
+    if (what === 'dial') {
+      const l = state.leads.leads.find(x => x.id === id);
+      if (!l || !confirm((l.name || 'Mijoz') + ', ' + phoneText(l.phone) + '\nMijoz unga qo\'ng\'iroq qilinishiga rozimi?\n\nOK bossangiz, AI hozir qo\'ng\'iroq qiladi.')) return;
+      btn.disabled = true;
+      await act(() => api('/api/agency/voice/dial', { id, consent: true }));
+      await loadLeads(); draw();
+    }
     if (what === 'tgCode') {
       btn.disabled = true;
       const r = await act(() => api('/api/agency/telegram-code', {}));
@@ -405,6 +470,10 @@ ${viewAgent()}`;
       }
       submit.textContent = 'Saqlash va tekshirish';
     }
+    if (kind === 'lead' || kind === 'leadPhone') {
+      const r = await act(() => api('/api/agency/voice/lead', kind === 'lead' ? data : { id: form.dataset.id, phone: data.phone }));
+      if (r) { toast(kind === 'lead' ? 'Ariza qo\'shildi.' : 'Raqam saqlandi.'); if (document.activeElement) document.activeElement.blur(); await loadLeads(); draw(); return; }
+    }
     if (kind === 'receipt') {
       const label = submit.textContent;
       submit.textContent = 'Yuborilmoqda…';
@@ -432,6 +501,18 @@ ${viewAgent()}`;
   async function loadAgent() {
     try { state.agent = await api('/api/agency/agent/status'); } catch (e) { /* holatni keyingi safar olamiz */ }
   }
+  async function loadLeads() {
+    try { state.leads = await api('/api/agency/voice/leads'); }
+    catch (e) { if (e.status === 401) showLogin('Sessiya tugadi, qayta kiring.'); else if (!state.leads || e.status === 402) state.leads = { error: e.code || 'server' }; }
+  }
+  // Arizalar bo'limi ochiq turganda yangilanib turadi; yozilayotgan matn yo'qolmasin
+  setInterval(async () => {
+    if (document.hidden || !state.me || state.tab !== 'leads') return;
+    const before = JSON.stringify(state.leads);
+    await loadLeads();
+    const typing = document.activeElement && document.activeElement.closest('form') || [...document.querySelectorAll('#view form input')].some(i => i.value !== i.defaultValue);
+    if (state.tab === 'leads' && JSON.stringify(state.leads) !== before && !typing && document.getElementById('view')) draw();
+  }, 3000);
   // Ulash kodi chiqarilgach / Operatorlar bo'limida — kengaytma holatini (ulanish, qayta-kirish) yangilab turamiz
   let agentWatch = 0;
   function watchAgent() {
@@ -449,6 +530,7 @@ ${viewAgent()}`;
     const h = location.hash.slice(1);
     state.tab = TABS.some(t => t[0] === h) ? h : 'home';
     if (document.getElementById('view')) draw();
+    if (state.tab === 'leads') loadLeads().then(() => { if (state.tab === 'leads' && document.getElementById('view')) draw(); });
   }
   window.addEventListener('hashchange', route);
 

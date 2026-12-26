@@ -59,7 +59,6 @@ test('owner voice: only a signed-in agency with an active plan gets in, and only
   assert.equal((await call('tarifsiz', 'POST', 'session', {})).status, 402);
   assert.deepEqual((await call('bahrom', 'GET', 'config')).body, { ready: true, left: 40 });
   assert.equal((await call('bahrom', 'GET', 'session')).status, 405);
-  assert.equal((await call('bahrom', 'GET', 'leads')).status, 404, 'mijoz leadlari bu yo\'ldan ochilmaydi');
   const { body: { callId } } = await call('bahrom', 'POST', 'session', {});
   assert.equal((await call('boshqa', 'POST', 'search', { callId, args: ASK })).status, 404, 'boshqa firma suhbatiga kirolmaydi');
   assert.equal((await call('bahrom', 'POST', 'end', { callId })).status, 200);

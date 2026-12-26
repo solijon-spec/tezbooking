@@ -8,7 +8,8 @@ paketlarni topib taklif qiladi va natijani menejer uchun yozib qo'yadi. Ssenariy
 | `agent.js` | Agentning ko'rsatmasi, funksiyalari (`search_packages`, `save_lead`, `end_call`), modellar va ovozlar; telefon uchun varianti ham shu yerda |
 | `packages.js` | Jonli qidiruv -> mijozga aytiladigan 4 tagacha variant (faqat mijoz narxi; netto va operator agentga berilmaydi) |
 | `owner.js` | Agentlik egasining yordamchisi: ko'rsatma, qidiruv funksiyasi, eng arzon paketlar (netto, mijoz narxi, operator) |
-| `index.js` | API: bir martalik kalit, qidiruv, lead |
+| `index.js` | API: bir martalik kalit, qidiruv, lead, arizalar |
+| `phone.js` | Telefon ko'prigi: Asterisk ↔ Gemini |
 | `../../js/voice-live.js` | Gemini Live protokoli — brauzerda ham, Node'da ham ishlaydi |
 | `../../js/voice-audio.js` | Mikrofon va karnay — ikkala sahifa uchun umumiy |
 | `../../js/voice-owner.js` | Saytdagi mikrofon tugmasi va oynasi |
@@ -45,6 +46,12 @@ aytib o'tadi. Uchish doim Toshkentdan. Bron qilmaydi. Sayt "Mijoz narxi" holatid
 - `GEMINI_API_KEY` bo'lmasa tugma ko'rinmaydi. Har firmaga kuniga `VOICE_OWNER_DAILY_CALLS` (sukut 40) suhbat.
 - 45 soniya jimlikdan keyin mikrofon o'zi o'chadi.
 - Kompyuterda sinash: `.env` ga `GEMINI_API_KEY` yozing, `npm run demo`, http://localhost:3100 (`demo` / `demo12345`). Mikrofon faqat `localhost` yoki HTTPS'da ishlaydi.
+
+## Arizalar va AI qo'ng'iroq
+
+Firma o'z Telegram akkauntiga TezBooking botini ulaydi (Sozlamalar → Chat Automation; botda @BotFather → Bot Settings → Business Mode yoqilgan bo'lsin). Mijoz yozgan tur
+so'rovi firma panelidagi **Arizalar**ga tushadi, boshqa yozishmalar saqlanmaydi. Raqam yozilmagan bo'lsa va firma javob yozishga ruxsat bergan bo'lsa, bot bir marta raqam
+so'raydi. Instagram so'rovlari hozircha qo'lda qo'shiladi. Shu ro'yxatdan AI mijozga qo'ng'iroq qiladi: `phone.js`, o'rnatish — [`deploy/phone/README.md`](../../deploy/phone/README.md).
 
 ## Telefon ulash: AVA
 

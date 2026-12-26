@@ -13,6 +13,9 @@
  *      (qoidaviy tahlilchi js/agent-parser.js, tashqi xizmatsiz).
  *   🗓 Kunlik post — har kuni belgilangan soatda tanlangan yo'nalishning Top-5 posti tayyorlanib, suhbatga yuboriladi
  *      (kanalga o'zi chiqmaydi — "Kanalga joylash" tugmasi bilan).
+ *   📥 Arizalar — firma botni o'z akkauntiga ulasa (Telegram → Sozlamalar → Chat Automation), mijozlarning tur so'rovlari firma
+ *      panelidagi "Arizalar"ga tushadi. Boshqa yozishmalar saqlanmaydi. Raqam yozilmagan bo'lsa va javob yozishga ruxsat berilgan bo'lsa,
+ *      bot firma nomidan bir marta raqam so'raydi.
  *   🔔 Narx kuzatuvi — tanlangan turning narxi o'zgarsa xabar beradi.
  *   Nazoratchi — operatorlardagi muammoni owner'ga yuboradi (server/telegram/watchdog.js).
  *
@@ -52,6 +55,10 @@ const TXT = {
     menu_post: '📝 Post yaratish', menu_settings: '⚙️ Sozlamalar', menu_help: '❓ Yordam',
     hello: 'Assalomu alaykum! Men <b>TezBooking</b> botiman.\n\nTur operatorlarning haqiqiy narxlaridan eng yaxshi turlarni topib, kanalingiz uchun tayyor post yozib beraman: mehmonxona, qayerdan va qachon uchish, necha kecha, narx (sizning foizingiz bilan) va rasm. O\'zbek va rus tillarida.',
     need_link: '🔗 Avval akkauntingizni ulang: saytda <b>Kirish</b> → tariflar oynasi → <b>«Botni ulash kodi»</b>, so\'ng shu yerga yuboring:\n<code>/link 123456</code>',
+    biz_on: '📥 Akkauntingiz ulandi. Mijozlar yozgan tur so\'rovlari endi panelda, <b>«Arizalar»</b> bo\'limida chiqadi. Boshqa yozishmalaringiz saqlanmaydi.',
+    biz_mute: 'Botga javob yozish ruxsati berilmagan: raqamini yozmagan mijozdan telefon raqamini o\'zingiz so\'raysiz.',
+    biz_off: '📥 Akkauntingiz arizalardan uzildi.',
+    biz_ask: 'Assalomu alaykum! So\'rovingizni oldik. Telefon raqamingizni yozib qoldiring: mos paketlarni topib, sizga qo\'ng\'iroq qilamiz.',
     linked: '✅ Ulandi: <b>{a}</b>. Ustamangiz: {m}%.\nEndi «📝 Post yaratish» ni bosing.', link_bad: '❌ Kod noto\'g\'ri yoki muddati o\'tgan. Saytdan yangi kod oling.',
     link_wait: '🔐 Kod qabul qilindi: <b>{a}</b>.\nUlanishni yakunlash uchun saytda, kodni olgan joyingizda <b>«Tasdiqlash»</b> tugmasini bosing (10 daqiqa ichida).',
     link_locked: '⏳ Noto\'g\'ri kod juda ko\'p yuborildi. Birozdan keyin saytdan yangi kod olib qayta urinib ko\'ring.',
@@ -97,6 +104,10 @@ const TXT = {
     menu_post: '📝 Создать пост', menu_settings: '⚙️ Настройки', menu_help: '❓ Помощь',
     hello: 'Здравствуйте! Я бот <b>TezBooking</b>.\n\nНахожу лучшие туры по реальным ценам туроператоров и пишу готовый пост для вашего канала: отель, откуда и когда вылет, сколько ночей, цена (с вашей наценкой) и фото. На русском и узбекском.',
     need_link: '🔗 Сначала подключите аккаунт: на сайте <b>Войти</b> → окно тарифов → <b>«Код для подключения бота»</b>, затем отправьте сюда:\n<code>/link 123456</code>',
+    biz_on: '📥 Аккаунт подключён. Запросы клиентов на туры теперь появятся в панели, в разделе <b>«Arizalar»</b>. Другая переписка не сохраняется.',
+    biz_mute: 'Боту не разрешено отвечать: у клиента, не оставившего номер, телефон спросите сами.',
+    biz_off: '📥 Аккаунт отключён от заявок.',
+    biz_ask: 'Здравствуйте! Мы получили ваш запрос. Напишите, пожалуйста, номер телефона: подберём туры и позвоним вам.',
     linked: '✅ Подключено: <b>{a}</b>. Ваша наценка: {m}%.\nТеперь нажмите «📝 Создать пост».', link_bad: '❌ Код неверный или истёк. Получите новый код на сайте.',
     link_wait: '🔐 Код принят: <b>{a}</b>.\nЧтобы завершить подключение, нажмите <b>«Подтвердить»</b> на сайте там, где получили код (в течение 10 минут).',
     link_locked: '⏳ Слишком много неверных кодов. Подождите немного, получите новый код на сайте и попробуйте снова.',
@@ -140,7 +151,7 @@ const TXT = {
 };
 const PLANG = { uz: 'UZ', ru: 'RU', both: 'UZ + RU' };
 
-function createTelegramBot({ token, db, accounts, live, root, demo = false, open = false, log = console, apiImpl, now = Date.now, rejectedRetryMs = 5 * 60000, requirePaid = false,
+function createTelegramBot({ token, db, accounts, live, root, demo = false, open = false, log = console, apiImpl, now = Date.now, rejectedRetryMs = 5 * 60000, requirePaid = false, onChat = null,
   dailyHour = Number(process.env.TELEGRAM_DAILY_HOUR) || 10, watchdog = (process.env.WATCHDOG || '1').trim() !== '0' }) {
   const api = apiImpl || createTelegramApi(token);
   const raw = db.raw;
@@ -767,6 +778,31 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
   // Natijalar ro'yxatini qayta ko'rsatish (yangi qidiruvsiz)
   const resend = (c) => sendList(c, c.st.results.length);
 
+  // ---------- Firmaning o'z Telegram akkaunti (business connection): mijoz xabari -> ariza ----------
+  const biz = new Map();                  // connection id -> { chatId, reply, on }; server qayta ishga tushsa Telegram'dan qayta so'raladi
+  const bizView = (b) => ({ chatId: b.user_chat_id, reply: !!(b.rights && b.rights.can_reply), on: b.is_enabled !== false });
+  async function onConnection(b) {
+    biz.set(b.id, bizView(b));
+    const c = chatOf({ id: b.user_chat_id }, b.user);
+    if (!biz.get(b.id).on) return send(c, tx(c, 'biz_off'));
+    if (!agencyOf(c)) return send(c, tx(c, 'need_link'));
+    return send(c, tx(c, 'biz_on') + (biz.get(b.id).reply ? '' : '\n\n' + tx(c, 'biz_mute')));
+  }
+  async function onClient(msg) {
+    const from = msg.from || {};
+    if (!onChat || msg.chat.type !== 'private' || from.is_bot || from.id !== msg.chat.id) return;       // firmaning o'zi yozgan javoblar ham keladi
+    const id = msg.business_connection_id;
+    if (!biz.has(id)) biz.set(id, bizView(await api.call('getBusinessConnection', { business_connection_id: id })));
+    const conn = biz.get(id), row = conn.on && q.get.get(String(conn.chatId)), agency = row && agencyOf(row);
+    if (!agency || (requirePaid && !allowAll && !accounts.isActive(agency))) return;
+    const lead = onChat({ agencyId: agency.id, source: 'telegram', chatRef: 'tg:' + from.id, name: [from.first_name, from.last_name].filter(Boolean).join(' '),
+      contact: from.username ? '@' + from.username : '', phone: msg.contact && msg.contact.phone_number, text: msg.text || msg.caption || '' });
+    if (lead && lead.askPhone && conn.reply) {
+      const lang = /[а-яё]{3}/i.test(msg.text || '') && !/[ўқғҳ]/i.test(msg.text) ? 'ru' : 'uz';
+      await api.call('sendMessage', { business_connection_id: id, chat_id: msg.chat.id, text: TXT[lang].biz_ask });
+    }
+  }
+
   // ---------- Yangilanishlar ----------
   function enqueue(chatId, fn, background = false) {
     const prev = chains.get(chatId) || Promise.resolve();
@@ -781,6 +817,8 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
   function handle(u) {
     if (u.message && u.message.chat) return enqueue(String(u.message.chat.id), () => onMessage(u.message));
     if (u.callback_query && u.callback_query.message) return enqueue(String(u.callback_query.message.chat.id), () => onCallback(u.callback_query));
+    if (u.business_connection) return enqueue('biz:' + u.business_connection.user_chat_id, () => onConnection(u.business_connection), true);
+    if (u.business_message && u.business_message.chat) return enqueue('biz:' + u.business_message.chat.id, () => onClient(u.business_message), true);
     return Promise.resolve();
   }
 
@@ -790,7 +828,7 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
     while (running) {
       try {
         if (!me) me = await api.call('getMe', {});          // ishga tushishda aloqa bo'lmagan bo'lsa — keyin olinadi
-        const updates = await api.call('getUpdates', { offset, timeout: 25, allowed_updates: ['message', 'callback_query'] }, 35000);
+        const updates = await api.call('getUpdates', { offset, timeout: 25, allowed_updates: ['message', 'callback_query', 'business_connection', 'business_message'] }, 35000);
         for (const u of updates) { offset = Math.max(offset, u.update_id + 1); handle(u); }
         backoff = 1000;
         lastOk = now(); lastError = '';

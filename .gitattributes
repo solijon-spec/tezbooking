@@ -3,3 +3,4 @@
 *.service text eol=lf
 Caddyfile.* text eol=lf
 .githooks/* text eol=lf
+*.bat text eol=crlf

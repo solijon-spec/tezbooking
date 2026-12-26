@@ -1,0 +1,39 @@
+; Haqiqiy raqamlarga chiqish. SERVER, LOGIN, PAROL o'rniga SIP operator bergan qiymatlarni yozing, faylni
+; /etc/asterisk/pjsip_operator.conf ga qo'ying va .env ga PHONE_TRUNK=operator deb yozing. Shundan keyin qo'ng'iroqlar
+; HAQIQIY mijozlarga ketadi. Raqam IP bo'yicha ochilsa, operator_reg va outbound_auth qatorlari kerak emas.
+[operator]
+type=endpoint
+context=operatordan
+disallow=all
+allow=alaw,ulaw
+outbound_auth=operator
+aors=operator
+from_user=LOGIN
+callerid=TezBooking <LOGIN>
+from_domain=SERVER
+direct_media=no
+rtp_symmetric=yes
+force_rport=yes
+
+[operator]
+type=auth
+auth_type=userpass
+username=LOGIN
+password=PAROL
+
+[operator]
+type=aor
+contact=sip:SERVER:5060
+qualify_frequency=60
+
+[operator]
+type=identify
+endpoint=operator
+match=SERVER
+
+[operator_reg]
+type=registration
+outbound_auth=operator
+server_uri=sip:SERVER
+client_uri=sip:LOGIN@SERVER
+retry_interval=60
