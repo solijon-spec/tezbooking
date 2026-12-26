@@ -9,6 +9,7 @@ paketlarni topib taklif qiladi va natijani menejer uchun yozib qo'yadi. Ssenariy
 | `packages.js` | Jonli qidiruv -> mijozga aytiladigan 4 tagacha variant (faqat mijoz narxi; netto va operator agentga berilmaydi) |
 | `owner.js` | Agentlik egasining yordamchisi: ko'rsatma, qidiruv funksiyasi, eng arzon paketlar (netto, mijoz narxi, operator) |
 | `index.js` | API: bir martalik kalit, qidiruv, lead, arizalar |
+| `instagram.js` | Instagram Direct xabarlari → ariza |
 | `phone.js` | Telefon ko'prigi: Asterisk ↔ Gemini |
 | `../../js/voice-live.js` | Gemini Live protokoli — brauzerda ham, Node'da ham ishlaydi |
 | `../../js/voice-audio.js` | Mikrofon va karnay — ikkala sahifa uchun umumiy |
@@ -51,7 +52,13 @@ aytib o'tadi. Uchish doim Toshkentdan. Bron qilmaydi. Sayt "Mijoz narxi" holatid
 
 Firma o'z Telegram akkauntiga TezBooking botini ulaydi (Sozlamalar → Chat Automation; botda @BotFather → Bot Settings → Business Mode yoqilgan bo'lsin). Mijoz yozgan tur
 so'rovi firma panelidagi **Arizalar**ga tushadi, boshqa yozishmalar saqlanmaydi. Raqam yozilmagan bo'lsa va firma javob yozishga ruxsat bergan bo'lsa, bot bir marta raqam
-so'raydi. Instagram so'rovlari hozircha qo'lda qo'shiladi. Shu ro'yxatdan AI mijozga qo'ng'iroq qiladi: `phone.js`, o'rnatish — [`deploy/phone/README.md`](../../deploy/phone/README.md).
+so'raydi.
+
+Instagram (`instagram.js`): firma professional akkauntining kalitini **Arizalar → Instagram** ga qo'yadi (Meta ilovasi → Instagram → API setup with Instagram business login →
+Generate token). Kalit shifrlanib saqlanadi va haftada bir o'zi yangilanadi. Yangi xabarlar har 30 soniyada o'qiladi, ulanishdan oldingilari olinmaydi. O'zingiz boshqaradigan
+akkauntlar uchun Standard Access yetadi; boshqa firmalar o'zi ulashi uchun Meta App Review (Advanced Access) kerak.
+
+Shu ro'yxatdan AI mijozga qo'ng'iroq qiladi: `phone.js`, o'rnatish — [`deploy/phone/README.md`](../../deploy/phone/README.md).
 
 ## Telefon ulash: AVA
 

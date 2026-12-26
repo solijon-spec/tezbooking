@@ -101,6 +101,7 @@ code { font-size: 13px; background: #E9EDF3; padding: 1px 6px; border-radius: 6p
 /* ---------- Formalar ---------- */
 .tbx-grid-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; align-items: end; margin-top: 12px; }
 .tbx-grid-form label, .tbx-form label { display: flex; flex-direction: column; gap: 4px; }
+label.tbx-check { flex-direction: row; align-items: center; gap: 8px; min-height: var(--tap); }
 .tbx-grid-form .btn { min-height: var(--tap); }
 .tbx-inline { display: inline-flex; gap: 6px; vertical-align: middle; margin-right: 6px; }
 .tbx-inline .input { width: auto; max-width: 210px; }

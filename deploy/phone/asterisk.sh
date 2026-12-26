@@ -22,7 +22,7 @@ if [ ! -f $A/.tezbooking ]; then
   printf '[general]\nstatic=yes\nwriteprotect=yes\n' > $A/extensions.conf
   printf '[general]\nrtpstart=10000\nrtpend=10200\n' > $A/rtp.conf
   sed "s/@TELEFON_PAROL@/$TELEFON_PAROL/" pjsip.conf > $A/pjsip.conf
-  [ -f $A/pjsip_operator.conf ] || echo '; operator ulanmagan: pjsip_operator.conf.namuna' > $A/pjsip_operator.conf
+  [ -f $A/pjsip_operator.conf ] || echo '; operator ulanmagan: raqam.sh' > $A/pjsip_operator.conf
   printf '\n[ichki]\n; 600 — o'"'"'z ovozingiz qaytadi\nexten => 600,1,Answer()\n same => n,Echo()\n' >> $A/extensions.conf
   touch $A/.tezbooking
 fi
@@ -34,12 +34,26 @@ cat > $A/tezbooking_ext.conf <<'X'
 exten => s,1,Answer()
  same => n,AudioSocket(${TEZ_ID},127.0.0.1:9092)
  same => n,Hangup()
+
+; Mijoz o'zi qo'ng'iroq qildi (SIP raqam yoki sinov telefonidan 800)
+[tez-kirish]
+exten => s,1,Answer()
+ same => n,Set(TEZ_ID=${FILTER(0-9a-f\-,${SHELL(cat /proc/sys/kernel/random/uuid)})})      ; UUID() Ubuntu'dagi 20.6 da yo'q
+ same => n,AudioSocket(${TEZ_ID},127.0.0.1:9092)
+ same => n,Hangup()
+exten => _[+0-9].,1,Goto(s,1)
+
+[ichki](+)
+exten => 800,1,Goto(tez-kirish,s,1)
 X
 for x in ari:ari ext:extensions; do
   grep -qs "^#include tezbooking_${x%%:*}.conf" "$A/${x##*:}.conf" || printf '\n#include tezbooking_%s.conf\n' "${x%%:*}" >> "$A/${x##*:}.conf"
 done
 chown asterisk:asterisk $A/{ari,extensions,pjsip,pjsip_operator,http,rtp,tezbooking_ari,tezbooking_ext}.conf
 chmod 640 $A/{ari,extensions,pjsip,pjsip_operator,tezbooking_ari,tezbooking_ext}.conf
+
+# Serverda sayt shu parolni o'z sozlamasidan o'qiydi
+if [ -f /etc/tezbooking.env ] && ! grep -q '^PHONE_ARI_PASSWORD=' /etc/tezbooking.env; then printf '\nPHONE_ARI_PASSWORD=%s\n' "$PHONE_ARI_PASSWORD" >> /etc/tezbooking.env; fi
 
 if [ -d /run/systemd/system ]; then systemctl enable -q asterisk; systemctl restart asterisk
 else asterisk -rx 'core stop now' >/dev/null 2>&1 || true; sleep 1; asterisk; fi

@@ -58,7 +58,6 @@ const TXT = {
     biz_on: '📥 Akkauntingiz ulandi. Mijozlar yozgan tur so\'rovlari endi panelda, <b>«Arizalar»</b> bo\'limida chiqadi. Boshqa yozishmalaringiz saqlanmaydi.',
     biz_mute: 'Botga javob yozish ruxsati berilmagan: raqamini yozmagan mijozdan telefon raqamini o\'zingiz so\'raysiz.',
     biz_off: '📥 Akkauntingiz arizalardan uzildi.',
-    biz_ask: 'Assalomu alaykum! So\'rovingizni oldik. Telefon raqamingizni yozib qoldiring: mos paketlarni topib, sizga qo\'ng\'iroq qilamiz.',
     linked: '✅ Ulandi: <b>{a}</b>. Ustamangiz: {m}%.\nEndi «📝 Post yaratish» ni bosing.', link_bad: '❌ Kod noto\'g\'ri yoki muddati o\'tgan. Saytdan yangi kod oling.',
     link_wait: '🔐 Kod qabul qilindi: <b>{a}</b>.\nUlanishni yakunlash uchun saytda, kodni olgan joyingizda <b>«Tasdiqlash»</b> tugmasini bosing (10 daqiqa ichida).',
     link_locked: '⏳ Noto\'g\'ri kod juda ko\'p yuborildi. Birozdan keyin saytdan yangi kod olib qayta urinib ko\'ring.',
@@ -107,7 +106,6 @@ const TXT = {
     biz_on: '📥 Аккаунт подключён. Запросы клиентов на туры теперь появятся в панели, в разделе <b>«Arizalar»</b>. Другая переписка не сохраняется.',
     biz_mute: 'Боту не разрешено отвечать: у клиента, не оставившего номер, телефон спросите сами.',
     biz_off: '📥 Аккаунт отключён от заявок.',
-    biz_ask: 'Здравствуйте! Мы получили ваш запрос. Напишите, пожалуйста, номер телефона: подберём туры и позвоним вам.',
     linked: '✅ Подключено: <b>{a}</b>. Ваша наценка: {m}%.\nТеперь нажмите «📝 Создать пост».', link_bad: '❌ Код неверный или истёк. Получите новый код на сайте.',
     link_wait: '🔐 Код принят: <b>{a}</b>.\nЧтобы завершить подключение, нажмите <b>«Подтвердить»</b> на сайте там, где получили код (в течение 10 минут).',
     link_locked: '⏳ Слишком много неверных кодов. Подождите немного, получите новый код на сайте и попробуйте снова.',
@@ -797,10 +795,7 @@ function createTelegramBot({ token, db, accounts, live, root, demo = false, open
     if (!agency || (requirePaid && !allowAll && !accounts.isActive(agency))) return;
     const lead = onChat({ agencyId: agency.id, source: 'telegram', chatRef: 'tg:' + from.id, name: [from.first_name, from.last_name].filter(Boolean).join(' '),
       contact: from.username ? '@' + from.username : '', phone: msg.contact && msg.contact.phone_number, text: msg.text || msg.caption || '' });
-    if (lead && lead.askPhone && conn.reply) {
-      const lang = /[а-яё]{3}/i.test(msg.text || '') && !/[ўқғҳ]/i.test(msg.text) ? 'ru' : 'uz';
-      await api.call('sendMessage', { business_connection_id: id, chat_id: msg.chat.id, text: TXT[lang].biz_ask });
-    }
+    if (lead && lead.ask && conn.reply) await api.call('sendMessage', { business_connection_id: id, chat_id: msg.chat.id, text: lead.ask });
   }
 
   // ---------- Yangilanishlar ----------

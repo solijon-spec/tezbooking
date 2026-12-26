@@ -11,6 +11,7 @@ const path = require('node:path');
 const { createAccounts } = require('../server/accounts');
 const { createVoiceApi, isTourAsk, findPhone } = require('../server/voice');
 const { createTelegramBot } = require('../server/telegram/bot');
+const { createSecretBox } = require('../server/secret-box');
 const { toBase64 } = require('../js/voice-live.js');
 
 const DAY = Date.parse('2026-12-26T07:00:00Z');      // Toshkentda 12:00
@@ -41,13 +42,21 @@ function setup(t, env = {}, clock = () => DAY) {
   };
   const agencies = { bahrom: make('bahrom'), boshqa: make('boshqa'), tarifsiz: make('tarifsiz', false) };
   const accounts = Object.assign({}, real, { agencyOf: (req) => (agencies[req.headers.cookie] ? db.raw.prepare('SELECT * FROM agencies WHERE login = ?').get(req.headers.cookie) : null) });
-  const port = nextPort++, ari = [], channels = new Set();
+  const port = nextPort++, ari = [], channels = new Set(), incoming = [], meta = { calls: [], reply: () => ({}) };
+  const box = createSecretBox({ key: Buffer.alloc(32, 7) });
   const offer = { opId: 'kompas', hotel: 'Blue Beach', stars: 4, city: 'Antalya', price: 1000, nights: 7, depDate: '2027-01-17', checkIn: '2027-01-17', dep: 245, meal: 'AI', room: 'STD', avail: 'ok' };
-  const api = createVoiceApi({ db, accounts, sendJson, readBody, rate: () => 12000, now: clock, adminAuthed: () => false, agencyContext: (id) => ({ id }), WebSocketImpl: FakeGemini, log: { error() {} },
+  const api = createVoiceApi({ db, accounts, sendJson, readBody, rate: () => 12000, now: clock, igPollMs: 0, box: () => box, adminAuthed: () => false, agencyContext: (id) => ({ id }), WebSocketImpl: FakeGemini, log: { error() {} },
     live: { checkQuery() {}, searchWithin: async () => ({ offers: [offer], operators: [{ id: 'kompas', status: 'ok', count: 1 }] }) },
     env: Object.assign({ GEMINI_API_KEY: 'k', PHONE_ARI_PASSWORD: 'ari-parol', PHONE_SOCKET_PORT: String(port) }, env),
     fetchImpl: async (url, init) => {
       if (url.includes('googleapis')) return { ok: true, status: 200, json: async () => ({ name: 'auth_tokens/x' }) };
+      if (url.startsWith('https://graph.instagram.com/')) {
+        const u = new URL(url), c = { path: u.pathname.replace('/v26.0', ''), params: Object.fromEntries(u.searchParams), auth: init.headers && init.headers.authorization, body: init.body && JSON.parse(init.body) };
+        meta.calls.push(c);
+        const out = meta.reply(c);
+        return { ok: !out.error, status: out.error ? 400 : 200, json: async () => out };
+      }
+      if (url.endsWith('/ari/channels')) return { ok: true, status: 200, json: async () => incoming };
       const id = url.split('/').pop();
       ari.push({ method: init.method, id, body: init.body && JSON.parse(init.body), auth: init.headers.authorization });
       if (init.method === 'POST') channels.add(id);
@@ -74,7 +83,7 @@ function setup(t, env = {}, clock = () => DAY) {
     s.write(Buffer.concat([Buffer.from([1, 0, 16]), Buffer.from(id.replace(/-/g, ''), 'hex')]));
     return out;
   }
-  return { db, api, accounts, agencies, call, leads, chat, ari, channels, answer };
+  return { db, api, accounts, agencies, call, leads, chat, ari, channels, incoming, meta, answer };
 }
 
 test('leads: only tour requests are recognised, and phone numbers are found in any usual spelling', () => {
@@ -88,13 +97,13 @@ test('leads: a private message is not stored; a tour request becomes one lead an
   const { chat, leads } = setup(t);
   assert.equal(chat('Salom, qalaysiz'), null);
   assert.deepEqual(await leads(), []);
-  assert.equal(chat('Turkiyaga 17 yanvarga 2 kishi').askPhone, true);
-  assert.equal(chat('90 123 45 67').askPhone, false);
-  assert.equal(chat('rahmat').askPhone, false, 'raqam faqat bir marta so\'raladi');
+  assert.equal(chat('Turkiyaga 17 yanvarga 2 kishi').ask.slice(0, 10), 'Assalomu a');
+  assert.equal(chat('90 123 45 67').ask, '');
+  assert.equal(chat('rahmat').ask, '', 'raqam faqat bir marta so\'raladi');
   const [l, ...rest] = await leads();
   assert.equal(rest.length, 0);
   assert.deepEqual([l.phone, l.text, l.status, l.name], ['+998901234567', 'Turkiyaga 17 yanvarga 2 kishi\n90 123 45 67\nrahmat', 'new', 'Dilnoza']);
-  assert.equal(chat('Dubayga paket bormi +998 93 111 22 33', { chatRef: 'tg:2' }).askPhone, false);
+  assert.equal(chat('Dubayga paket bormi +998 93 111 22 33', { chatRef: 'tg:2' }).ask, '');
   assert.equal((await leads()).length, 2);
 });
 
@@ -210,4 +219,94 @@ test('telegram: a connected business account feeds the leads; own replies, bots 
   await bot.handle({ business_connection: conn({ is_enabled: false }) });
   await write(bot, 'Dubayga tur narxi', { id: 9 });
   assert.equal((await leads()).length, 2, 'uzilgan akkaunt');
+});
+
+test('phone: a client who calls in is answered on behalf of the agency that has their lead; an unknown connection is refused', async t => {
+  const { api, call, incoming, leads, answer, agencies } = setup(t);
+  api.fromChat({ agencyId: agencies.boshqa.id, source: 'telegram', chatRef: 'tg:9', name: 'Vali', text: 'Dubayga tur narxi +998935556677' });
+  const id = '11111111-2222-4333-8444-555555555555';
+  incoming.push({ id: 'x', caller: { number: '998935556677' }, dialplan: { app_name: 'AudioSocket', app_data: id + ',127.0.0.1:9092' } });
+  const tel = await answer(id), g = await new Promise(r => { const k = setInterval(() => { if (FakeGemini.last && FakeGemini.last.got[0] && /boshqa Travel/.test(JSON.stringify(FakeGemini.last.got[0]))) { clearInterval(k); r(FakeGemini.last); } }, 20); });
+  assert.doesNotMatch(JSON.stringify(g.got[0]), /Dubayga tur narxi/, 'raqam boshqa odamda bo\'lishi mumkin: oldingi xabar aytilmaydi');
+  g.speak(2400);
+  await until(() => tel.audio().length > 2);
+  g.tool('save_lead', { summary: 'Narx so\'radi', next_step: 'send_offer', name: 'Vali' });
+  g.tool('end_call', {});
+  await until(() => tel.closed);
+  const l = (await leads('boshqa')).find(x => x.source === 'phone');
+  assert.deepEqual([l.phone, l.status, l.summary], ['+998935556677', 'send_offer', 'Narx so\'radi']);
+  assert.deepEqual((await leads()).length, 0);
+  const wrong = await answer('99999999-2222-4333-8444-555555555555');
+  await until(() => wrong.closed);
+});
+
+test('instagram: new messages become leads once, own replies are skipped, the phone number is asked for only if allowed', async t => {
+  let clock = DAY;
+  const { api, call, leads, meta, db } = setup(t, {}, () => clock);
+  const TOKEN = 'IGAAtestkalit1234567890', iso = (ms) => new Date(ms).toISOString().replace('.000Z', '+0000');
+  const chats = { c1: [], c2: [] };
+  const put = (c, id, who, message, at) => chats[c].unshift({ id, created_time: iso(at), from: { id: who, username: who === 'BIZ' ? 'sayyoh' : 'mijoz_' + who }, message });
+  const fake = (c) => {
+    if (c.path === '/me') return { data: [{ user_id: 'BIZ', username: 'sayyoh' }] };
+    if (c.path === '/me/conversations') return { data: Object.keys(chats).filter(k => chats[k].length).map(k => ({ id: k, updated_time: chats[k][0].created_time })) };
+    if (c.path === '/me/messages') return { message_id: 'x' };
+    if (c.path === '/refresh_access_token') return { access_token: 'IGAAyangikalit1234567890' };
+    if (chats[c.path.slice(1)]) return { id: c.path.slice(1), messages: { data: chats[c.path.slice(1)].map(m => ({ id: m.id, created_time: m.created_time })) } };
+    return [...chats.c1, ...chats.c2].find(m => m.id === c.path.slice(1)) || { error: { code: 100 } };
+  };
+  meta.reply = fake;
+  put('c1', 'm0', '5', 'Turkiyaga tur narxi', DAY - 60000);
+  assert.equal((await call('bahrom', 'POST', 'instagram', { token: 'qisqa' })).body.error, 'ig_token');
+  meta.reply = (c) => (c.path === '/me/conversations' ? { error: { code: 10 } } : fake(c));
+  assert.equal((await call('bahrom', 'POST', 'instagram', { token: TOKEN })).body.error, 'ig_permission');
+  meta.reply = fake;
+  assert.equal((await call('bahrom', 'POST', 'instagram', { token: TOKEN, reply: true })).status, 200);
+  assert.ok(!JSON.stringify(db.raw.prepare('SELECT * FROM ig_accounts').all()).includes(TOKEN), 'kalit ochiq saqlanmaydi');
+  const seen = await call('bahrom', 'GET', 'leads');
+  assert.deepEqual(seen.body.instagram, { username: 'sayyoh', reply: true, error: '' });
+  assert.equal((await call('boshqa', 'GET', 'leads')).body.instagram, null);
+
+  await api.instagram.poll();
+  assert.equal((await leads()).length, 0, 'ulanishdan oldingi yozishmalar olinmaydi');
+  put('c1', 'm1', '5', 'Narxi qancha?', DAY + 5000);
+  put('c2', 'm2', '6', 'Zo\'r rasm', DAY + 5000);
+  await api.instagram.poll();
+  await api.instagram.poll();
+  const sent = () => meta.calls.filter(c => c.path === '/me/messages');
+  assert.deepEqual((await leads()).map(l => [l.source, l.contact, l.text]), [['instagram', '@mijoz_5', 'Narxi qancha?']]);
+  assert.equal(sent().length, 1);
+  assert.deepEqual([sent()[0].body.recipient.id, sent()[0].auth, sent()[0].params.access_token], ['5', 'Bearer ' + TOKEN, undefined]);
+  put('c1', 'm3', 'BIZ', sent()[0].body.message.text, DAY + 6000);
+  put('c1', 'm4', '5', '90 123 45 67', DAY + 6000);
+  await api.instagram.poll();
+  put('c1', 'm5', '5', '2 kishi', DAY + 6000);                                 // o'sha soniyada kelgan xabar ham yo'qolmaydi
+  await api.instagram.poll();
+  await api.instagram.poll();
+  const [l] = await leads();
+  assert.deepEqual([l.phone, l.text], ['+998901234567', 'Narxi qancha?\n90 123 45 67\n2 kishi']);
+  assert.equal(sent().length, 1);
+
+  put('c2', 'm6', '6', 'Dubayga paket bormi', DAY + 9000);                     // yarmida aloqa uzildi: hech narsa yo'qolmaydi va takrorlanmaydi
+  meta.reply = (c) => (c.path === '/c2' ? { error: { code: 2 } } : fake(c));
+  await api.instagram.poll();
+  assert.equal((await call('bahrom', 'GET', 'leads')).body.instagram.error, 'network');
+  meta.reply = fake;
+  await api.instagram.poll();
+  assert.equal((await leads()).length, 2);
+  assert.equal((await call('bahrom', 'GET', 'leads')).body.instagram.error, '');
+
+  clock = DAY + 8 * 86400000;                                                  // kalit haftada bir yangilanadi
+  await api.instagram.poll();
+  await api.instagram.poll();
+  assert.equal(meta.calls.filter(c => c.path === '/refresh_access_token').length, 1);
+  assert.equal(meta.calls.at(-1).params.access_token, 'IGAAyangikalit1234567890');
+  meta.reply = () => ({ error: { code: 190 } });
+  await api.instagram.poll();
+  const n = meta.calls.length;
+  await api.instagram.poll();
+  assert.equal(meta.calls.length, n, 'bekor qilingan kalit bilan qayta-qayta so\'ralmaydi');
+  assert.equal((await call('bahrom', 'GET', 'leads')).body.instagram.error, 'token');
+  await call('bahrom', 'POST', 'instagram', { disconnect: true });
+  assert.equal((await call('bahrom', 'GET', 'leads')).body.instagram, null);
+  assert.equal((await leads()).length, 2, 'arizalar qoladi');
 });

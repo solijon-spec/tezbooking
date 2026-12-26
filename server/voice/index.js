@@ -34,6 +34,7 @@
  *   GET  leads     { leads, phone: { ready, live } }
  *   POST lead      { source, name, phone, contact, text }   qo'lda qo'shish    |   { id, phone?, name?, status? }   o'zgartirish
  *   POST dial      { id, consent: true }                    AI mijozga qo'ng'iroq qiladi (phone.js)
+ *   POST instagram { token, reply }  |  { disconnect: true }  firmaning Instagram akkaunti (instagram.js)
  */
 'use strict';
 
@@ -42,6 +43,7 @@ const { buildSetup, instructions, greeting, MODELS, VOICES, VOICE_NOTES, COUNTRI
 const { searchPackages } = require('./packages');
 const owner = require('./owner');
 const { createPhone } = require('./phone');
+const { createInstagram } = require('./instagram');
 const { parseNaturalLanguage } = require('../../js/agent-parser.js');
 
 const GOOGLE = 'generativelanguage.googleapis.com';
@@ -63,6 +65,12 @@ function findPhone(s) {
   const m = String(s || '').match(/(?<!\d)(?:\+?998[\s()-]*)?(\d{2})[\s()-]*(\d{3})[\s-]*(\d{2})[\s-]*(\d{2})(?!\d)/);
   return m ? '+998' + m.slice(1).join('') : '';
 }
+// Instagram'da post ostidan "narxi qancha?", "batafsil" deb yozishadi: davlati aytilmasa ham bu mijoz. Telegram'da esa oddiy suhbat bo'lishi mumkin
+const PRICE_ASK = /narx|qancha|necha pul|batafsil|ma['ʻ’‘]?lumot|цен[аыу]|сколько|стоимост|подробн|прайс|\bprice|how much/i;
+const ASK_PHONE = {
+  uz: 'Assalomu alaykum! So\'rovingizni oldik. Telefon raqamingizni yozib qoldiring: mos paketlarni topib, sizga qo\'ng\'iroq qilamiz.',
+  ru: 'Здравствуйте! Мы получили ваш запрос. Напишите, пожалуйста, номер телефона: подберём туры и позвоним вам.'
+};
 // Shaxsiy akkauntga ulangan bot hamma yozishmani ko'radi: tur so'rovi bo'lmagan xabar saqlanmasin
 function isTourAsk(s) {
   if (/tur\s?paket|mehmonxona|hotel|\botel|sayohat|dam olmoq|dam olish|путевк|путёвк|отел[ьяие]|гостиниц|(^|[^а-яё])тур(ы|а|ов|пакет)?([^а-яё]|$)/i.test(s)) return true;
@@ -80,7 +88,7 @@ function formBody(raw) {
 }
 
 function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate = () => 0, adminAuthed, shield = null, clientIp = () => '',
-  sendJson, readBody, env = process.env, fetchImpl = globalThis.fetch, WebSocketImpl, now = Date.now, log = console }) {
+  sendJson, readBody, box, igPollMs, env = process.env, fetchImpl = globalThis.fetch, WebSocketImpl, now = Date.now, log = console }) {
   const key = () => (env.GEMINI_API_KEY || '').trim();
   const workerToken = (env.VOICE_AGENT_TOKEN || '').trim();
   const workerOn = workerToken.length >= 32;
@@ -270,18 +278,19 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
   }
 
   // ---------- Arizalar (firma paneli) va AI qo'ng'iroq ----------
-  const phone = createPhone({ env, fetchImpl, WebSocketImpl, now, log });
-  // Mijoz agentlikning Telegramiga yozdi (server/telegram/bot.js). null — tur so'rovi emas, hech narsa saqlanmaydi.
-  // askPhone — yangi ariza, raqami yo'q: bot raqam so'raydi
+  const phone = createPhone({ env, fetchImpl, WebSocketImpl, now, log, onIncoming: (caller) => onIncoming(caller) });
+  // Mijoz agentlikning Telegramiga (server/telegram/bot.js) yoki Instagramiga (instagram.js) yozdi. null — tur so'rovi emas, hech narsa saqlanmaydi.
+  // ask — yangi ariza, raqami yo'q: mijozga shu matn yuboriladi
   function fromChat({ agencyId, source, chatRef, name, contact, phone: shared, text: body }) {
     const msg = text(body, 1000), number = phoneOf(shared) || findPhone(msg);
     const open = q.openChat.get(agencyId, chatRef, now() - OPEN_LEAD_MS);
     if (open) {
       q.edit.run(open.name, number || open.phone, (open.text + '\n' + msg).trim().slice(-1000), open.status, now(), open.id);
-      return { id: open.id, askPhone: false };
+      return { id: open.id, ask: '' };
     }
-    if (!isTourAsk(msg)) return null;
-    return { id: newLead({ agencyId, source, chatRef, name: text(name, 80), contact: text(contact, 80), phone: number, text: msg }), askPhone: !number };
+    if (!isTourAsk(msg) && !(source === 'instagram' && PRICE_ASK.test(msg))) return null;
+    return { id: newLead({ agencyId, source, chatRef, name: text(name, 80), contact: text(contact, 80), phone: number, text: msg }),
+      ask: number ? '' : ASK_PHONE[/[а-яё]{3}/i.test(msg) && !/[ўқғҳ]/i.test(msg) ? 'ru' : 'uz'] };
   }
   function editLead(body, agency) {
     if (body.id === undefined) return intake(Object.assign({}, body, { agencyId: agency.id }));
@@ -292,6 +301,10 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
     if (body.status !== undefined && body.status !== 'new' && !STATUSES.includes(body.status)) return [400, { error: 'bad_request' }];
     q.edit.run(body.name === undefined ? row.name : text(body.name, 80), number, row.text, body.status || row.status, now(), row.id);
     return [200, { ok: true }];
+  }
+  async function phoneTool(name, args, call) {
+    const r = name === 'search_packages' ? await search({ args }, call) : name === 'save_lead' ? saveLead({ args }, call) : null;
+    return r ? r[1].result : { error: 'unknown_function' };
   }
   async function dial(body, agency) {
     const row = q.get.get(String(body.id || ''));
@@ -304,14 +317,21 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
     const call = calls.get(s.callId), done = (state) => { calls.delete(s.callId); endCall(call); q.callState.run(state, row.id); };
     q.called.run(now(), now(), '', row.id);
     try {
-      await phone.dial({ id: row.id, number, session: s, onEnd: done, onTool: async (name, args) => {
-        // Qidiruv 5 soniyalik bo'laklarda: mijoz go'shakni qo'ysa, ortiqcha kutilmaydi
-        const r = name === 'search_packages' ? await search({ args }, call) : name === 'save_lead' ? saveLead({ args }, call) : null;
-        return r ? r[1].result : { error: 'unknown_function' };
-      } });
+      await phone.dial({ id: row.id, number, session: s, onEnd: done, onTool: (name, args) => phoneTool(name, args, call) });
     } catch (e) { log.error('[voice] telefon:', e.message); done('failed'); return [502, { error: 'phone_error' }]; }
     return [200, { ok: true }];
   }
+
+  // Mijoz o'zi qo'ng'iroq qildi. Raqami arizalarda bo'lsa — o'sha firma nomidan gaplashiladi; oldingi xabari o'qilmaydi (raqam boshqa odamda bo'lishi mumkin)
+  async function onIncoming(caller) {
+    const p = last9(caller), row = p.length === 9 ? q.withPhone.all().find(r => last9(r.phone) === p) : null;
+    const [status, s] = await session({ agencyId: (row && (agencyFor(row.agency_id) || {}).id) || undefined }, 'worker');
+    if (status !== 200) { log.error('[voice] kiruvchi qo\'ng\'iroq:', s.error); return null; }
+    const call = calls.get(s.callId);
+    call.phone = dialable(caller) || phoneOf(caller);       // tarmoqdan "+"siz keladi, ro'yxatdan qayta qo'ng'iroq qilsa bo'lsin
+    return { session: s, onTool: (name, args) => phoneTool(name, args, call), onEnd: () => { calls.delete(s.callId); endCall(call); } };
+  }
+  const instagram = createInstagram({ db, accounts, box, onChat: fromChat, fetchImpl, now, log, pollMs: igPollMs });
 
   // AVA "Call Scheduling" CSV'si: hali terilmagan va "qo'ng'iroq qilmang" demagan mijozlar, har raqam bir marta
   function callList() {
@@ -362,7 +382,7 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
     if (!agency) return sendJson(res, 401, { error: 'login_required' });
     if (!accounts.isActive(agency)) return sendJson(res, 402, { error: 'subscription_required' });
     if (route === 'config') return sendJson(res, 200, { ready: !!key(), left: ownerLeft(agency.id) });
-    if (route === 'leads') return sendJson(res, 200, { leads: q.ofAgency.all(agency.id).map(leadView), phone: { ready: phone.ready && !!key(), live: phone.live } });
+    if (route === 'leads') return sendJson(res, 200, { leads: q.ofAgency.all(agency.id).map(leadView), phone: { ready: phone.ready && !!key(), live: phone.live }, instagram: instagram.view(agency.id) });
     if (!/^application\/json/i.test(req.headers['content-type'] || '')) return sendJson(res, 400, { error: 'bad_request' });
     let body;
     try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, e.status || 400, { error: 'bad_request' }); }
@@ -370,6 +390,7 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
     if (route === 'session') return sendJson(res, ...await ownerSession(body, agency));
     if (route === 'lead') return sendJson(res, ...editLead(body, agency));
     if (route === 'dial') return sendJson(res, ...await dial(body, agency));
+    if (route === 'instagram') return sendJson(res, ...await instagram.connect(agency.id, body));
     const id = 'own:' + String(body.callId || ''), call = calls.get(id);
     if (!call || call.agencyId !== agency.id) return sendJson(res, 404, { error: 'call_not_found' });
     if (route === 'end') { calls.delete(id); return sendJson(res, 200, { ok: true }); }
@@ -384,7 +405,7 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
   }
 
   const ROUTES = { config: 'GET', leads: 'GET', session: 'POST', call: 'POST', search: 'POST', lead: 'POST', end: 'POST' };
-  const OWNER_ROUTES = { config: 'GET', session: 'POST', search: 'POST', end: 'POST', leads: 'GET', lead: 'POST', dial: 'POST' };
+  const OWNER_ROUTES = { config: 'GET', session: 'POST', search: 'POST', end: 'POST', leads: 'GET', lead: 'POST', dial: 'POST', instagram: 'POST' };
   const handles = (pathname) => /^\/api\/(admin\/|agency\/)?voice(\/|$)/.test(pathname);
   async function handle(req, res, pathname, url) {
     const [, own] = pathname.match(/^\/api\/agency\/voice\/([a-z]+)$/) || [];
@@ -437,7 +458,7 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
     return sendJson(res, status, { result: body.result });
   }
 
-  return { handles, handle, fromChat, phone };
+  return { handles, handle, fromChat, phone, instagram };
 }
 
 module.exports = { createVoiceApi, isTourAsk, findPhone };

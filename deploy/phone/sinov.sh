@@ -40,7 +40,13 @@ cat <<M
                 SIP server, Domain:   $(hostname -I | awk '{print $1}')
                 Username, Login:      1001
                 Password:             $TELEFON_PAROL
-              Sinash: 600 ga tering, o'z ovozingiz qaytadi.
-  SINOV: qo'ng'iroq hech qachon mijozga ketmaydi, faqat MicroSIP jiringlaydi.
+              600 - o'z ovozingiz qaytadi,  800 - AI bilan gaplashasiz
 M
-cd "$UY" && PHONE_ARI_PASSWORD="$PHONE_ARI_PASSWORD" PHONE_TRUNK= exec "$NODE/bin/node" server/demo.js
+TRUNK=
+if [ -n "${PHONE_TRUNK:-}" ]; then
+  echo; read -rp "  SIP raqam ulangan. Arizadagi HAQIQIY raqamlarga qo'ng'iroq qilinsinmi? (ha / Enter - yo'q) " J
+  [ "$J" = ha ] && TRUNK=$PHONE_TRUNK
+fi
+if [ -n "$TRUNK" ]; then printf '\n\033[1;31m  JONLI: qo'"'"'ng'"'"'iroq haqiqiy mijozlarga ketadi.\033[0m\n'
+else echo "  SINOV: qo'ng'iroq mijozga ketmaydi, faqat MicroSIP jiringlaydi."; fi
+cd "$UY" && PHONE_ARI_PASSWORD="$PHONE_ARI_PASSWORD" PHONE_CALLER_ID="${PHONE_CALLER_ID:-}" PHONE_TRUNK="$TRUNK" VOICE_AGENCY=demo exec "$NODE/bin/node" server/demo.js

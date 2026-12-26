@@ -33,6 +33,7 @@
     bad_tariff: 'Tarif topilmadi.', pending_review: 'Oldingi to\'lovingiz hali tekshirilmoqda.', bad_image: 'Rasm mos kelmadi. JPG yoki PNG rasm tanlang.', no_change: 'Bu to\'lov allaqachon ko\'rib chiqilgan.', bad_markup: 'Ustama 0 dan 50 gacha bo\'lsin.', bad_old: 'Joriy parol noto\'g\'ri.',
     bad_phone: 'Telefon raqami noto\'g\'ri. Masalan: +998 90 123 45 67', phone_off: 'AI telefon serverda hali yoqilmagan.', line_busy: 'Liniya band: AI hozir boshqa mijoz bilan gaplashyapti.',
     closed_hours: 'Mijozlarga faqat 10:00 dan 18:00 gacha qo\'ng\'iroq qilinadi.', do_not_call: 'Bu mijoz qo\'ng\'iroq qilmaslikni so\'ragan.', phone_error: 'Telefon stansiyasi javob bermadi (Asterisk).',
+    ig_token: 'Instagram bu kalitni qabul qilmadi. Uni to\'liq nusxalab, qayta qo\'ying.', ig_permission: 'Kalitda xabarlarni o\'qish ruxsati yo\'q (instagram_business_manage_messages).', ig_network: 'Instagram javob bermadi. Birozdan keyin urinib ko\'ring.',
     no_key: 'Gemini kaliti serverda yo\'q.', bad_key: 'Gemini kaliti ishlamadi.', gemini_quota: 'AI limiti tugadi. Birozdan keyin urinib ko\'ring.', daily_limit: 'Bugungi AI qo\'ng\'iroqlar limiti tugadi.',
     weak: 'Yangi parol kamida 8 belgi, harf va raqamdan iborat bo\'lsin.', operators_disabled: 'Operator ulash hozircha o\'chiq.'
   };
@@ -222,6 +223,27 @@ ${payBox((me.pending || [])[0])}
         ${l.summary ? `<p class="tbx-lead-text">${esc(l.summary)}</p>` : ''}${l.callback ? `<p class="hint">Qachon: ${esc(l.callback)}</p>` : ''}${offers ? `<ul class="tbx-list">${offers}</ul>` : ''}</td>
       <td class="tbx-actions"><button type="button" class="btn btn-dark btn-sm" data-do="dial" data-id="${esc(l.id)}"${busy || !l.phone || l.status === 'do_not_call' || !state.leads.phone.ready ? ' disabled' : ''}>AI qo'ng'iroq qilsin</button></td></tr>`;
   }
+  const IG_ERR = { token: 'Kalit eskirgan yoki bekor qilingan. Yangi kalit qo\'ying.', permission: 'Kalitda xabarlarni o\'qish ruxsati yo\'q. Yangi kalit qo\'ying.', network: 'Instagram vaqtincha javob bermayapti, o\'zi qayta urinadi.' };
+  function viewInstagram(ig) {
+    const broken = ig && (ig.error === 'token' || ig.error === 'permission');
+    return `
+<section class="card tbx-table-card" aria-labelledby="h-ig">
+  <h2 id="h-ig" class="h2">Instagram</h2>
+  ${ig ? `<p><span class="tbx-status tbx-s-${ig.error ? 'wait' : 'ok'}">${ig.error ? 'Muammo bor' : 'Ulangan'}</span> <b>@${esc(ig.username)}</b></p>
+  <p class="hint">${ig.error ? esc(IG_ERR[ig.error] || ig.error) : `Yangi xabarlar yarim daqiqa ichida arizaga tushadi. Raqam yozmagan mijozdan ${ig.reply ? 'raqami bir marta so\'raladi' : 'raqam so\'ralmaydi'}.`}</p>` : ''}
+  ${!ig || broken ? `<ol class="tbx-list">
+    <li>Instagram akkaunt <b>professional</b> (Business yoki Creator) bo'lsin.</li>
+    <li><a href="https://developers.facebook.com/apps" target="_blank" rel="noopener noreferrer">Meta ilovasida</a>: <b>Instagram → API setup with Instagram business login → Generate token</b>, shu akkaunt bilan kiring va kalitni nusxalang.</li>
+    <li>Kalitni shu yerga qo'ying. U shifrlanib saqlanadi, Instagram paroli kerak emas.</li>
+  </ol>
+  <form class="tbx-grid-form" data-form="instagram" autocomplete="off">
+    <label><span class="label">Instagram kaliti</span><input class="input input-sm" name="token" type="password" required maxlength="1000" autocomplete="off"></label>
+    <label class="tbx-check"><input type="checkbox" name="reply" value="1" checked> <span>Raqam yozmagan mijozdan bir marta raqam so'ralsin</span></label>
+    <button class="btn btn-dark" type="submit">Instagram'ni ulash</button>
+  </form>` : ''}
+  ${ig ? '<div class="btn-row"><button type="button" class="btn btn-sm" data-do="igOff">Uzish</button></div>' : ''}
+</section>`;
+  }
   function viewLeads() {
     if (!state.leads) return '<section class="card tbx-table-card"><p class="muted">Yuklanmoqda…</p></section>';
     if (state.leads.error) return `<section class="card tbx-table-card"><p>${state.leads.error === 'subscription_required' ? 'Arizalar faol tarif bilan ochiladi.' : 'Arizalarni yuklab bo\'lmadi.'}</p></section>`;
@@ -229,7 +251,7 @@ ${payBox((me.pending || [])[0])}
     return `
 <section class="card tbx-table-card" aria-labelledby="h-leads">
   <h1 id="h-leads" class="h2">Arizalar</h1>
-  <p class="hint">Telegram akkauntingizga yozilgan tur so'rovlari shu yerga o'zi tushadi (<a href="#telegram">ulash</a>). AI mijozga qo'ng'iroq qilib, mos paketlarni taklif qiladi va natijani yozib qo'yadi.</p>
+  <p class="hint">Telegram (<a href="#telegram">ulash</a>) va Instagram akkauntingizga yozilgan tur so'rovlari shu yerga o'zi tushadi. AI mijozga qo'ng'iroq qilib, mos paketlarni taklif qiladi va natijani yozib qo'yadi.</p>
   ${!phone.ready ? '<div class="card tbx-notice">AI telefon serverda hali yoqilmagan, qo\'ng\'iroq tugmasi ishlamaydi.</div>'
     : phone.live ? '' : '<div class="card tbx-notice"><b>Sinov rejimi:</b> qo\'ng\'iroq mijozga ketmaydi, faqat sinov telefoni (MicroSIP) jiringlaydi.</div>'}
   ${leads.length ? `<div class="tbx-scroll"><table class="tbx-table tbx-leads"><thead><tr><th>Mijoz</th><th>So'rov</th><th>Telefon</th><th>Natija</th><th><span class="sr-only">Amallar</span></th></tr></thead><tbody>${leads.map(leadRow).join('')}</tbody></table></div>`
@@ -237,7 +259,7 @@ ${payBox((me.pending || [])[0])}
 </section>
 <section class="card tbx-table-card" aria-labelledby="h-lead-add">
   <h2 id="h-lead-add" class="h2">Ariza qo'shish</h2>
-  <p class="hint">Instagram yoki boshqa joydan kelgan so'rovni shu yerga yozing.</p>
+  <p class="hint">Boshqa joydan kelgan so'rovni shu yerga yozing.</p>
   <form class="tbx-grid-form" data-form="lead" autocomplete="off">
     <label><span class="label">Qayerdan</span><select class="input input-sm" name="source"><option value="instagram">Instagram</option><option value="telegram">Telegram</option><option value="phone">Telefon</option><option value="site">Boshqa</option></select></label>
     <label><span class="label">Mijoz ismi</span><input class="input input-sm" name="name" maxlength="80"></label>
@@ -245,7 +267,7 @@ ${payBox((me.pending || [])[0])}
     <label><span class="label">Mijozning xabari</span><input class="input input-sm" name="text" maxlength="1000" required placeholder="17-yanvarga Turkiya, 2 kishi, 7 kecha"></label>
     <button class="btn btn-dark" type="submit">Qo'shish</button>
   </form>
-</section>`;
+</section>${viewInstagram(state.leads.instagram)}`;
   }
 
   // ---- Operatorlar ----
@@ -416,6 +438,11 @@ ${viewAgent()}`;
       if (r) { if (what === 'check') toast(checkText(r.connection)); await loadOps(); draw(); }
       else { btn.disabled = false; if (what === 'check') btn.textContent = 'Tekshirish'; }
     }
+    if (what === 'igOff') {
+      if (!confirm('Instagram uzilsinmi? Yangi xabarlar arizaga tushmaydi, eski arizalar qoladi.')) return;
+      await act(() => api('/api/agency/voice/instagram', { disconnect: true }));
+      await loadLeads(); draw();
+    }
     if (what === 'dial') {
       const l = state.leads.leads.find(x => x.id === id);
       if (!l || !confirm((l.name || 'Mijoz') + ', ' + phoneText(l.phone) + '\nMijoz unga qo\'ng\'iroq qilinishiga rozimi?\n\nOK bossangiz, AI hozir qo\'ng\'iroq qiladi.')) return;
@@ -470,6 +497,10 @@ ${viewAgent()}`;
       }
       submit.textContent = 'Saqlash va tekshirish';
     }
+    if (kind === 'instagram') {
+      const r = await act(() => api('/api/agency/voice/instagram', { token: data.token, reply: !!data.reply }));
+      if (r) { toast('Instagram ulandi.'); if (document.activeElement) document.activeElement.blur(); await loadLeads(); draw(); return; }
+    }
     if (kind === 'lead' || kind === 'leadPhone') {
       const r = await act(() => api('/api/agency/voice/lead', kind === 'lead' ? data : { id: form.dataset.id, phone: data.phone }));
       if (r) { toast(kind === 'lead' ? 'Ariza qo\'shildi.' : 'Raqam saqlandi.'); if (document.activeElement) document.activeElement.blur(); await loadLeads(); draw(); return; }
@@ -510,7 +541,7 @@ ${viewAgent()}`;
     if (document.hidden || !state.me || state.tab !== 'leads') return;
     const before = JSON.stringify(state.leads);
     await loadLeads();
-    const typing = document.activeElement && document.activeElement.closest('form') || [...document.querySelectorAll('#view form input')].some(i => i.value !== i.defaultValue);
+    const typing = document.activeElement && document.activeElement.closest('form') || [...document.querySelectorAll('#view form input')].some(i => i.value !== i.defaultValue || i.checked !== i.defaultChecked);
     if (state.tab === 'leads' && JSON.stringify(state.leads) !== before && !typing && document.getElementById('view')) draw();
   }, 3000);
   // Ulash kodi chiqarilgach / Operatorlar bo'limida — kengaytma holatini (ulanish, qayta-kirish) yangilab turamiz

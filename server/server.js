@@ -470,8 +470,10 @@ const agentApi = require('./agent-api').createAgentApi({ bridge: agentBridge, ac
   } });
 
 // Ovozli AI agent (Gemini Live): /voice sinov sahifasi va telefon ko'prigi uchun API (server/voice)
+let igBox = null;                         // birinchi Instagram akkaunti ulanganda ochiladi
 const voiceApi = require('./voice').createVoiceApi({
   db, live, accounts, shield, clientIp, sendJson, readBody,
+  box: () => (igBox = igBox || require('./secret-box').createSecretBox({ keyFile: path.join(path.dirname(DB_FILE), 'operator-secret.key') })),
   agencyContext: (id) => (operatorLinks ? operatorLinks.agencyContext(id) : null),
   rate: () => fx.info().rate, adminAuthed: (req) => adminApi.authed(req)
 });

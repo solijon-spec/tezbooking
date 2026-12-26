@@ -280,7 +280,19 @@ const MIGRATIONS = [
    ALTER TABLE voice_leads ADD COLUMN consent_at INTEGER;                      -- firma "mijoz rozi" deb tasdiqlagan vaqt
    ALTER TABLE voice_leads ADD COLUMN called_at  INTEGER;
    ALTER TABLE voice_leads ADD COLUMN call_state TEXT NOT NULL DEFAULT '';     -- done | no_answer | failed
-   CREATE INDEX IF NOT EXISTS voice_leads_agency ON voice_leads(agency_id, created_at);`
+   CREATE INDEX IF NOT EXISTS voice_leads_agency ON voice_leads(agency_id, created_at);`,
+
+  // 15: firmaning Instagram akkaunti (2026-12-26), server/voice/instagram.js
+  `CREATE TABLE IF NOT EXISTS ig_accounts (
+     agency_id    TEXT PRIMARY KEY REFERENCES agencies(id) ON DELETE CASCADE,
+     ig_id        TEXT NOT NULL,
+     username     TEXT NOT NULL,
+     token        TEXT NOT NULL,                     -- shifrlangan (secret-box)
+     reply        INTEGER NOT NULL DEFAULT 0,        -- raqam yozmagan mijozdan bot raqam so'raydi
+     since        INTEGER NOT NULL,                  -- shu vaqtdan keyingi xabarlar o'qiladi
+     refreshed_at INTEGER NOT NULL,
+     error        TEXT NOT NULL DEFAULT ''           -- token | permission | network
+   );`
 ];
 
 const PRODUCTS = ['tour', 'hotel', 'flight'];
