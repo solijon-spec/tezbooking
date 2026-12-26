@@ -156,4 +156,4 @@ function buildSetup({ model, voice, agency, rate, lead, now }) {
   };
 }
 
-module.exports = { buildSetup, instructions, greeting, TOOLS, MODELS, VOICES, VOICE_NOTES, COUNTRIES };
+module.exports = { buildSetup, instructions, greeting, tashkentNow, TOOLS, MODELS, VOICES, VOICE_NOTES, COUNTRIES };

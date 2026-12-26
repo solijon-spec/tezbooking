@@ -115,3 +115,14 @@ test('voice silence: the agent opens the talk, breaks a long search, checks on a
   assert.equal(wait(9), true);
   assert.ok(said.every(t => t.startsWith('[SYSTEM] ')));
 });
+
+test('Silence: the panel on the site can use its own limits and lines', () => {
+  const sent = [], q = new Silence((x) => sent.push(x), { nudge: { open: 'salom', searching: 'qidiryapman' }, open: 1000, searching: 3000, silent: 5000, tries: 0 });
+  const wait = (ms, st) => { let over = false; for (let i = 0; i < ms; i += 250) over = q.tick(250, Object.assign({ speaking: false, searching: false }, st)) || over; return over; };
+  wait(1000);
+  wait(3000, { searching: true });
+  assert.deepEqual(sent, ['salom', 'qidiryapman']);
+  assert.equal(wait(4750), false);
+  assert.equal(wait(250), true, 'savol bermasdan tugaydi');
+  assert.equal(sent.length, 2);
+});

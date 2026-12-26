@@ -96,7 +96,8 @@ function pickOptions(list) {
 }
 
 // data — live.searchWithin javobi. Natija: result (modelga), offers (menejer/lead uchun, id -> paket), operators (panel uchun)
-function toOptions(data, c, { markup, rate = 0, nextId }) {
+// pick — qaysi paketlar aytilishi (sukut: mijoz uchun har yulduz darajasidan; egasiga — eng arzonlari, owner.js)
+function toOptions(data, c, { markup, rate = 0, nextId, pick = pickOptions }) {
   const params = {
     country: c.country, nights: c.nights, adults: c.adults, childrenAges: c.childAges,
     destination: c.city || null, hotelName: c.hotel || null, mealPlan: c.meal, hotelStars: c.stars
@@ -117,7 +118,7 @@ function toOptions(data, c, { markup, rate = 0, nextId }) {
   }
   const inBudget = c.budget ? usable.filter(o => o.client <= c.budget) : usable;
   const over = c.budget && !inBudget.length && usable.length > 0;
-  const { hotels, picked } = pickOptions(over ? usable : inBudget);
+  const { hotels, picked } = pick(over ? usable : inBudget);
 
   const silent = data.operators.filter(o => o.status === 'error' || o.status === 'busy').length;
   const answered = data.operators.length - waiting - silent;
@@ -126,7 +127,7 @@ function toOptions(data, c, { markup, rate = 0, nextId }) {
     const id = nextId();
     const split = nightsSplit(o, c.nights);
     offers.push({ id, opId: o.opId, hotel: o.hotel, stars: o.stars || null, city: o.city || '', depDate: o.depDate || null, checkIn: o.checkIn || null,
-      nights: o.nights || c.nights, meal: o.mealRaw || o.meal || '', room: o.room || '', net: o.price, client: o.client, avail: o.avail, gds: !!o.gds, offerId: o.offerId || o.tourKey || null });
+      nights: o.nights || c.nights, meal: o.mealRaw || o.meal || '', mealCode: o.meal || '', dep: typeof o.dep === 'number' ? hhmm(o.dep) : '', room: o.room || '', net: o.price, client: o.client, avail: o.avail, gds: !!o.gds, offerId: o.offerId || o.tourKey || null });
     const p = {
       id, hotel: o.hotel, stars: o.stars || null, place: o.city || null,
       departure: c.kind === 'hotels' ? null : [o.depDate || o.checkIn, typeof o.dep === 'number' ? hhmm(o.dep) : 'vaqti bronda aniqlanadi'].filter(Boolean).join(' '),
@@ -153,7 +154,7 @@ function toOptions(data, c, { markup, rate = 0, nextId }) {
   return { result, offers, operators: data.operators.map(o => ({ id: o.id, status: o.status, error: o.error || null, count: o.count || 0 })) };
 }
 
-async function searchPackages({ live, agencyContext, args, markup, rate, nextId, waitMs }) {
+async function searchPackages({ live, agencyContext, args, markup, rate, nextId, waitMs, pick }) {
   const { criteria, error, ask } = cleanArgs(args);
   if (error) return { result: { status: 'need_details', error, note: ask }, offers: [], operators: [], criteria: null };
   const params = liveParams(criteria);
@@ -161,7 +162,7 @@ async function searchPackages({ live, agencyContext, args, markup, rate, nextId,
   catch (e) {
     return { result: { status: 'need_details', error: 'bad_query', note: "Sana o'tib ketgan yoki juda uzoq (365 kun va 14 kunlik oraliqdan oshmasin). Sanani mijozdan aniqlashtir." }, offers: [], operators: [], criteria };
   }
-  const find = async (c) => toOptions(await live.searchWithin(c.kind, liveParams(c), { agency: agencyContext, waitMs }), c, { markup, rate, nextId });
+  const find = async (c) => toOptions(await live.searchWithin(c.kind, liveParams(c), { agency: agencyContext, waitMs }), c, { markup, rate, nextId, pick });
   const exact = await find(criteria);
   if (exact.result.status !== 'nothing_found' || criteria.kind !== 'tours' || criteria.dateTo) return Object.assign(exact, { criteria });
   // Aynan shu kunga hech narsa yo'q: agent "boshqa kun qarayinmi?" deb qayta so'ramasin, yaqin kunlar shu yerda qaraladi

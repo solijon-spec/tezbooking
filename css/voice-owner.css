@@ -1,0 +1,44 @@
+/* TezBooking — mikrofon tugmasi va ovozli yordamchi oynasi (js/voice-owner.js). Ranglar va tugmalar — css/styles.css. */
+.vq-launcher { position: fixed; right: 24px; bottom: calc(var(--dock-h, 0px) + 84px); z-index: 40; display: inline-flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 20px 0 16px; border: 0; border-radius: 999px; background: var(--grad); color: #fff; font-weight: 700; font-size: 15px; box-shadow: 0 8px 24px rgba(10, 35, 80, 0.28); }
+.vq-launcher[hidden], .vq-launcher[aria-expanded="true"] { display: none; }
+body.vq-open .chat-launcher, body.chat-open .vq-launcher { display: none; }
+.vq { position: fixed; right: 24px; bottom: calc(var(--dock-h, 0px) + 20px); z-index: 60; width: min(420px, calc(100vw - 32px)); height: min(660px, calc(100vh - var(--dock-h, 0px) - 40px)); display: flex; flex-direction: column; background: #fff; border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 20px 50px rgba(10, 35, 80, 0.28); overflow: hidden; }
+.vq[hidden], .vq-name[hidden], .vq-body[hidden], .vq-type[hidden], .vq-found[hidden] { display: none; }
+.vq-head { display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 16px; background: var(--navy); color: #fff; }
+.vq-head h2 { flex: 1 1 auto; margin: 0; font-family: var(--display); font-size: 16px; font-weight: 800; }
+.vq-head button { min-width: var(--tap); min-height: var(--tap); border: 0; border-radius: 10px; background: transparent; color: #fff; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; }
+.vq-who { padding: 0 10px; text-decoration: underline; text-underline-offset: 3px; max-width: 170px; }
+.vq-name { display: flex; flex-direction: column; gap: 12px; padding: 20px 16px; }
+.vq-name label { font-weight: 700; }
+.vq-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px; overflow-y: auto; }
+.vq-line { display: flex; align-items: center; gap: 14px; }
+.vq-line > div { display: flex; flex-direction: column; min-width: 0; }
+.vq-mic { flex: 0 0 auto; width: 64px; height: 64px; border: 0; border-radius: 50%; background: var(--grad); color: #fff; display: flex; align-items: center; justify-content: center; }
+/* Halqa mikrofon balandligiga qarab kengayadi: eshitayotgani ko'rinib turadi */
+.vq-mic.is-on { background: #B3261E; box-shadow: 0 0 0 calc(3px + 9px * var(--level, 0)) rgba(179, 38, 30, 0.22); }
+.vq-error { margin: 0; padding: 10px 12px; border-radius: 10px; background: #FDECEA; color: #8C1D18; font-weight: 600; font-size: 14px; }
+.vq-talk { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 180px; overflow-y: auto; flex: 0 0 auto; }
+.vq-talk:empty { display: none; }
+.vq-talk li { max-width: 88%; padding: 8px 12px; border-radius: 12px; background: var(--bg); overflow-wrap: anywhere; font-size: 14px; }
+.vq-talk li.client { align-self: flex-end; background: var(--navy); color: #fff; }
+.vq-found { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+.vq-found p { margin: 0; }
+.vq-asked { font-weight: 700; font-size: 14px; }
+.vq-list { list-style: none; margin: 0; padding: 0; }
+.vq-list li { padding: 10px 0; border-top: 1px solid var(--line); }
+.vq-list li:first-child { border-top: 0; padding-top: 2px; }
+.vq-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.vq-price { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vq-type { display: flex; gap: 8px; padding: 10px 16px 0; border-top: 1px solid var(--line); }
+.vq-type .input { flex: 1 1 auto; min-width: 0; }
+.vq-foot { margin: 0; padding: 8px 16px 12px; }
+[data-theme="dark"] .vq { background: var(--surface, #10203F); }
+[data-theme="dark"] .vq-error { background: #3A1614; color: #FFB4AB; }
+[data-theme="dark"] :is(.vq-talk li.client, .vq-head) { background: #1D4FA8; color: #fff; }
+@media (max-width: 760px) {
+  .vq-launcher { right: 16px; padding: 0 15px; }
+  .vq-launcher span { display: none; }
+  .vq { inset: 0; width: 100%; height: 100%; border-radius: 0; border: 0; }
+  body.vq-open { overflow: hidden; }
+  html:has(.hp-open) .vq-launcher { opacity: 0; pointer-events: none; }
+}

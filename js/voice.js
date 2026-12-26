@@ -4,7 +4,7 @@
  */
 (function () {
   'use strict';
-  const { VoiceLive, Silence, resample, unknownPrices } = window.TB_VOICE;
+  const { VoiceLive, Silence, unknownPrices, openSpeaker, openMic } = window.TB_VOICE;
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const money = (n) => '$' + String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
@@ -31,7 +31,7 @@
     return data;
   }
 
-  let call = null;                       // joriy suhbat: { live, ctx, stream, ... }
+  let call = null;                       // joriy suhbat: { live, speaker, mic, ... }
 
   // ---------- Holat ----------
   function state(title, sub) { $('state').textContent = title; $('state-sub').textContent = sub || ''; }
@@ -67,36 +67,6 @@
   }
   const note = (text) => { closeBubble(); $('talk').append(el('li', 'note', text)); };
 
-  // ---------- Ovoz chiqarish ----------
-  // Alohida 24 kHz kontekst: Gemini ovozi shu tezlikda keladi, karnay tezligiga brauzerning o'zi sifatli o'tkazadi.
-  async function player(phone, onQuality) {
-    const ctx = new AudioContext({ sampleRate: 24000, latencyHint: 'balanced' });
-    await ctx.audioWorklet.addModule('js/voice-out.js?v=20261224b');
-    const node = new AudioWorkletNode(ctx, 'voice-out', { numberOfInputs: 0, outputChannelCount: [1] });
-    if (phone) {                          // telefon eshittiradigan oraliq: 300–3400 Hz
-      node.connect(new BiquadFilterNode(ctx, { type: 'highpass', frequency: 300 }))
-        .connect(new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 3400 })).connect(ctx.destination);
-    } else node.connect(ctx.destination);
-    let speaking = false, done = null;
-    const quality = { breaks: 0, gap: 0, cuts: 0 };
-    node.port.onmessage = ({ data }) => {
-      if (data !== 'idle') { Object.assign(quality, data); return onQuality(quality); }
-      speaking = false;
-      if (done) done();
-    };
-    return {
-      ctx, quality,
-      speaking: () => speaking,
-      play(int16) { speaking = true; node.port.postMessage(int16, [int16.buffer]); },
-      end() { node.port.postMessage('end'); },
-      stop() {
-        if (speaking) { quality.cuts++; onQuality(quality); }
-        node.port.postMessage('clear');
-      },
-      // Boshlangan gap oxirigacha eshitilgach (yoki 30 soniyadan keyin) chaqiradi
-      whenDone(cb) { if (speaking) { done = cb; setTimeout(cb, 30000); } else cb(); }
-    };
-  }
   // Uzilish sababi ko'rinib tursin: internet kechikdimi yoki mikrofon agentning o'zini eshitib, gapini bo'ldimi
   function showQuality(q) {
     $('quality').textContent = [
@@ -112,14 +82,12 @@
     $('start').disabled = true;
     state('Ulanmoqda', 'Mikrofonga ruxsat so\'ralsa, ruxsat bering.');
     const phone = $('phone').checked;
-    const c = call = { known: [], searching: 0, quiet: null, live: null, ctx: null, speaker: null, stream: null, timer: null };
+    const c = call = { known: [], searching: 0, quiet: null, live: null, speaker: null, mic: null, timer: null };
     showQuality({ breaks: 0, gap: 0, cuts: 0 });
     try {
-      c.ctx = new AudioContext();
-      const speaker = c.speaker = await player(phone, showQuality);
-      try {
-        c.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-      } catch (e) { if (e.name !== 'NotFoundError') throw e; showError(e); }      // mikrofonsiz — yozib gaplashsa bo'ladi
+      const speaker = c.speaker = await openSpeaker({ phone, onQuality: showQuality });
+      try { c.mic = await openMic(); }
+      catch (e) { if (e.name !== 'NotFoundError') throw e; showError(e); }      // mikrofonsiz — yozib gaplashsa bo'ladi
       const s = await api('session', { agencyId: $('agency').value, voice: $('voice').value, model: $('model').value,
         leadText: $('lead').value.trim(), leadSource: $('lead-source').value });
       if (call !== c) return;
@@ -143,21 +111,13 @@
       });
       c.quiet = new Silence((text) => c.live.sendText(text));
       c.live.connect();
-      if (c.stream) {
-        await c.ctx.audioWorklet.addModule('js/voice-mic.js?v=20261224b');
+      if (c.mic) await c.mic.listen(phone ? 8000 : 16000, (pcm, rate, peak) => {
         if (call !== c) return;
-        const mic = new AudioWorkletNode(c.ctx, 'mic-tap', { numberOfOutputs: 0 });
-        const rate = phone ? 8000 : 16000;
-        mic.port.onmessage = ({ data }) => {
-          if (call !== c) return;
-          let peak = 0;
-          for (const v of data) peak = Math.max(peak, Math.abs(v));
-          $('level').value = peak;
-          if (peak > 0.1) c.quiet.quiet = 0;           // gapiryapti, matni hali kelmagan
-          c.live.sendAudio(resample(data, c.ctx.sampleRate, rate), rate);
-        };
-        new MediaStreamAudioSourceNode(c.ctx, { mediaStream: c.stream }).connect(mic);
-      }
+        $('level').value = peak;
+        if (peak > 0.1) c.quiet.quiet = 0;           // gapiryapti, matni hali kelmagan
+        c.live.sendAudio(pcm, rate);
+      });
+      if (call !== c) return;
       const t0 = Date.now();
       c.timer = setInterval(() => {
         const sec = Math.floor((Date.now() - t0) / 1000);
@@ -183,9 +143,8 @@
     if (c.id) api('end', { callId: c.id }).then(r => { if (r.saved) loadLeads(); }).catch(() => {});   // uzilib qolgan suhbat ham yozilsin
     $('copy').hidden = !$('talk').children.length;
     if (c.live) c.live.close();
-    if (c.stream) c.stream.getTracks().forEach(t => t.stop());
-    if (c.ctx) c.ctx.close();
-    if (c.speaker) c.speaker.ctx.close();
+    if (c.mic) c.mic.close();
+    if (c.speaker) c.speaker.close();
     $('start').textContent = 'Gaplashishni boshlash';
     $('start').classList.remove('is-on');
     $('settings').inert = false; $('type').hidden = true; $('level').value = 0;

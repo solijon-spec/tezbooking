@@ -3097,7 +3097,18 @@
   window.TezApp = {
     refresh: refreshLive,
     lang: () => state.lang,
+    mode: () => state.mode,
     t: (key, params) => t(key, params),
+    // Ovozli yordamchi topgan qidiruvni saytda ochish (js/voice-owner.js). c — server/voice/owner.js criteria
+    show: (c) => {
+      if (ALL_IDS.indexOf(c.country) < 0) return;
+      if (state.my.indexOf(c.country) < 0) setMy(state.my.concat([c.country]));
+      actions.reset();
+      setState({ tab: c.kind === 'hotels' ? 'hotels' : 'tours', from: 'tas', dests: [c.country], city: c.city || '', date: c.date, dateTo: c.dateTo || '', nights: c.nights, adults: c.adults,
+        childAges: c.childAges.slice(), rooms: Math.max(minRooms(c.adults), 1), hotelFocus: c.hotel || '', flexDays: 0, flexNights: 0, open: {}, detail: null, detailKey: null });
+      const results = document.getElementById('natijalar');
+      if (results) results.scrollIntoView({ block: 'start' });
+    },
     context: () => {
       if (!lastVm) return null;
       if (state.tab === 'flights') {

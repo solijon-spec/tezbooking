@@ -67,7 +67,8 @@ Bot long polling bilan ishlaydi — serverga tashqaridan webhook manzil ochish s
 ## Ovozli AI agent
 
 `server/voice/` — mijoz bilan o'zbekcha erkin gaplashib, TezBooking'dan paket topadigan agent (Gemini Live). Telefonsiz sinash:
-`.env` ga `GEMINI_API_KEY` yozing va owner panelga kirib, **/voice** sahifasini oching. Telefon — `deploy/ava/README.md`, leadlar — `server/voice/README.md`.
+`.env` ga `GEMINI_API_KEY` yozing va owner panelga kirib, **/voice** sahifasini oching. Kirgan firma saytning o'zida mikrofon tugmasini bosib,
+eng arzon paketlarni ovoz bilan so'raydi (`js/voice-owner.js`). Telefon — `deploy/ava/README.md`, leadlar — `server/voice/README.md`.
 
 ## Xavfsizlik qalqoni (server/security.js)
 

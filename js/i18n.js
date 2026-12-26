@@ -208,6 +208,17 @@
       wp_booked: "Bron qilingan", wp_booked_n: ["{n} kun band", "{n} kun band"], wp_skipped: "{d} band — keyingi bo'sh kun tanlandi",
       ot_hello: "Assalomu alaykum! Siz uchun {x} tayyorladik:", ot_price: "Narx: {p} (aviareys bilan)", ot_bye: "Qaysi biri yoqdi? Bron qilib beramiz.",
 
+      // Mikrofon tugmasi (js/voice-owner.js)
+      vo_open: "Ovoz bilan so'rash", vo_title: "Ovozli yordamchi", vo_start: "Gapirishni boshlash", vo_stop: "To'xtatish",
+      vo_name: "Yordamchi sizga qanday murojaat qilsin?", vo_name_ph: "Masalan: Bahrom aka", vo_name_set: "Ismni yozish", vo_ready: "Tayyor",
+      vo_ready_sub: "Mikrofonni bosing va so'rang: «17-yanvarga Turkiyada qaysi mehmonxonalar arzon?»", vo_connecting: "Ulanmoqda…", vo_connecting_sub: "Mikrofonga ruxsat so'ralsa, ruxsat bering.", vo_listening: "Eshityapman",
+      vo_listening_sub: "Davlat va sanani ayting.", vo_searching: "Operatorlardan qidiryapman…", vo_searching_sub: "Birinchi paketlar kelishi bilan aytaman.", vo_speaking: "Gapiryapman",
+      vo_speaking_sub: "Gapimni bo'lsangiz ham bo'ladi.", vo_idle: "Jim qoldingiz, mikrofon o'chirildi", vo_ended: "Suhbat vaqti tugadi", vo_type: "Yozib so'rash",
+      vo_client: "mijozga {p}", vo_request: "joyi so'rov bo'yicha", vo_none: "Bu shartlar bilan paket topilmadi.", vo_silent: "Operatorlar javob bermadi.",
+      vo_waiting: "Javob berdi: {a} / {b}. Qolganlarini kutyapman…", vo_answered: "Javob bergan operatorlar: {a} / {b}", vo_ext: "TezBooking Agent kengaytmasini yoqing va shu operatorlarga kiring: {x}", vo_show: "Qidiruvda ochish",
+      vo_foot: "Narx va joyni bron paytida operator tasdiqlaydi.", vo_e_key: "Ovozli yordamchi serverda hali yoqilmagan.", vo_e_quota: "AI limiti tugadi. Birozdan keyin qayta urinib ko'ring.", vo_e_daily: "Bugungi ovozli suhbatlar limiti tugadi. Ertaga yana ochiladi.",
+      vo_e_mic: "Mikrofonga ruxsat berilmadi. Manzil satri yonidagi belgidan mikrofonni yoqing va qayta bosing.", vo_e_nomic: "Mikrofon topilmadi. Uni ulang yoki savolni yozib yuboring.", vo_e_dropped: "Aloqa uzildi. Mikrofonni qayta bosing.", vo_e_server: "Yordamchi ishga tushmadi. Birozdan keyin qayta urinib ko'ring.",
+
       chat_open: "AI yordamchi", chat_title: "AI yordamchi", chat_sub: "Faqat tur va sayohat savollariga javob beradi",
       chat_hello: "Assalomu alaykum! Men TezBooking AI yordamchisiman. Turlar va sayohat bo'yicha savollarga javob beraman: yo'nalish va mavsum tanlash, viza, mehmonxona, aviareys, mijozga taklif matni. Ekraningizdagi qidiruv natijalarini ham hisobga olaman.",
       chat_s1: "Turkiyaga borish uchun viza kerakmi?", chat_s2: "Bolali oila uchun qaysi mehmonxona mos?", chat_s3: "Dekabrda qayerda dengizda cho'milsa bo'ladi?",
@@ -477,6 +488,17 @@
       wp_booked: "Забронировано", wp_booked_n: ["{n} день занят", "{n} дня занято", "{n} дней занято"], wp_skipped: "{d} занят — выбран ближайший свободный день",
       ot_hello: "Здравствуйте! Подобрали для вас {x}:", ot_price: "Цена: {p} (с перелётом)", ot_bye: "Какой вариант понравился? Забронируем.",
 
+      // Mikrofon tugmasi (js/voice-owner.js)
+      vo_open: "Спросить голосом", vo_title: "Голосовой помощник", vo_start: "Начать разговор", vo_stop: "Остановить",
+      vo_name: "Как к вам обращаться?", vo_name_ph: "Например: Бахром ака", vo_name_set: "Указать имя", vo_ready: "Готов",
+      vo_ready_sub: "Нажмите на микрофон и спросите: «Какие отели в Турции дешёвые на 17 января?»", vo_connecting: "Подключаюсь…", vo_connecting_sub: "Если браузер спросит, разрешите доступ к микрофону.", vo_listening: "Слушаю",
+      vo_listening_sub: "Назовите страну и дату.", vo_searching: "Ищу у операторов…", vo_searching_sub: "Скажу, как только придут первые пакеты.", vo_speaking: "Говорю",
+      vo_speaking_sub: "Меня можно перебить.", vo_idle: "Вы молчали, микрофон выключен", vo_ended: "Время разговора истекло", vo_type: "Спросить текстом",
+      vo_client: "клиенту {p}", vo_request: "места по запросу", vo_none: "По этим условиям пакетов не найдено.", vo_silent: "Операторы не ответили.",
+      vo_waiting: "Ответили: {a} из {b}. Жду остальных…", vo_answered: "Ответили операторы: {a} из {b}", vo_ext: "Включите расширение TezBooking Agent и войдите к операторам: {x}", vo_show: "Открыть в поиске",
+      vo_foot: "Цену и места оператор подтверждает при бронировании.", vo_e_key: "Голосовой помощник ещё не включён на сервере.", vo_e_quota: "Лимит AI исчерпан. Попробуйте чуть позже.", vo_e_daily: "Дневной лимит голосовых разговоров исчерпан. Завтра он обновится.",
+      vo_e_mic: "Нет доступа к микрофону. Разрешите его в значке рядом с адресной строкой и нажмите ещё раз.", vo_e_nomic: "Микрофон не найден. Подключите его или напишите вопрос.", vo_e_dropped: "Связь прервалась. Нажмите на микрофон ещё раз.", vo_e_server: "Не удалось запустить помощника. Попробуйте чуть позже.",
+
       chat_open: "AI-помощник", chat_title: "AI-помощник", chat_sub: "Отвечает только на вопросы о турах и путешествиях",
       chat_hello: "Здравствуйте! Я AI-помощник TezBooking. Отвечаю на вопросы о турах и путешествиях: выбор направления и сезона, визы, отели, перелёты, текст предложения для клиента. Учитываю результаты поиска на вашем экране.",
       chat_s1: "Нужна ли виза в Турцию?", chat_s2: "Какой отель подойдёт семье с детьми?", chat_s3: "Где можно купаться в море в декабре?",
@@ -736,6 +758,17 @@
       wp_day: "Day", wp_month: "Month", wp_year: "Year", wp_done: "Done", wp_cancel: "Cancel", wp_today: "Today",
       wp_booked: "Booked", wp_booked_n: ["{n} day booked", "{n} days booked"], wp_skipped: "{d} is booked — the next free day was picked",
       ot_hello: "Hello! Here are {x} we picked for you:", ot_price: "Price: {p} (flights included)", ot_bye: "Which one do you like? We'll book it for you.",
+
+      // Mikrofon tugmasi (js/voice-owner.js)
+      vo_open: "Ask by voice", vo_title: "Voice assistant", vo_start: "Start talking", vo_stop: "Stop",
+      vo_name: "How should the assistant address you?", vo_name_ph: "For example: Bahrom aka", vo_name_set: "Set a name", vo_ready: "Ready",
+      vo_ready_sub: "Press the microphone and ask: “Which hotels in Turkey are cheap for 17 January?”", vo_connecting: "Connecting…", vo_connecting_sub: "Allow the microphone if the browser asks.", vo_listening: "Listening",
+      vo_listening_sub: "Say a country and a date.", vo_searching: "Searching the operators…", vo_searching_sub: "I'll tell you as soon as the first packages arrive.", vo_speaking: "Speaking",
+      vo_speaking_sub: "You can interrupt me.", vo_idle: "You were silent, so the microphone is off", vo_ended: "The conversation time is up", vo_type: "Ask in writing",
+      vo_client: "{p} for the client", vo_request: "seats on request", vo_none: "No packages found for these details.", vo_silent: "The operators did not answer.",
+      vo_waiting: "Answered: {a} of {b}. Waiting for the rest…", vo_answered: "Operators that answered: {a} of {b}", vo_ext: "Turn on the TezBooking Agent extension and sign in to: {x}", vo_show: "Open in search",
+      vo_foot: "The operator confirms price and seats when you book.", vo_e_key: "The voice assistant is not turned on on the server yet.", vo_e_quota: "The AI limit is used up. Try again a little later.", vo_e_daily: "Today's limit of voice conversations is used up. It resets tomorrow.",
+      vo_e_mic: "Microphone access is blocked. Allow it in the icon next to the address bar and press again.", vo_e_nomic: "No microphone found. Connect one or type your question.", vo_e_dropped: "The connection dropped. Press the microphone again.", vo_e_server: "The assistant could not start. Try again a little later.",
 
       chat_open: "AI assistant", chat_title: "AI assistant", chat_sub: "Answers only questions about tours and travel",
       chat_hello: "Hello! I'm the TezBooking AI assistant. I answer questions about tours and travel: choosing a destination and season, visas, hotels, flights and client offer texts. I also take the search results on your screen into account.",

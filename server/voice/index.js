@@ -23,12 +23,19 @@
  *   POST lead      call_id, phone + save_lead maydonlari        -> { result }
  *   POST end       call_id                                       -> { saved }
  *   U Gemini bilan o'zi gaplashadi, shuning uchun bu yerdan Google kaliti so'ramaydi.
+ *
+ * Agentlik egasining yordamchisi (sayt, mikrofon tugmasi; owner.js) — /api/agency/voice/*, firma sessiyasi va faol tarif bilan:
+ *   GET  config    { ready, left }
+ *   POST session   { name?, lang?, price? 'net'|'client' }  -> { callId, url, setup, maxMs, left }
+ *   POST search    { callId, args }   -> { result, list, criteria, pending, operators }   5 soniyada bori; pending > 0 — davomi keyingi so'rovda
+ *   POST end       { callId }
  */
 'use strict';
 
 const crypto = require('crypto');
 const { buildSetup, instructions, greeting, MODELS, VOICES, VOICE_NOTES, COUNTRIES } = require('./agent');
 const { searchPackages } = require('./packages');
+const owner = require('./owner');
 const { parseNaturalLanguage } = require('../../js/agent-parser.js');
 
 const GOOGLE = 'generativelanguage.googleapis.com';
@@ -60,14 +67,15 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
   const workerOn = workerToken.length >= 32;
   if (workerToken && !workerOn) log.error('[voice] VOICE_AGENT_TOKEN 32 belgidan qisqa — /api/voice o\'chiq');
   const dailyMax = Math.max(1, Number(env.VOICE_DAILY_CALLS) || 60);
+  const ownerMax = Math.max(1, Number(env.VOICE_OWNER_DAILY_CALLS) || 40);     // bitta firmaga kuniga
   const searchWaitMs = Math.max(3000, Math.min(40000, Number(env.VOICE_SEARCH_WAIT_MS) || 15000));
   const defaultModel = (env.GEMINI_LIVE_MODEL || '').trim() || MODELS[0];
   const models = [...new Set([defaultModel, ...MODELS])];
 
   const calls = new Map();               // callId -> qo'ng'iroq holati
   // shortcut: kunlik hisob xotirada — server qayta ishga tushsa noldan boshlanadi. Haqiqiy qo'ng'iroqlar ko'paysa bazaga ko'chiriladi
-  let day = { key: '', n: 0 };
-  const today = () => { const k = new Date(now() + 5 * 3600000).toISOString().slice(0, 10); if (day.key !== k) day = { key: k, n: 0 }; return day; };
+  let day = { key: '', n: 0, own: new Map() };       // own: firma id -> egasining suhbatlari soni
+  const today = () => { const k = new Date(now() + 5 * 3600000).toISOString().slice(0, 10); if (day.key !== k) day = { key: k, n: 0, own: new Map() }; return day; };
   setInterval(() => { calls.forEach((c, id) => { if (now() - c.at > 3 * MAX_CALL_MS) calls.delete(id); }); }, 60000).unref();
 
   const q = {
@@ -113,6 +121,8 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
     throw Object.assign(new Error('gemini'), { code, status: 502, detail: res.status + ' ' + g });
   }
 
+  const liveUrl = (token) => `wss://${GOOGLE}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(token)}`;
+
   async function session(body, role) {
     if (!key()) return [503, { error: 'no_key' }];
     const row = body.leadId ? q.get.get(String(body.leadId)) : null;
@@ -137,8 +147,7 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
     const call = { at: now(), agencyId: agency.id, leadId: row ? row.id : null, source: role === 'admin' ? 'test' : 'phone', offers: new Map(), lastOffer: 0, searches: 0, criteria: null };
     calls.set(callId, call);
     if (lead) warmUp(call, lead.text);
-    return [200, { callId, url: `wss://${GOOGLE}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(token)}`,
-      setup, model, voice, agency: { id: agency.id, name: agency.name }, maxMs: MAX_CALL_MS }];
+    return [200, { callId, url: liveUrl(token), setup, model, voice, agency: { id: agency.id, name: agency.name }, maxMs: MAX_CALL_MS }];
   }
 
   // AVA suhbatni o'zi boshlaydi: biz unga ko'rsatma beramiz va uning call_id'si bo'yicha qidiruv/leadni shu suhbatga bog'laymiz
@@ -248,6 +257,53 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
       agencies: activeAgencies().map(a => ({ id: a.id, name: a.name, markup: a.markup })), defaultAgency: (agencyFor() || {}).id || null };
   }
 
+  // ---------- Agentlik egasining yordamchisi (owner.js) ----------
+  const ownerLeft = (id) => Math.max(0, ownerMax - (today().own.get(id) || 0));
+  async function ownerSession(body, agency) {
+    if (!key()) return [503, { error: 'no_key' }];
+    if (!ownerLeft(agency.id)) return [429, { error: 'daily_limit' }];
+    const setup = owner.buildSetup({ model: defaultModel, voice: VOICES[0], agency, rate: rate(), now: now(),
+      name: owner.cleanName(body.name), lang: owner.LANGS[body.lang] ? body.lang : 'uz', price: body.price === 'client' ? 'client' : 'net' });
+    const used = today().own, count = (n) => used.set(agency.id, (used.get(agency.id) || 0) + n);
+    count(1);                                        // avval hisoblanadi: bir vaqtda ochilgan oynalar limitdan oshmasin
+    let token;
+    try { token = await ephemeralToken(setup); }
+    catch (e) { count(-1); return [e.status || 502, { error: e.code || 'gemini_error' }]; }
+    const callId = crypto.randomBytes(16).toString('hex');
+    calls.set('own:' + callId, { at: now(), agencyId: agency.id, lastOffer: 0, searches: 0 });
+    return [200, { callId, url: liveUrl(token), setup, maxMs: MAX_CALL_MS, left: ownerLeft(agency.id) }];
+  }
+  async function ownerSearch(body, call) {
+    const asked = JSON.stringify(body.args || {});
+    if (call.asked !== asked) call.searches++;        // bitta qidiruv bo'lak-bo'lak so'raladi
+    call.asked = asked;
+    const empty = (status, note) => [200, { result: { status, packages: [], note }, list: [], criteria: null, pending: 0, operators: [] }];
+    if (call.searches > MAX_SEARCHES) return empty('limit', 'Too many searches in this conversation. Ask the person to close it and start again.');
+    try {
+      const { offers, ...r } = await owner.ownerSearch({ live, agencyContext: agencyContext(call.agencyId), args: body.args, markup: accounts.markupOf(accounts.agency(call.agencyId)),
+        rate: rate(), waitMs: SHORT_WAIT_MS, nextId: () => 'p' + (++call.lastOffer), names: new Map((live.allOperators ? live.allOperators() : []).map(o => [o.id, o.name])) });
+      return [200, r];
+    } catch (e) {
+      log.error('[voice] qidiruv xatosi:', e.message);
+      return empty('unavailable', 'The search did not work just now. Name no hotel or price; suggest trying again in a minute.');
+    }
+  }
+  async function ownerRoute(req, res, route) {
+    const agency = accounts.agencyOf(req);
+    if (!agency) return sendJson(res, 401, { error: 'login_required' });
+    if (!accounts.isActive(agency)) return sendJson(res, 402, { error: 'subscription_required' });
+    if (route === 'config') return sendJson(res, 200, { ready: !!key(), left: ownerLeft(agency.id) });
+    if (!/^application\/json/i.test(req.headers['content-type'] || '')) return sendJson(res, 400, { error: 'bad_request' });
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, e.status || 400, { error: 'bad_request' }); }
+    if (!body || typeof body !== 'object') return sendJson(res, 400, { error: 'bad_request' });
+    if (route === 'session') return sendJson(res, ...await ownerSession(body, agency));
+    const id = 'own:' + String(body.callId || ''), call = calls.get(id);
+    if (!call || call.agencyId !== agency.id) return sendJson(res, 404, { error: 'call_not_found' });
+    if (route === 'end') { calls.delete(id); return sendJson(res, 200, { ok: true }); }
+    return sendJson(res, ...await ownerSearch(body, call));
+  }
+
   function workerAuthed(req) {
     const m = String(req.headers.authorization || '').match(/^Bearer\s+(\S+)$/i);
     if (!workerOn || !m) return false;
@@ -256,8 +312,15 @@ function createVoiceApi({ db, live, accounts, agencyContext = () => null, rate =
   }
 
   const ROUTES = { config: 'GET', leads: 'GET', session: 'POST', call: 'POST', search: 'POST', lead: 'POST', end: 'POST' };
-  const handles = (pathname) => /^\/api\/(admin\/)?voice(\/|$)/.test(pathname);
+  const OWNER_ROUTES = { config: 'GET', session: 'POST', search: 'POST', end: 'POST' };
+  const handles = (pathname) => /^\/api\/(admin\/|agency\/)?voice(\/|$)/.test(pathname);
   async function handle(req, res, pathname, url) {
+    const [, own] = pathname.match(/^\/api\/agency\/voice\/([a-z]+)$/) || [];
+    if (own) {
+      if (!OWNER_ROUTES[own]) return sendJson(res, 404, { error: 'not_found' });
+      if (req.method !== OWNER_ROUTES[own]) return sendJson(res, 405, { error: 'method' });
+      return ownerRoute(req, res, own);
+    }
     const [, admin, route] = pathname.match(/^\/api\/(admin\/)?voice\/([a-z]+)$/) || [];
     if (!ROUTES[route]) return sendJson(res, 404, { error: 'not_found' });
     if (admin ? !adminAuthed(req) : !workerAuthed(req)) {

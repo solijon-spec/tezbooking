@@ -7,8 +7,11 @@ paketlarni topib taklif qiladi va natijani menejer uchun yozib qo'yadi. Ssenariy
 |---|---|
 | `agent.js` | Agentning ko'rsatmasi, funksiyalari (`search_packages`, `save_lead`, `end_call`), modellar va ovozlar; telefon uchun varianti ham shu yerda |
 | `packages.js` | Jonli qidiruv -> mijozga aytiladigan 4 tagacha variant (faqat mijoz narxi; netto va operator agentga berilmaydi) |
+| `owner.js` | Agentlik egasining yordamchisi: ko'rsatma, qidiruv funksiyasi, eng arzon paketlar (netto, mijoz narxi, operator) |
 | `index.js` | API: bir martalik kalit, qidiruv, lead |
 | `../../js/voice-live.js` | Gemini Live protokoli — brauzerda ham, Node'da ham ishlaydi |
+| `../../js/voice-audio.js` | Mikrofon va karnay — ikkala sahifa uchun umumiy |
+| `../../js/voice-owner.js` | Saytdagi mikrofon tugmasi va oynasi |
 | `../../js/voice-out.js` | Agent ovozini uzluksiz chiqarish: kech kelgan bo'laklar uchun zaxira, uzilishlar hisobi |
 | `../../voice.html`, `js/voice.js` | Telefonsiz sinov sahifasi: `/voice` |
 
@@ -31,6 +34,17 @@ so'ralgan kunga paket bo'lmasa, 3 kungacha yaqin kunlar qaraladi. Xulosa yozilma
 
 Suhbat tepasidagi qator uzilish sababini ko'rsatadi: "Internetdan ovoz kechikdi" — aloqa sekin; "Agentning gapi bo'lindi" — mijoz gapirgan
 yoki mikrofon karnaydan agentning o'zini eshitgan (naushnik bilan solishtiring).
+
+## Agentlik egasining mikrofoni
+
+Kirgan firma saytda "Ovoz bilan so'rash" tugmasini bosadi va so'raydi: "17-yanvarga Turkiyada qaysi mehmonxonalar arzon?" Yordamchi firmaning o'z operatorlaridan
+(kengaytma orqali ulanganlari ham) qidiradi, eng arzon 3 tasini aytadi, 8 tagacha paketni ekranga chiqaradi. Kecha va odam soni aytilmasa — 7 kecha, 2 katta, buni
+aytib o'tadi. Uchish doim Toshkentdan. Bron qilmaydi. Sayt "Mijoz narxi" holatida bo'lsa, faqat mijoz narxi ko'rinadi va aytiladi.
+
+- API: `/api/agency/voice/{config,session,search,end}` — firma sessiyasi bilan, tarifi faol bo'lsa. Kalit brauzerga berilmaydi, faqat bir martalik kalit.
+- `GEMINI_API_KEY` bo'lmasa tugma ko'rinmaydi. Har firmaga kuniga `VOICE_OWNER_DAILY_CALLS` (sukut 40) suhbat.
+- 45 soniya jimlikdan keyin mikrofon o'zi o'chadi.
+- Kompyuterda sinash: `.env` ga `GEMINI_API_KEY` yozing, `npm run demo`, http://localhost:3100 (`demo` / `demo12345`). Mikrofon faqat `localhost` yoki HTTPS'da ishlaydi.
 
 ## Telefon ulash: AVA
 

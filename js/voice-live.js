@@ -58,19 +58,24 @@
     silent: '[SYSTEM] The client has said nothing for a while. Ask briefly and kindly whether they can hear you or need a moment.',
     bye: '[SYSTEM] The client is still silent. Save the lead if anything is known about their trip, say a short goodbye and call end_call.'
   };
+  // limits: { open, searching, silent (ms), tries } va nudge — saytdagi yordamchi (js/voice-owner.js) o'zinikini beradi
   class Silence {
-    constructor(send) { this.send = send; this.quiet = 0; this.asked = 0; this.open = false; }
+    constructor(send, { nudge = NUDGE, open = 4000, searching = 6000, silent = 9000, tries = 3 } = {}) {
+      this.send = send; this.o = { nudge, open, searching, silent, tries };
+      this.quiet = 0; this.asked = 0; this.open = false;
+    }
     heard() { this.quiet = 0; this.asked = 0; this.open = true; }        // mijoz gapirdi
     // Har ms millisekundda chaqiriladi. true — hech kim yo'q, go'shakni qo'yish kerak
     tick(ms, { speaking, searching }) {
+      const { nudge, tries } = this.o;
       if (speaking) { this.quiet = 0; this.open = true; return false; }
       this.quiet += ms;
-      if (this.quiet < (!this.open ? 4000 : searching ? 6000 : 9000)) return false;
+      if (this.quiet < (!this.open ? this.o.open : searching ? this.o.searching : this.o.silent)) return false;
       this.quiet = 0;
-      if (!this.open) { this.open = true; this.send(NUDGE.open); return false; }
-      if (searching) { this.send(NUDGE.searching); return false; }
-      if (++this.asked > 3) return true;
-      this.send(this.asked < 3 ? NUDGE.silent : NUDGE.bye);
+      if (!this.open) { this.open = true; this.send(nudge.open); return false; }
+      if (searching) { this.send(nudge.searching); return false; }
+      if (++this.asked > tries) return true;
+      this.send(this.asked < tries ? nudge.silent : nudge.bye);
       return false;
     }
   }

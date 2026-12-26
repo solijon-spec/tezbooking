@@ -158,7 +158,15 @@ test('http: internal files, secrets and permissions over the real server', async
     const panel = await fetch(s.admin + '/');
     assert.match(panel.headers.get('permissions-policy'), /microphone=\(\)/);
     assert.ok(!panel.headers.get('content-security-policy').includes('generativelanguage'));
-    for (const f of ['/js/voice.js', '/js/voice-live.js', '/js/voice-mic.js', '/js/voice-out.js', '/css/voice.css']) assert.equal((await get(s.admin + f)).status, 200, f);
+    for (const f of ['/js/voice.js', '/js/voice-live.js', '/js/voice-audio.js', '/js/voice-mic.js', '/js/voice-out.js', '/css/voice.css']) assert.equal((await get(s.admin + f)).status, 200, f);
+
+    // Sayt: mikrofon faqat bosh sahifada (js/voice-owner.js); firma yordamchisining API'si — faqat kirgan firmaga
+    const home = await fetch(s.base + '/');
+    assert.match(home.headers.get('permissions-policy'), /microphone=\(self\)/);
+    assert.match(home.headers.get('content-security-policy'), /connect-src 'self' wss:\/\/generativelanguage\.googleapis\.com;/);
+    assert.match((await fetch(s.base + '/admin')).headers.get('permissions-policy'), /microphone=\(\)/);
+    assert.equal((await get(s.base + '/api/agency/voice/config')).status, 401);
+    assert.equal((await get(s.base + '/api/agency/voice/config', agencyCookie)).status, 402, 'tarifsiz firma yordamchini ishlata olmaydi');
 
     assert.equal((await get(s.admin + '/api/admin/voice/config')).status, 401);
     assert.equal((await get(s.admin + '/api/admin/voice/config', agencyCookie)).status, 401, 'firma cookie bilan ham');

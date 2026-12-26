@@ -480,11 +480,14 @@ const runVoice = (req, res, pathname, url) => voiceApi.handle(req, res, pathname
   sendJson(res, 500, { error: 'server' });
 });
 const VOICE_PAGE = /^\/voice(\.html)?$/;
-function serveVoicePage(req, res) {
-  shield.headers(res, 'admin');
-  // Faqat shu sahifada: mikrofon va Google'ning ovozli xizmatiga ulanish
+// Faqat ovoz ishlaydigan sahifalarda (/voice va saytning bosh sahifasi): mikrofon va Google'ning ovozli xizmatiga ulanish
+function voiceHeaders(res) {
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(), payment=(), usb=()');
   res.setHeader('Content-Security-Policy', String(res.getHeader('Content-Security-Policy')).replace("connect-src 'self'", "connect-src 'self' wss://generativelanguage.googleapis.com"));
+}
+function serveVoicePage(req, res) {
+  shield.headers(res, 'admin');
+  voiceHeaders(res);
   res.setHeader('X-Robots-Tag', 'noindex');
   req.url = '/voice.html';
   return serveStatic(req, res);
@@ -522,7 +525,7 @@ function sameOrigin(origin, req) {
 }
 const guardOpts = { checkOrigin: true, allowedOrigin: sameOrigin };
 
-const ADMIN_FILES = /^\/(css\/(styles|admin|voice)\.css|js\/(admin|voice|voice-live|voice-mic|voice-out|data|demo-seed|demo-api|theme|agent-parser)\.js|images\/[\w.-]+\.(png|jpg|svg))$/;
+const ADMIN_FILES = /^\/(css\/(styles|admin|voice)\.css|js\/(admin|voice|voice-live|voice-audio|voice-mic|voice-out|data|demo-seed|demo-api|theme|agent-parser)\.js|images\/[\w.-]+\.(png|jpg|svg))$/;
 const adminServer = ADMIN_SEPARATE && http.createServer((req, res) => {
   if (shield.guard(req, res, clientIp(req), guardOpts)) return;
   shield.headers(res, 'admin');
@@ -642,7 +645,10 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
-  if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res);
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    if (pathname === '/' || pathname === '/index.html') voiceHeaders(res);      // mikrofon tugmasi (js/voice-owner.js)
+    return serveStatic(req, res);
+  }
   sendJson(res, 405, { error: 'method' });
 });
 
